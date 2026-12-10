@@ -35,6 +35,9 @@ type Querier interface {
 	// 'approved', matches nothing, and returns without sending anything.
 	BeginExecutingAgentAction(ctx context.Context, id uuid.UUID) (AgentAction, error)
 	CompleteAgentRun(ctx context.Context, arg CompleteAgentRunParams) (AgentRun, error)
+	// Single use: the row is gone whether or not the caller then succeeds. Every
+	// other link for the address goes too, so an older email cannot be used later.
+	ConsumePasswordLink(ctx context.Context, tokenHash []byte) (string, error)
 	// Used to tell "the index is empty" apart from "this query matched nothing",
 	// which are different answers for the agent: the first means stop searching the
 	// knowledge base, the second means rephrase.
@@ -81,14 +84,18 @@ type Querier interface {
 	// than a hardcoded interval so tests can pin the window.
 	CountUserRunsSince(ctx context.Context, arg CountUserRunsSinceParams) (int64, error)
 	CreateConversation(ctx context.Context, arg CreateConversationParams) (Conversation, error)
+	CreatePasswordLink(ctx context.Context, arg CreatePasswordLinkParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	DeleteChunksByDocument(ctx context.Context, documentID uuid.UUID) error
 	DeleteCodeRunner(ctx context.Context, arg DeleteCodeRunnerParams) error
+	DeleteExpiredPasswordLinks(ctx context.Context) (int64, error)
 	// Opportunistic housekeeping, called on login; there is no background sweeper.
 	DeleteExpiredSessions(ctx context.Context) (int64, error)
 	DeleteSessionByTokenHash(ctx context.Context, tokenHash []byte) (int64, error)
 	DeleteUserConnection(ctx context.Context, arg DeleteUserConnectionParams) (int64, error)
 	DeleteUserLLMKey(ctx context.Context, userID uuid.UUID) (int64, error)
+	// A password change signs every device out, including whoever knew the old one.
+	DeleteUserSessions(ctx context.Context, userID uuid.UUID) (int64, error)
 	// pending -> expired. An expired proposal can never execute.
 	ExpireAgentAction(ctx context.Context, id uuid.UUID) (AgentAction, error)
 	// executing -> failed. Terminal: the row is not returned to 'approved' for
@@ -123,6 +130,8 @@ type Querier interface {
 	// Runs don't carry a user_id; ownership lives on the conversation. The worker
 	// resolves the owner to build the run's LLM provider from their stored key.
 	GetAgentRunOwner(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// The sources chosen for the run's question; NULL means all of them.
+	GetAgentRunSources(ctx context.Context, id uuid.UUID) ([]string, error)
 	// Scoped by user_id on purpose: keeping the ownership predicate in the query
 	// means a future handler cannot forget the Go-side check and open an IDOR.
 	GetConversation(ctx context.Context, arg GetConversationParams) (Conversation, error)
@@ -140,6 +149,7 @@ type Querier interface {
 	GetUserConnection(ctx context.Context, arg GetUserConnectionParams) (UserConnection, error)
 	GetUserDemoWorkspace(ctx context.Context, id uuid.UUID) (bool, error)
 	GetUserLLMKey(ctx context.Context, userID uuid.UUID) (UserLlmKey, error)
+	GetUserPasswordByEmail(ctx context.Context, email string) (GetUserPasswordByEmailRow, error)
 	// Records a proposal. ON CONFLICT DO NOTHING on the idempotency key rather than
 	// an upsert: a colliding insert means this exact action was already proposed for
 	// this run — an agent-run job retried after a crash mid-loop re-proposes
@@ -237,6 +247,8 @@ type Querier interface {
 	// delegation appends progress for minutes while approvals and sibling writes
 	// append too; without this two inserts can compute the same max(seq)+1.
 	LockRunEvents(ctx context.Context, agentRunID uuid.UUID) error
+	// The resend cooldown: has this address been mailed a link since $2?
+	PasswordLinkSentSince(ctx context.Context, arg PasswordLinkSentSinceParams) (bool, error)
 	// running -> awaiting_approval. The status guard keeps the transition honest for
 	// a run that raced to a terminal state; no rows means there is nothing to pause.
 	//
@@ -269,6 +281,7 @@ type Querier interface {
 	// rather than a silent success.
 	SetUserConnectionWrites(ctx context.Context, arg SetUserConnectionWritesParams) (int64, error)
 	SetUserDemoWorkspace(ctx context.Context, arg SetUserDemoWorkspaceParams) error
+	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	// Last content change per source (updated_at only moves when content_hash
 	// changes) — distinct from "last refreshed", which comes from River job rows.
 	SourceLastIndexed(ctx context.Context) ([]SourceLastIndexedRow, error)

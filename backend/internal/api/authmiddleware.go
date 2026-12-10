@@ -33,7 +33,8 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			return
 		}
 		switch r.URL.Path {
-		case "/api/auth/google/login", "/api/auth/google/callback":
+		case "/api/auth/google/login", "/api/auth/google/callback",
+			"/api/auth/password/login", "/api/auth/password/link", "/api/auth/password/set":
 			next.ServeHTTP(w, r)
 			return
 		}

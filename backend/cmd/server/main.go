@@ -2,12 +2,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/smtp"
 	"net/url"
 	"os"
 	"os/signal"
@@ -282,6 +284,7 @@ func run(logger *slog.Logger) error {
 			JWKS:        auth.NewJWKSCache(auth.GoogleJWKSURL, nil),
 			RedirectURI: apiOrigin(cfg) + "/api/auth/google/callback",
 		},
+		SendMail:             smtpSender(cfg),
 		Keys:                 deps.Keys,
 		Connections:          deps.Connections,
 		ConnectRedirectURI:   apiOrigin(cfg) + "/api/connections/gmail/callback",
@@ -350,6 +353,28 @@ func run(logger *slog.Logger) error {
 
 // lowered lower-cases every entry, so the allowlist comparison matches the
 // lower-cased email the callback extracts from the ID token.
+// smtpSender sends plain-text mail through the configured server, or returns
+// nil when none is configured. net/smtp upgrades to TLS with STARTTLS and
+// refuses to send the password over an unencrypted connection.
+func smtpSender(cfg *config.Config) func(to, subject, body string) error {
+	if cfg.SMTPAddr == "" {
+		return nil
+	}
+	host, _, _ := net.SplitHostPort(cfg.SMTPAddr)
+	from := cmp.Or(cfg.SMTPFrom, cfg.SMTPUsername)
+	auth := smtp.PlainAuth("", cfg.SMTPUsername, cfg.SMTPPassword, host)
+	return func(to, subject, body string) error {
+		// to is a validated bare address and subject a constant, so neither
+		// can smuggle in a header.
+		msg := "From: Cortex <" + from + ">\r\nTo: " + to + "\r\nSubject: " + subject +
+			"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
+		if err := smtp.SendMail(cfg.SMTPAddr, auth, from, []string{to}, []byte(msg)); err != nil {
+			return fmt.Errorf("smtp send: %w", err)
+		}
+		return nil
+	}
+}
+
 func lowered(items []string) []string {
 	out := make([]string, len(items))
 	for i, item := range items {

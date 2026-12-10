@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"cortex/internal/auth"
+	"cortex/internal/connections"
 	"cortex/internal/llm"
 	"cortex/internal/store"
 )
@@ -54,6 +56,9 @@ const (
 type chatRequest struct {
 	ConversationID string `json:"conversation_id"`
 	Message        string `json:"message"`
+	// Sources limits this question to some of jira, notion and gmail. Absent
+	// means every source the user's workspace has.
+	Sources []string `json:"sources"`
 }
 
 // chatResponse is the POST /api/chat success body.
@@ -127,7 +132,13 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		conversationID = &id
 	}
 
-	queued, err := s.enqueueRun(ctx, conversationID, message)
+	sources, err := normalizeSources(req.Sources)
+	if err != nil {
+		writeError(w, logger, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	queued, err := s.enqueueRun(ctx, conversationID, message, sources)
 	if err != nil {
 		var notFound *conversationNotFoundError
 		switch {
@@ -183,7 +194,7 @@ func (e *conversationNotFoundError) Error() string {
 // happen: a run row with no job to execute it (a question that silently never
 // gets answered), or a job referencing a run that was rolled back (a worker
 // looking up a row that does not exist).
-func (s *Server) enqueueRun(ctx context.Context, conversationID *uuid.UUID, message string) (queuedRun, error) {
+func (s *Server) enqueueRun(ctx context.Context, conversationID *uuid.UUID, message string, sources []string) (queuedRun, error) {
 	tx, err := s.deps.DB.Begin(ctx)
 	if err != nil {
 		return queuedRun{}, fmt.Errorf("begin transaction: %w", err)
@@ -280,6 +291,7 @@ func (s *Server) enqueueRun(ctx context.Context, conversationID *uuid.UUID, mess
 		Query:          message,
 		Status:         statusPending,
 		Model:          &model,
+		Sources:        sources,
 	})
 	if err != nil {
 		return queuedRun{}, fmt.Errorf("insert agent run: %w", err)
@@ -293,6 +305,31 @@ func (s *Server) enqueueRun(ctx context.Context, conversationID *uuid.UUID, mess
 		return queuedRun{}, fmt.Errorf("commit transaction: %w", err)
 	}
 	return queuedRun{conversationID: conversation.ID, runID: run.ID}, nil
+}
+
+// normalizeSources validates a question's chosen sources and returns them
+// sorted and deduplicated. nil (the field absent) stays nil, meaning every
+// source; an empty list is refused, since a question that may search nothing
+// cannot be answered.
+func normalizeSources(in []string) ([]string, error) {
+	if in == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if !connections.ValidSource(s) {
+			return nil, fmt.Errorf("unknown source %q: use jira, notion or gmail", s)
+		}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("sources must name at least one of jira, notion or gmail")
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // truncateRunes shortens s to at most max runes, appending an ellipsis when it

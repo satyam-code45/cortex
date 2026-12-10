@@ -90,6 +90,9 @@ type Deps struct {
 
 	// OIDC drives Google sign-in.
 	OIDC *auth.OIDC
+	// SendMail delivers the password links. Nil means no mail server: the
+	// link is logged on a local server and refused on a public one.
+	SendMail func(to, subject, body string) error
 	// Keys stores and reports users' LLM keys.
 	Keys *keys.Service
 	// APIToken is the static bearer token for non-browser callers. Empty
@@ -197,6 +200,9 @@ func NewRouter(deps Deps) http.Handler {
 		r.Use(s.requireAuth)
 		r.Get("/auth/google/login", s.handleGoogleLogin)
 		r.Get("/auth/google/callback", s.handleGoogleCallback)
+		r.Post("/auth/password/login", s.handlePasswordLogin)
+		r.Post("/auth/password/link", s.handlePasswordLink)
+		r.Post("/auth/password/set", s.handlePasswordSet)
 		r.Post("/auth/logout", s.handleLogout)
 		r.Get("/auth/me", s.handleMe)
 		r.Post("/chat", s.handleChat)

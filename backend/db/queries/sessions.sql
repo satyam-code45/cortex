@@ -22,3 +22,7 @@ DELETE FROM sessions WHERE token_hash = $1;
 -- name: DeleteExpiredSessions :execrows
 -- Opportunistic housekeeping, called on login; there is no background sweeper.
 DELETE FROM sessions WHERE expires_at <= now();
+
+-- name: DeleteUserSessions :execrows
+-- A password change signs every device out, including whoever knew the old one.
+DELETE FROM sessions WHERE user_id = $1;

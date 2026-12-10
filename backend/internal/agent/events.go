@@ -138,6 +138,8 @@ type runStartedPayload struct {
 type sourcesPayload struct {
 	Mode      string   `json:"mode"`
 	Connected []string `json:"connected"`
+	// Chosen marks a run whose question was limited to Connected.
+	Chosen bool `json:"chosen,omitempty"`
 }
 
 // connectedOrEmpty keeps the recorded connected list a JSON array, never null.

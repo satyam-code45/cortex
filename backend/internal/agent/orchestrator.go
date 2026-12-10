@@ -182,7 +182,10 @@ type Config struct {
 // run_started so a trace is honest about what it searched.
 type Sources struct {
 	Mode      string   // ModeDemo or ModeUser
-	Connected []string // sorted source names; empty in demo mode
+	Connected []string // sorted source names; empty in an unrestricted demo run
+	// Chosen is set when the question was limited to a subset of the sources;
+	// Connected then lists the ones the run kept.
+	Chosen bool
 }
 
 // Workspace modes for Sources.Mode.
@@ -438,12 +441,17 @@ func (o *Orchestrator) resolveEnvironment(ctx context.Context, runID uuid.UUID) 
 	// rows (the run and its conversation were inserted together at enqueue),
 	// so doing it outside the claim loses nothing.
 	var ownerID uuid.UUID
+	var chosen []string
 	err := o.withTx(ctx, func(q store.Querier) error {
 		owner, err := q.GetAgentRunOwner(ctx, runID)
 		if err != nil {
 			return fmt.Errorf("resolve run owner: %w", err)
 		}
 		ownerID = owner
+		chosen, err = q.GetAgentRunSources(ctx, runID)
+		if err != nil {
+			return fmt.Errorf("resolve run sources: %w", err)
+		}
 		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -492,6 +500,12 @@ func (o *Orchestrator) resolveEnvironment(ctx context.Context, runID uuid.UUID) 
 		}
 		env.registry, env.sources, env.noSourcesErr = reg, src, err
 	}
+	// The question's own choice of sources narrows whatever the workspace
+	// offers. Applied here, on the shared path, so a resumed run is rebuilt
+	// with exactly the tools its first execution had.
+	if env.noSourcesErr == nil {
+		env.registry, env.sources, env.noSourcesErr = restrictSources(env.registry, env.sources, chosen)
+	}
 	return env, true, nil
 }
 
@@ -511,6 +525,9 @@ func (o *Orchestrator) drive(ctx context.Context, state *runState, noSourcesErr 
 		reason := "your connected sources need attention — reconnect them on the Connections page"
 		if errors.Is(noSourcesErr, ErrNoSources) {
 			reason = "this question had no sources to search — connect a source on the Connections page, or switch on the demo workspace"
+		}
+		if errors.Is(noSourcesErr, ErrNoChosenSources) {
+			reason = "none of the sources chosen for this question is available — pick another, or connect it on the Connections page"
 		}
 		o.logger.Error("agent: run has no usable sources", "run_id", runID, "error", noSourcesErr)
 		if failErr := o.fail(ctx, state, reason); failErr != nil {
@@ -690,6 +707,7 @@ func (o *Orchestrator) begin(ctx context.Context, runID, ownerID uuid.UUID, regi
 			Sources: sourcesPayload{
 				Mode:      state.sources.Mode,
 				Connected: connectedOrEmpty(state.sources.Connected),
+				Chosen:    state.sources.Chosen,
 			},
 			History: recorded,
 		})

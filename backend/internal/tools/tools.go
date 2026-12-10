@@ -172,6 +172,19 @@ func (r *Registry) WriteNames() []string {
 	return out
 }
 
+// Filter returns a registry holding only the tools keep accepts. The names
+// are already unique and the schemas already parsed, so it cannot fail.
+func (r *Registry) Filter(keep func(name string) bool) *Registry {
+	out := &Registry{byName: make(map[string]Tool, len(r.names))}
+	for _, name := range r.names {
+		if keep(name) {
+			out.byName[name] = r.byName[name]
+			out.names = append(out.names, name)
+		}
+	}
+	return out
+}
+
 // Len reports how many tools are registered.
 func (r *Registry) Len() int { return len(r.byName) }
 

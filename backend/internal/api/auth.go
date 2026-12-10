@@ -3,11 +3,13 @@ package api
 import (
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"cortex/internal/auth"
@@ -141,25 +143,33 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessionToken, hash, err := auth.NewSessionToken()
-	if err != nil {
-		logger.Error("auth: mint session token", "error", err)
+	if err := s.startSession(w, r, q, user.ID); err != nil {
+		logger.Error("auth: start session", "error", err)
 		writeError(w, logger, http.StatusInternalServerError, "internal error")
 		return
 	}
+	http.Redirect(w, r, s.deps.FrontendOrigin+"/", http.StatusFound)
+}
+
+// startSession issues a session for userID and sets its cookie. Shared by the
+// Google callback and the password endpoints, so every way in yields the same
+// session.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, q *store.Queries, userID uuid.UUID) error {
+	sessionToken, hash, err := auth.NewSessionToken()
+	if err != nil {
+		return fmt.Errorf("mint session token: %w", err)
+	}
 	if _, err := q.CreateSession(r.Context(), store.CreateSessionParams{
-		UserID:    user.ID,
+		UserID:    userID,
 		TokenHash: hash,
 		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(sessionTTL).UTC(), Valid: true},
 	}); err != nil {
-		logger.Error("auth: create session", "error", err)
-		writeError(w, logger, http.StatusInternalServerError, "internal error")
-		return
+		return fmt.Errorf("create session: %w", err)
 	}
 	// Opportunistic housekeeping: there is no background sweeper, and login is
 	// the one moment expired rows are guaranteed to be near a write anyway.
 	if _, err := q.DeleteExpiredSessions(r.Context()); err != nil {
-		logger.Warn("auth: sweep expired sessions", "error", err)
+		s.deps.Logger.Warn("auth: sweep expired sessions", "error", err)
 	}
 
 	secure, sameSite := s.cookieAttrs(r)
@@ -172,7 +182,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		Secure:   secure,
 		SameSite: sameSite,
 	})
-	http.Redirect(w, r, s.deps.FrontendOrigin+"/", http.StatusFound)
+	return nil
 }
 
 // handleLogout revokes the session row and expires the cookie.

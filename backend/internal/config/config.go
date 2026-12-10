@@ -214,6 +214,15 @@ type Config struct {
 	// AuthAllowedEmails, when set, restricts sign-in to these addresses.
 	// Empty means any Google account may sign in.
 	AuthAllowedEmails []string
+	// SMTPAddr, host:port of the mail server that sends password links (port
+	// 587 with STARTTLS; Gmail is smtp.gmail.com:587 with an app password).
+	// Empty disables mail: links are logged locally and refused in production.
+	SMTPAddr string
+	// SMTPUsername and SMTPPassword authenticate to it.
+	SMTPUsername string
+	SMTPPassword string
+	// SMTPFrom is the sender address; defaults to SMTPUsername.
+	SMTPFrom string
 	// AuthAPIToken is the static bearer token for non-browser callers — make
 	// index and scripts (required). Requests carrying it act as DevUserEmail
 	// with admin rights, so it is an operator credential.
@@ -295,6 +304,7 @@ func (c Config) String() string {
 		"JiraProjects:%s NotionToken:%s NotionParentPageID:%s "+
 		"GmailCredentialsPath:%s GmailTokenPath:%s GmailTokenJSON:%s GmailQueryScope:%s "+
 		"GoogleOAuthClientID:%s GoogleOAuthClientSecret:%s AuthAllowedEmails:%s "+
+		"SMTPAddr:%s SMTPUsername:%s SMTPPassword:%s SMTPFrom:%s "+
 		"AuthAPIToken:%s AdminEmails:%s DevUserEmail:%s LLMKeyEncryptionSecret:%s "+
 		"RunsPerUserPerHour:%d IndexRefreshCooldown:%s "+
 		"ActionTTL:%s WritesPerUserPerHour:%d WriteActionWorkers:%d GmailSendAllowedDomains:%s "+
@@ -306,6 +316,7 @@ func (c Config) String() string {
 		strings.Join(c.JiraProjects, ","), redact(c.NotionToken), c.NotionParentPageID,
 		c.GmailCredentialsPath, c.GmailTokenPath, redact(c.GmailTokenJSON), c.GmailQueryScope,
 		c.GoogleOAuthClientID, redact(c.GoogleOAuthClientSecret), strings.Join(c.AuthAllowedEmails, ","),
+		c.SMTPAddr, c.SMTPUsername, redact(c.SMTPPassword), c.SMTPFrom,
 		redact(c.AuthAPIToken), strings.Join(c.AdminEmails, ","), c.DevUserEmail, redact(c.LLMKeyEncryptionSecret),
 		c.RunsPerUserPerHour, c.IndexRefreshCooldown,
 		c.ActionTTL, c.WritesPerUserPerHour, c.WriteActionWorkers,
@@ -381,6 +392,10 @@ func Load() (*Config, error) {
 		GoogleOAuthClientSecret: strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")),
 		AuthAllowedEmails:       envList("AUTH_ALLOWED_EMAILS"),
 		AuthAPIToken:            strings.TrimSpace(os.Getenv("AUTH_API_TOKEN")),
+		SMTPAddr:                strings.TrimSpace(os.Getenv("SMTP_ADDR")),
+		SMTPUsername:            strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+		SMTPPassword:            strings.TrimSpace(os.Getenv("SMTP_PASSWORD")),
+		SMTPFrom:                strings.TrimSpace(os.Getenv("SMTP_FROM")),
 		AdminEmails:             envList("ADMIN_EMAILS"),
 		DevUserEmail:            envOr("DEV_USER_EMAIL", DefaultDevUserEmail),
 		LLMKeyEncryptionSecret:  strings.TrimSpace(os.Getenv("LLM_KEY_ENCRYPTION_SECRET")),

@@ -251,19 +251,29 @@ var sourceGuides = map[string]string{
 // model with no clock will either refuse or invent one.
 func buildSystemPrompt(today string, toolNames []string, src Sources, canWrite bool) string {
 	var b strings.Builder
-	if src.Mode == ModeUser {
+	if src.Mode == ModeUser || src.Chosen {
 		b.WriteString(promptHead)
-		fmt.Fprintf(&b, "4. For this run you can see %s — the %s this user connected. Unconnected systems and the\n"+
-			"   demo knowledge base do not exist here: never cite them, and never invent their contents.\n",
-			formatSourceList(src.Connected), pluralSystem(len(src.Connected)))
+		if src.Chosen {
+			fmt.Fprintf(&b, "4. For this run you can see %s — the %s the user chose for this question. Other systems and\n"+
+				"   the knowledge base are out of bounds here: never cite them, and never invent their contents.\n",
+				formatSourceList(src.Connected), pluralSystem(len(src.Connected)))
+		} else {
+			fmt.Fprintf(&b, "4. For this run you can see %s — the %s this user connected. Unconnected systems and the\n"+
+				"   demo knowledge base do not exist here: never cite them, and never invent their contents.\n",
+				formatSourceList(src.Connected), pluralSystem(len(src.Connected)))
+		}
 		for _, source := range src.Connected {
 			b.WriteString(sourceGuides[source])
 		}
 		// Numbered 5 explicitly so the user-mode HOW TO WORK list has no hole
 		// where the demo knowledge base (item 5) would sit — a model told to
 		// follow a numbered method should not go looking for a missing step.
-		b.WriteString("5. There is no knowledge base for this run — it indexes only the demo workspace. Search the\n" +
-			"   connected systems directly.\n")
+		if src.Chosen {
+			b.WriteString("5. There is no knowledge base for this run. Search the chosen systems directly.\n")
+		} else {
+			b.WriteString("5. There is no knowledge base for this run — it indexes only the demo workspace. Search the\n" +
+				"   connected systems directly.\n")
+		}
 		if len(src.Connected) >= 2 {
 			b.WriteString(crossSourceGuide)
 		} else {

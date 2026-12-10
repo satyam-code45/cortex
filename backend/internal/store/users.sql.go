@@ -7,6 +7,8 @@ package store
 
 import (
 	"context"
+
+	"github.com/google/uuid"
 )
 
 const getUserByEmail = `-- name: GetUserByEmail :one
@@ -27,6 +29,39 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.UseDemoWorkspace,
 	)
 	return i, err
+}
+
+const getUserPasswordByEmail = `-- name: GetUserPasswordByEmail :one
+SELECT u.id, p.hash AS password_hash
+FROM users u LEFT JOIN user_passwords p ON p.user_id = u.id
+WHERE u.email = $1
+`
+
+type GetUserPasswordByEmailRow struct {
+	ID           uuid.UUID `json:"id"`
+	PasswordHash *string   `json:"password_hash"`
+}
+
+func (q *Queries) GetUserPasswordByEmail(ctx context.Context, email string) (GetUserPasswordByEmailRow, error) {
+	row := q.db.QueryRow(ctx, getUserPasswordByEmail, email)
+	var i GetUserPasswordByEmailRow
+	err := row.Scan(&i.ID, &i.PasswordHash)
+	return i, err
+}
+
+const setUserPassword = `-- name: SetUserPassword :exec
+INSERT INTO user_passwords (user_id, hash) VALUES ($1, $2)
+ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, updated_at = now()
+`
+
+type SetUserPasswordParams struct {
+	UserID uuid.UUID `json:"user_id"`
+	Hash   string    `json:"hash"`
+}
+
+func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error {
+	_, err := q.db.Exec(ctx, setUserPassword, arg.UserID, arg.Hash)
+	return err
 }
 
 const upsertGoogleUser = `-- name: UpsertGoogleUser :one

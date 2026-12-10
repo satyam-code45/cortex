@@ -21,7 +21,7 @@ SET status        = 'completed',
     output_tokens = $5,
     finished_at   = now()
 WHERE id = $1
-RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at
+RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at, sources
 `
 
 type CompleteAgentRunParams struct {
@@ -54,6 +54,7 @@ func (q *Queries) CompleteAgentRun(ctx context.Context, arg CompleteAgentRunPara
 		&i.OutputTokens,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.Sources,
 	)
 	return i, err
 }
@@ -86,7 +87,7 @@ SET status      = 'failed',
     latency_ms  = $3,
     finished_at = now()
 WHERE id = $1
-RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at
+RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at, sources
 `
 
 type FailAgentRunParams struct {
@@ -111,12 +112,13 @@ func (q *Queries) FailAgentRun(ctx context.Context, arg FailAgentRunParams) (Age
 		&i.OutputTokens,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.Sources,
 	)
 	return i, err
 }
 
 const getAgentRun = `-- name: GetAgentRun :one
-SELECT id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at FROM agent_runs WHERE id = $1
+SELECT id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at, sources FROM agent_runs WHERE id = $1
 `
 
 func (q *Queries) GetAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, error) {
@@ -135,12 +137,13 @@ func (q *Queries) GetAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, erro
 		&i.OutputTokens,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.Sources,
 	)
 	return i, err
 }
 
 const getAgentRunForUser = `-- name: GetAgentRunForUser :one
-SELECT r.id, r.conversation_id, r.query, r.status, r.model, r.answer, r.error, r.latency_ms, r.input_tokens, r.output_tokens, r.created_at, r.finished_at FROM agent_runs r
+SELECT r.id, r.conversation_id, r.query, r.status, r.model, r.answer, r.error, r.latency_ms, r.input_tokens, r.output_tokens, r.created_at, r.finished_at, r.sources FROM agent_runs r
          JOIN conversations c ON c.id = r.conversation_id
 WHERE r.id = $1 AND c.user_id = $2
 `
@@ -169,6 +172,7 @@ func (q *Queries) GetAgentRunForUser(ctx context.Context, arg GetAgentRunForUser
 		&i.OutputTokens,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.Sources,
 	)
 	return i, err
 }
@@ -188,10 +192,22 @@ func (q *Queries) GetAgentRunOwner(ctx context.Context, id uuid.UUID) (uuid.UUID
 	return user_id, err
 }
 
+const getAgentRunSources = `-- name: GetAgentRunSources :one
+SELECT sources FROM agent_runs WHERE id = $1
+`
+
+// The sources chosen for the run's question; NULL means all of them.
+func (q *Queries) GetAgentRunSources(ctx context.Context, id uuid.UUID) ([]string, error) {
+	row := q.db.QueryRow(ctx, getAgentRunSources, id)
+	var sources []string
+	err := row.Scan(&sources)
+	return sources, err
+}
+
 const insertAgentRun = `-- name: InsertAgentRun :one
-INSERT INTO agent_runs (conversation_id, query, status, model)
-VALUES ($1, $2, $3, $4)
-RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at
+INSERT INTO agent_runs (conversation_id, query, status, model, sources)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at, sources
 `
 
 type InsertAgentRunParams struct {
@@ -199,6 +215,7 @@ type InsertAgentRunParams struct {
 	Query          string    `json:"query"`
 	Status         string    `json:"status"`
 	Model          *string   `json:"model"`
+	Sources        []string  `json:"sources"`
 }
 
 func (q *Queries) InsertAgentRun(ctx context.Context, arg InsertAgentRunParams) (AgentRun, error) {
@@ -207,6 +224,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, arg InsertAgentRunParams) 
 		arg.Query,
 		arg.Status,
 		arg.Model,
+		arg.Sources,
 	)
 	var i AgentRun
 	err := row.Scan(
@@ -222,6 +240,7 @@ func (q *Queries) InsertAgentRun(ctx context.Context, arg InsertAgentRunParams) 
 		&i.OutputTokens,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.Sources,
 	)
 	return i, err
 }
@@ -298,7 +317,7 @@ SET status        = 'awaiting_approval',
     output_tokens = $3
 WHERE id = $1
   AND status = 'running'
-RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at
+RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at, sources
 `
 
 type PauseAgentRunParams struct {
@@ -329,6 +348,7 @@ func (q *Queries) PauseAgentRun(ctx context.Context, arg PauseAgentRunParams) (A
 		&i.OutputTokens,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.Sources,
 	)
 	return i, err
 }
@@ -338,7 +358,7 @@ UPDATE agent_runs
 SET status = 'running'
 WHERE id = $1
   AND status IN ('awaiting_approval', 'running')
-RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at
+RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at, sources
 `
 
 // awaiting_approval -> running, claiming a paused run for the resume job.
@@ -363,6 +383,7 @@ func (q *Queries) ResumeAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, e
 		&i.OutputTokens,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.Sources,
 	)
 	return i, err
 }
@@ -372,7 +393,7 @@ UPDATE agent_runs
 SET status = 'running'
 WHERE id = $1
   AND status IN ('pending', 'running')
-RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at
+RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at, sources
 `
 
 // Claims a queued run. The status guard makes the transition idempotent for a
@@ -395,6 +416,7 @@ func (q *Queries) StartAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, er
 		&i.OutputTokens,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.Sources,
 	)
 	return i, err
 }
