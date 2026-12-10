@@ -24,7 +24,6 @@ import {
   sourceLabel,
 } from "@/components/actions/actionCopy";
 import { PayloadFields } from "@/components/actions/PayloadFields";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiRequestError, approveAction, rejectAction } from "@/lib/api";
 import type { AgentAction } from "@/lib/types";
@@ -91,20 +90,25 @@ export function ApprovalCard({
   }
 
   return (
-    <section className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4">
-      <header className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline">{sourceLabel(action.source)}</Badge>
-        <h3 className="text-sm font-semibold">{actionLabel(action.action)}</h3>
+    <section className="sb-rise overflow-hidden rounded-2xl border border-border bg-card">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-amber-500/[0.06] px-5 py-3">
+        <span className="relative flex size-2">
+          <span className="absolute inset-0 animate-ping rounded-full bg-amber-500/50" />
+          <span className="relative size-2 rounded-full bg-amber-500" />
+        </span>
+        <h3 className="text-sm font-medium tracking-normal">{actionLabel(action.action)}</h3>
+        <span className="text-xs text-muted-foreground">{sourceLabel(action.source)}</span>
         <span className="ml-auto text-xs text-muted-foreground">
           Nothing has happened yet
         </span>
       </header>
 
-      <p className="mt-2 text-sm font-medium">
+      <div className="px-5 pb-5">
+      <p className="mt-4 text-[15px] font-medium">
         {consequence(action.action, proposed)}
       </p>
 
-      <div className="mt-3 border-t pt-3">
+      <div className="mt-4">
         {/* The payload in full. When there is an editable body it is rendered
             below as a textarea instead, so the same text never appears twice. */}
         <PayloadFields
@@ -116,11 +120,11 @@ export function ApprovalCard({
           <div className="mt-3 space-y-1">
             <label
               htmlFor={`body-${action.id}`}
-              className="text-xs font-medium tracking-wide text-muted-foreground uppercase"
+              className="text-xs text-muted-foreground"
             >
               {body.label}
               {edited && (
-                <span className="ml-2 normal-case text-amber-600">edited</span>
+                <span className="ml-2 text-amber-700 dark:text-amber-500">edited</span>
               )}
             </label>
             <textarea
@@ -128,7 +132,7 @@ export function ApprovalCard({
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               rows={Math.min(18, Math.max(5, draft.split("\n").length + 1))}
-              className="w-full rounded-md border bg-background p-2 font-sans text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="w-full rounded-lg border border-input bg-background px-3 py-2.5 font-sans text-sm leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             />
             {edited && (
               <p className="text-xs text-muted-foreground">
@@ -144,7 +148,7 @@ export function ApprovalCard({
         <div className="mt-3 space-y-1">
           <label
             htmlFor={`reason-${action.id}`}
-            className="text-xs font-medium tracking-wide text-muted-foreground uppercase"
+            className="text-xs text-muted-foreground"
           >
             Why are you declining?
           </label>
@@ -156,7 +160,7 @@ export function ApprovalCard({
             onChange={(e) => setReason(e.target.value)}
             rows={2}
             placeholder="e.g. we already emailed her yesterday"
-            className="w-full rounded-md border bg-background p-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
           />
           <p className="text-xs text-muted-foreground">
             The agent is told your reason and continues its answer with it, so a
@@ -178,7 +182,7 @@ export function ApprovalCard({
         </p>
       )}
 
-      <footer className="mt-3 flex flex-wrap gap-2">
+      <footer className="mt-4 flex flex-wrap gap-2">
         <Button onClick={approve} disabled={busy !== null}>
           {busy === "approve"
             ? "Carrying out…"
@@ -216,6 +220,7 @@ export function ApprovalCard({
           </Button>
         )}
       </footer>
+      </div>
     </section>
   );
 }

@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
 import { AppShell } from "@/components/nav/AppShell";
+import ScrollReveal from "@/components/ScrollReveal";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -48,6 +49,7 @@ export default function RootLayout({
     >
       <body className="h-dvh bg-background text-foreground">
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
+        <ScrollReveal />
         <AppShell>{children}</AppShell>
       </body>
     </html>

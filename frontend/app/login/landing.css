@@ -1,0 +1,16 @@
+/* Landing-only motion. Everything else comes from app/globals.css. */
+@keyframes lp-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.lp-bar { width: 100%; transform-origin: left; animation: lp-bar 4000ms linear both; }
+
+@keyframes lp-blink { 50% { opacity: 0; } }
+.lp-caret { animation: lp-blink 1s steps(1) infinite; }
+
+/* The FAQ's marker turns as its answer opens. */
+.lp-faq summary::-webkit-details-marker { display: none; }
+.lp-faq summary svg { transition: transform 200ms var(--ease-out); }
+.lp-faq[open] summary svg { transform: rotate(45deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-bar { animation: none; transform: none; }
+  .lp-caret { animation: none; }
+}

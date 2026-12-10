@@ -271,6 +271,8 @@ export interface RunStartedPayload {
 export interface RunSources {
   mode: "demo" | "user" | "";
   connected: string[];
+  // Set when the question was limited to `connected`.
+  chosen?: boolean;
 }
 
 // llmCallPayload

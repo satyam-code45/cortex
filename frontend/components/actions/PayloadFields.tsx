@@ -66,15 +66,15 @@ function Field({
 }) {
   if (!value.trim()) return null;
   return (
-    <div className={block ? "space-y-1" : "flex gap-2 text-sm"}>
-      <dt className="shrink-0 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+    <div className={block ? "space-y-1.5" : "grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-3 text-sm"}>
+      <dt className="shrink-0 text-xs text-muted-foreground">
         {label}
       </dt>
       <dd
         className={[
           "min-w-0 text-sm break-words",
           mono ? "font-mono text-xs" : "",
-          block ? "whitespace-pre-wrap" : "",
+          block ? "whitespace-pre-wrap rounded-lg border border-border bg-background px-3 py-2.5 leading-relaxed" : "",
         ]
           .filter(Boolean)
           .join(" ")}

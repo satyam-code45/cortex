@@ -185,3 +185,19 @@ export function resultLink(action: AgentAction): string | null {
   const url = action.result?.detail?.["url"];
   return typeof url === "string" && url.startsWith("http") ? url : null;
 }
+
+// statusDot colours the small dot beside a status: the only colour on an action card.
+export function statusDot(status: ActionStatus): string {
+  switch (status) {
+    case "executed":
+      return "bg-emerald-500";
+    case "failed":
+      return "bg-destructive";
+    case "expired":
+      return "bg-amber-500";
+    case "rejected":
+      return "bg-muted-foreground/50";
+    default:
+      return "bg-primary";
+  }
+}

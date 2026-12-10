@@ -7,9 +7,9 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
+  --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-sans);
+  --font-heading: var(--font-geist-sans);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -35,6 +35,7 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-signal: var(--signal);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -49,30 +50,33 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  /* Warm stone ramp and one ember accent: Cortex reads evidence, so its page
+     is a ledger, not a whiteboard. Hairlines are the text colour at 10%. */
+  --background: #f7f5f1;
+  --foreground: #1c1915;
+  --card: #fffdf9;
+  --card-foreground: #1c1915;
+  --popover: #fffdf9;
+  --popover-foreground: #1c1915;
+  --primary: oklch(0.58 0.17 45);
+  --primary-foreground: #fffaf3;
+  --secondary: #efebe4;
+  --secondary-foreground: #1c1915;
+  --muted: #efebe4;
+  --muted-foreground: #6b645a;
+  --accent: #ece7df;
+  --accent-foreground: #1c1915;
+  --destructive: #c8341f;
+  --border: rgb(28 25 21 / 0.1);
+  --input: rgb(28 25 21 / 0.16);
+  --ring: oklch(0.58 0.17 45);
+  --signal: oklch(0.72 0.16 65);
   --radius: 0.625rem;
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -84,29 +88,30 @@
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  --background: #12110f;
+  --foreground: #ece6dc;
+  --card: #1a1816;
+  --card-foreground: #ece6dc;
+  --popover: #1a1816;
+  --popover-foreground: #ece6dc;
+  --primary: oklch(0.76 0.14 60);
+  --primary-foreground: #1a1206;
+  --secondary: #24211d;
+  --secondary-foreground: #ece6dc;
+  --muted: #24211d;
+  --muted-foreground: #a39a8c;
+  --accent: #26231f;
+  --accent-foreground: #ece6dc;
+  --destructive: #f06a4f;
+  --border: rgb(236 230 220 / 0.09);
+  --input: rgb(236 230 220 / 0.15);
+  --ring: oklch(0.76 0.14 60);
+  --signal: oklch(0.8 0.15 70);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -128,6 +133,186 @@
     @apply font-sans;
   }
 }
+/* Counts and costs line up column-wise instead of jittering. */
+.nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* ── Typographic and interaction defaults ────────────────────────────────── */
+
+/* Large headings default to loose browser tracking and read soft. */
+h1, h2, h3 {
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+/* Anchor jumps land abruptly without this. */
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ── Motion: things arriving, one curve. ── */
+:root { --ease-out: cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes sb-draw { to { stroke-dashoffset: 0; } }
+@keyframes sb-fade { from { opacity: 0; } to { opacity: 1; } }
+/* Things settle into place, a little out of focus first: an answer resolving. */
+@keyframes sb-rise { from { opacity: 0; transform: scale(0.985); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+/* pathLength="1" on the path makes one dash the whole stroke. */
+.sb-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: sb-draw 700ms var(--ease-out) both; }
+.sb-fade { animation: sb-fade 400ms var(--ease-out) both; }
+.sb-rise { animation: sb-rise 420ms var(--ease-out) both; }
+/* Every focusable thing gets a visible ring, not just the ones we remembered.
+   In the base layer, so a component that draws its own focus style wins. */
+@layer base {
+  :where(a, button, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Keyboard users need a way past the nav. */
+.skip-link {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  z-index: 100;
+}
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+/* ── Backdrop ── */
+/* Plain surfaces: the content carries the page. The classes stay so pages
+   can opt back into a texture in one place. */
+.paper, .hero-paper { background-image: none; }
+/* A light film grain over everything, so plain surfaces are not flat. */
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: 100; pointer-events: none; opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.dark body::after { opacity: 0.07; mix-blend-mode: overlay; }
+
+/* ── Trace field (landing/TraceField.tsx): one 7s cycle for every part.
+   0–35%    signals leave the sources (each card flashes as its own leaves)
+   38–55%   the agent loop pulses; signals carry on to the answer
+   55–95%   the answer writes itself, one cited line at a time            */
+.cx-field { --cycle: 7s; }
+@keyframes cx-dot { 0% { stroke-dashoffset: 1.02; opacity: 1; } 32% { stroke-dashoffset: -0.02; opacity: 1; } 32.1%, 100% { opacity: 0; } }
+@keyframes cx-tail { 0% { stroke-dashoffset: 1.1; opacity: 0.45; } 32% { stroke-dashoffset: 0.06; opacity: 0.45; } 32.1%, 100% { opacity: 0; } }
+@keyframes cx-dot-late { 0%, 42% { stroke-dashoffset: 1.02; opacity: 0; } 42.1% { opacity: 1; } 54% { stroke-dashoffset: -0.02; opacity: 1; } 54.1%, 100% { opacity: 0; } }
+@keyframes cx-tail-late { 0%, 42% { stroke-dashoffset: 1.1; opacity: 0; } 42.1% { opacity: 0.45; } 54% { stroke-dashoffset: 0.06; opacity: 0.45; } 54.1%, 100% { opacity: 0; } }
+@keyframes cx-flash { 0% { opacity: 0; } 3% { opacity: 1; } 22%, 100% { opacity: 0; } }
+@keyframes cx-flash-late { 0%, 53% { opacity: 0; } 56% { opacity: 1; } 75%, 100% { opacity: 0; } }
+@keyframes cx-pulse { 0%, 36% { transform: scale(1); opacity: 0; } 38% { opacity: 0.35; } 56%, 100% { transform: scale(2); opacity: 0; } }
+@keyframes cx-core { 0%, 35% { transform: scale(1); } 40% { transform: scale(1.5); } 50%, 100% { transform: scale(1); } }
+@keyframes cx-spin { to { transform: rotate(360deg); } }
+@keyframes cx-line-1 { 0%, 56% { opacity: 0; transform: translateY(6px); } 60%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+@keyframes cx-line-2 { 0%, 64% { opacity: 0; transform: translateY(6px); } 68%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+@keyframes cx-line-3 { 0%, 72% { opacity: 0; transform: translateY(6px); } 76%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+.cx-dot { stroke-dasharray: 0.0001 1.2; opacity: 0; }
+.cx-tail { stroke-dasharray: 0.08 1.2; opacity: 0; }
+.cx-flash { fill: none; opacity: 0; }
+.cx-pulse { opacity: 0; }
+.cx-pulse, .cx-core, .cx-spin { transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .cx-field .cx-dot { animation: cx-dot var(--cycle) cubic-bezier(0.45, 0, 0.25, 1) infinite; }
+  .cx-field .cx-tail { animation: cx-tail var(--cycle) cubic-bezier(0.45, 0, 0.25, 1) infinite; }
+  .cx-field .cx-late .cx-dot { animation-name: cx-dot-late; }
+  .cx-field .cx-late .cx-tail { animation-name: cx-tail-late; }
+  .cx-field .cx-flash { animation: cx-flash var(--cycle) ease-out infinite; }
+  .cx-field .cx-flash-late { animation-name: cx-flash-late; }
+  .cx-field .cx-pulse { animation: cx-pulse var(--cycle) ease-out infinite; }
+  .cx-field .cx-core { animation: cx-core var(--cycle) var(--ease-out) infinite; }
+  .cx-field .cx-spin { animation: cx-spin 14s linear infinite; }
+  .cx-field .cx-line-1 { animation: cx-line-1 var(--cycle) var(--ease-out) infinite; }
+  .cx-field .cx-line-2 { animation: cx-line-2 var(--cycle) var(--ease-out) infinite; }
+  .cx-field .cx-line-3 { animation: cx-line-3 var(--cycle) var(--ease-out) infinite; }
+}
+/* A scan line that sweeps down a panel while the agent works. */
+@keyframes cx-scan { from { transform: translateY(-100%); } to { transform: translateY(100%); } }
+.cx-scan { animation: cx-scan 2.4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .cx-scan { animation: none; opacity: 0; } }
+
+
+/* ── Scroll reveals. ScrollReveal adds .reveal-ready to <html> and .in to each
+   element as it enters the view, so without scripting everything just shows. ── */
+/* ── Heading motion: three kinds, each for its place (Words.tsx, RotatingWord.tsx)
+   rise      the whole heading lifts out of one mask: section heads, page titles
+   assemble  letters focus in at scattered moments: the one hero heading
+   roll      a word rolls through the sources: the chat's empty state        */
+@keyframes cx-rise { from { transform: translateY(110%); } to { transform: none; } }
+@keyframes cx-ch { from { opacity: 0; filter: blur(12px); transform: scale(1.35); } to { opacity: 1; filter: none; transform: none; } }
+@keyframes cx-mark { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.cx-rise { display: block; overflow: clip; overflow-clip-margin: 0.15em; padding-bottom: 0.1em; margin-bottom: -0.1em; }
+.cx-rise > span { display: block; }
+.cx-word { display: inline-block; white-space: nowrap; }
+.cx-ch { display: inline-block; white-space: pre; }
+.cx-mark { position: relative; white-space: nowrap; }
+.cx-mark::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0.02em; height: 0.09em; border-radius: 1em;
+  background: var(--mark); transform-origin: 50% 50%;
+}
+.cx-roll { transition: transform 600ms var(--ease-out), opacity 450ms var(--ease-out), filter 450ms var(--ease-out); }
+.cx-roll[data-state="wait"] { opacity: 0; transform: translateY(70%); filter: blur(6px); transition: none; }
+.cx-roll[data-state="out"] { opacity: 0; transform: translateY(-70%); filter: blur(6px); }
+@media (prefers-reduced-motion: no-preference) {
+  .cx-now.cx-rise > span { animation: cx-rise 800ms var(--ease-out) both 80ms; }
+  .cx-now.cx-assemble .cx-ch { animation: cx-ch 650ms var(--ease-out) both; animation-delay: calc(var(--r) * 900ms + 100ms); }
+  .cx-now.cx-assemble .cx-mark::after { animation: cx-mark 600ms var(--ease-out) both 1150ms; }
+
+  .reveal-ready .sb-words.cx-rise > span { transform: translateY(110%); transition: transform 850ms var(--ease-out); }
+  .reveal-ready .sb-words.cx-rise.in > span { transform: none; }
+
+  /* Paragraphs and blocks: fade and rise, after the heading has started. */
+  .reveal-ready [data-reveal] {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(6px);
+    transition: opacity 700ms var(--ease-out), transform 800ms var(--ease-out), filter 800ms var(--ease-out);
+    transition-delay: var(--delay, 150ms);
+  }
+  .reveal-ready [data-reveal].in { opacity: 1; transform: none; filter: none; }
+
+  /* Lists and grids: children settle in a scattered order, not a sweep. */
+  .reveal-ready [data-reveal-children] > * {
+    opacity: 0;
+    transform: scale(0.97);
+    filter: blur(4px);
+    transition: opacity 600ms var(--ease-out), transform 700ms var(--ease-out), filter 700ms var(--ease-out);
+  }
+  .reveal-ready [data-reveal-children].in > * { opacity: 1; transform: none; filter: none; }
+  [data-reveal-children] > :nth-child(6n + 1) { transition-delay: 160ms; }
+  [data-reveal-children] > :nth-child(6n + 2) { transition-delay: 0ms; }
+  [data-reveal-children] > :nth-child(6n + 3) { transition-delay: 260ms; }
+  [data-reveal-children] > :nth-child(6n + 4) { transition-delay: 80ms; }
+  [data-reveal-children] > :nth-child(6n + 5) { transition-delay: 320ms; }
+  [data-reveal-children] > :nth-child(6n) { transition-delay: 200ms; }
+
+  /* Strokes draw themselves when they arrive. */
+  .reveal-ready .sb-draw-view { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 1200ms var(--ease-out) 300ms; }
+  .reveal-ready .in .sb-draw-view, .reveal-ready .sb-draw-view.in { stroke-dashoffset: 0; }
+}
+
 /* Markdown rendering for chat answers. Hand-rolled instead of the typography
    plugin: the answers use a narrow slice of markdown, and chip buttons must
    inherit line height cleanly. */

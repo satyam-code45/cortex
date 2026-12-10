@@ -10,6 +10,7 @@
 
 import {
   Brain,
+  ListTree,
   CheckCircle2,
   PauseCircle,
   PlayCircle,
@@ -20,7 +21,6 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 
-import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   ToolCallCard,
@@ -44,6 +44,7 @@ import type {
   Trace,
 } from "@/lib/types";
 import type { RunStream } from "@/lib/useRunStream";
+import { cn } from "@/lib/utils";
 
 interface Props {
   runId: string | null;
@@ -288,90 +289,113 @@ export function TracePanel({ runId, stream, trace }: Props) {
 
   if (!runId) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <p className="max-w-52 text-center text-sm text-muted-foreground">
-          The agent&apos;s investigation appears here, step by step, when you
-          ask a question.
-        </p>
+      <div className="flex flex-1 flex-col">
+        <PanelHead title="Trace" />
+        <div className="flex flex-1 items-center justify-center p-8">
+          <div className="max-w-60 text-center">
+            <ListTree className="mx-auto size-5 text-muted-foreground" strokeWidth={1.5} />
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              The agent&apos;s investigation appears here, step by step, when you ask a question.
+            </p>
+          </div>
+        </div>
       </div>
     );
   }
 
   const loading = events.length === 0;
+  const live = !loading && view.phase !== "Done" && view.phase !== "Failed";
+  const toolItems = view.items.filter((i) => i.kind === "tool_call");
+  const lastTool = toolItems[toolItems.length - 1];
+  let step = 0;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-b p-3">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Agent trace
-        </p>
-        <p className="mt-1 flex items-center gap-2 text-sm font-medium">
-          {view.phase !== "Done" && view.phase !== "Failed" && !loading && (
-            <span className="size-2 animate-pulse rounded-full bg-primary" />
+      <PanelHead title="Trace">
+        <p className="flex items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
+          {live ? (
+            <span className="relative flex size-2">
+              <span className="absolute inset-0 animate-ping rounded-full bg-primary/40" />
+              <span className="relative size-2 rounded-full bg-primary" />
+            </span>
+          ) : (
+            <span className={cn("size-2 rounded-full", view.phase === "Failed" ? "bg-destructive" : "bg-emerald-500")} />
           )}
-          {loading ? "Waiting for events…" : view.phase}
+          {loading ? "Waiting for events" : view.phase.replace(/…$/, "")}
         </p>
-      </div>
+      </PanelHead>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-2 p-3">
+        <div className="flex flex-col gap-1 p-4">
           {view.items.map((item) =>
             item.kind === "tool_call" ? (
-              <ToolCallCard key={item.seq} call={item.call} />
+              <ToolCallCard key={item.seq} call={item.call} step={++step} last={item === lastTool} />
             ) : item.kind === "note" ? (
               <NoteRow key={item.seq} item={item} />
             ) : item.kind === "llm_call" ? (
-              <div
-                key={item.seq}
-                className="flex items-center gap-2 px-1 text-xs text-muted-foreground"
-              >
+              <div key={item.seq} className="flex items-center gap-2 py-1.5 pl-9 text-[11px] text-muted-foreground">
                 <Brain className="size-3.5 shrink-0" />
-                <span className="truncate">
-                  {item.payload.purpose} · {item.payload.model}
+                <span className="truncate">{item.payload.purpose}</span>
+                <span className="truncate text-muted-foreground/70">{item.payload.model}</span>
+                <span className="nums ml-auto shrink-0">
+                  {formatTokens(item.payload.input_tokens + item.payload.output_tokens)} tokens
                 </span>
-                <span className="ml-auto shrink-0 tabular-nums">
-                  {item.payload.input_tokens + item.payload.output_tokens} tok ·{" "}
-                  {formatLatency(item.payload.latency_ms)}
-                </span>
+                <span className="nums w-10 shrink-0 text-right">{formatLatency(item.payload.latency_ms)}</span>
               </div>
             ) : (
-              <div
-                key={item.seq}
-                className="flex items-center gap-2 px-1 text-xs text-muted-foreground"
-              >
+              <div key={item.seq} className="flex items-center gap-2 py-1.5 pl-9 text-[11px] text-muted-foreground">
                 <Quote className="size-3.5 shrink-0" />
                 <span>
                   {item.payload.skipped
                     ? `citations skipped: ${item.payload.skipped}`
-                    : `${item.payload.citations.length} citations (${item.payload.dropped} dropped)`}
+                    : `${item.payload.citations.length} citations attached${item.payload.dropped ? `, ${item.payload.dropped} dropped` : ""}`}
                 </span>
               </div>
             ),
           )}
+          {loading &&
+            [0, 1, 2].map((i) => <div key={i} className="ml-9 h-16 animate-pulse rounded-xl bg-muted/60" />)}
           {view.failedError && (
-            <div className="rounded-md border border-destructive/50 bg-destructive/10 p-2 text-xs text-destructive">
+            <div className="mt-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
               {view.failedError}
             </div>
           )}
         </div>
       </ScrollArea>
 
-      <Separator />
-      <footer className="flex items-center gap-3 p-3 text-xs tabular-nums text-muted-foreground">
-        <span>{view.totals.llmCalls} LLM calls</span>
-        <span>{view.totals.toolCalls} tools</span>
-        <span>
-          {view.totals.inputTokens + view.totals.outputTokens} tokens
-        </span>
-        {view.totals.latencyMs !== null && (
-          <span className="ml-auto">{formatLatency(view.totals.latencyMs)}</span>
-        )}
+      <footer className="grid grid-cols-4 border-t border-border">
+        <Stat label="Model calls" value={String(view.totals.llmCalls)} />
+        <Stat label="Tool calls" value={String(view.totals.toolCalls)} />
+        <Stat label="Tokens" value={formatTokens(view.totals.inputTokens + view.totals.outputTokens)} />
+        <Stat label="Time" value={view.totals.latencyMs !== null ? formatLatency(view.totals.latencyMs) : "–"} />
       </footer>
     </div>
   );
 }
 
-// NoteRow renders one approval-gate row.
+function PanelHead({ title, children }: { title: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
+      <h2 className="text-sm font-medium">{title}</h2>
+      {children}
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="border-r border-border px-3 py-3 last:border-r-0">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="nums mt-0.5 text-sm">{value}</p>
+    </div>
+  );
+}
+
+// 33,994 → 34k: the panel is narrow and exact counts are in the API.
+function formatTokens(n: number): string {
+  return n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
 function NoteRow({
   item,
 }: {
@@ -391,15 +415,15 @@ function NoteRow({
               : Send;
   const tone =
     item.tone === "warn"
-      ? "text-amber-600"
+      ? "text-amber-700 dark:text-amber-500"
       : item.tone === "good"
-        ? "text-emerald-600"
+        ? "text-emerald-700 dark:text-emerald-500"
         : item.tone === "bad"
           ? "text-destructive"
           : "text-muted-foreground";
 
   return (
-    <div className={`flex items-start gap-2 px-1 text-xs ${tone}`}>
+    <div className={`flex items-start gap-2 py-1.5 pl-9 text-xs ${tone}`}>
       <Icon className="mt-0.5 size-3.5 shrink-0" />
       <span className="min-w-0 break-words">{item.text}</span>
     </div>

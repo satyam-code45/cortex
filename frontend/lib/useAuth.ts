@@ -35,7 +35,7 @@ export function useAuth(): AuthState {
         if (
           err instanceof ApiRequestError &&
           err.status === 401 &&
-          window.location.pathname !== "/login"
+          !window.location.pathname.startsWith("/login")
         ) {
           window.location.assign("/login");
         }

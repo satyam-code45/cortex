@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import Link from "next/link";
+import { ListTree, MessagesSquare, X } from "lucide-react";
 
 import { ApprovalQueue } from "@/components/actions/ApprovalQueue";
 import { ConversationList } from "@/components/chat/ConversationList";
@@ -17,6 +18,7 @@ import { MessageInput } from "@/components/chat/MessageInput";
 import { MessageThread } from "@/components/chat/MessageThread";
 import { useAuthContext } from "@/components/nav/AppShell";
 import { TracePanel } from "@/components/trace/TracePanel";
+import { Button } from "@/components/ui/button";
 import {
   ApiRequestError,
   getConnections,
@@ -29,9 +31,20 @@ import type {
   ConnectionsInfo,
   Conversation,
   Message,
+  SourceName,
   Trace,
 } from "@/lib/types";
 import { useRunStream } from "@/lib/useRunStream";
+
+const ALL_SOURCES: SourceName[] = ["jira", "notion", "gmail"];
+
+// The demo script's questions (docs/demo.md). Offered only on the demo
+// workspace, where they are known to have answers.
+const DEMO_QUESTIONS = [
+  "Which issues in Project Atlas are blocked, and why?",
+  "Who at the payment vendor told us about the delay, and when?",
+  "Why was the payment integration delayed and how did it affect the launch date?",
+];
 
 export default function Home() {
   const { me } = useAuthContext();
@@ -71,9 +84,15 @@ export default function Home() {
   // API renders as "No conversations yet", which is affirmatively wrong.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // The sources the next question may search; null means all of them. Kept
+  // across questions until changed, so a person who turned Gmail off does not
+  // have to turn it off again for every follow-up.
+  const [chosen, setChosen] = useState<SourceName[] | null>(null);
   // The run we are waiting on, so a historical run's replayed run_finished is
   // not mistaken for our send completing.
   const awaitingRunRef = useRef<string | null>(null);
+  // Below md the conversation list, and below lg the trace, open full screen.
+  const [panel, setPanel] = useState<"list" | "trace" | null>(null);
 
   const refreshConversations = useCallback(() => {
     listConversations().then(
@@ -172,6 +191,19 @@ export default function Home() {
     setMessages([]);
   }, [abandonLiveRun]);
 
+  // The sources this user's runs can reach: the demo's, or the ones they
+  // connected and that are working.
+  const available: SourceName[] = !connections
+    ? []
+    : connections.mode === "demo"
+      ? (connections.demo_sources ?? ALL_SOURCES)
+      : ALL_SOURCES.filter((s) => connections.sources[s]?.status === "connected");
+  // Sent only when it actually narrows the search; otherwise the server's
+  // default (every source) applies.
+  const picked = chosen?.filter((s) => available.includes(s)) ?? available;
+  // As a string, so send's dependency list compares contents, not arrays.
+  const narrowed = picked.length > 0 && picked.length < available.length ? picked.join(",") : "";
+
   const send = useCallback(
     async (text: string) => {
       setSendError(null);
@@ -192,7 +224,11 @@ export default function Home() {
         },
       ]);
       try {
-        const res = await sendChat(text, activeConversationId ?? undefined);
+        const res = await sendChat(
+          text,
+          activeConversationId ?? undefined,
+          narrowed ? (narrowed.split(",") as SourceName[]) : undefined,
+        );
         awaitingRunRef.current = res.run_id;
         setActiveConversationId(res.conversation_id);
         setActiveRunId(res.run_id);
@@ -207,7 +243,7 @@ export default function Home() {
         );
       }
     },
-    [activeConversationId, refreshConversations],
+    [activeConversationId, refreshConversations, narrowed],
   );
 
   // A finished assistant message binds the trace panel to its run.
@@ -254,16 +290,39 @@ export default function Home() {
 
   return (
     <div className="flex h-full">
-      <aside className="flex w-64 shrink-0 flex-col border-r">
+      <aside
+        className={
+          panel === "list"
+            ? "fixed inset-0 z-50 flex flex-col bg-background"
+            : "hidden w-64 shrink-0 flex-col border-r border-border md:flex"
+        }
+      >
+        {panel === "list" && <PanelBar title="Conversations" onClose={() => setPanel(null)} />}
         <ConversationList
           conversations={conversations}
           activeId={activeConversationId}
-          onSelect={selectConversation}
-          onNew={startNewConversation}
+          onSelect={(id) => {
+            setPanel(null);
+            selectConversation(id);
+          }}
+          onNew={() => {
+            setPanel(null);
+            startNewConversation();
+          }}
         />
       </aside>
 
-      <main className="flex min-w-0 flex-1 flex-col border-r">
+      <main className="flex min-w-0 flex-1 flex-col border-r border-border">
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2 lg:hidden">
+          <Button variant="ghost" size="sm" className="md:hidden" onClick={() => setPanel("list")}>
+            <MessagesSquare className="size-4" />
+            Conversations
+          </Button>
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setPanel("trace")} disabled={!activeRunId}>
+            <ListTree className="size-4" />
+            Trace
+          </Button>
+        </div>
         <MessageThread
           messages={messages}
           investigating={investigating}
@@ -274,6 +333,8 @@ export default function Home() {
           onSelectRun={selectRun}
           onNeedTrace={loadTrace}
           hasConversation={activeConversationId !== null || sending}
+          examples={connections?.mode === "demo" ? DEMO_QUESTIONS : []}
+          onAsk={needsKey || needsSources || sending ? undefined : (q) => void send(q)}
         />
         {activeRunId && (
           <ApprovalQueue
@@ -283,39 +344,78 @@ export default function Home() {
           />
         )}
         {(sendError ?? loadError) && (
-          <p className="border-t px-4 py-2 text-sm text-destructive">
-            {sendError ?? loadError}
-          </p>
+          <Notice tone="error">{sendError ?? loadError}</Notice>
         )}
         {!needsKey && needsSources && (
-          <p className="border-t px-4 py-2 text-sm text-muted-foreground">
-            Connect a source to start asking questions —{" "}
-            <Link href="/connections" className="text-primary underline">
-              connect Jira, Notion or Gmail
+          <Notice>
+            Connect a source to start asking questions.{" "}
+            <Link href="/connections" className="text-foreground underline underline-offset-4">
+              Connect Jira, Notion or Gmail
             </Link>
-            . Cortex answers from the sources you connect; nothing is searched
-            until you do.
-          </p>
+            , or try the demo workspace. Nothing is searched until you do.
+          </Notice>
         )}
         {needsKey && (
-          <p className="border-t px-4 py-2 text-sm text-muted-foreground">
-            Add your API key to start asking questions —{" "}
-            <Link href="/settings" className="text-primary underline">
-              add it in Settings
+          <Notice>
+            Add your API key to start asking questions.{" "}
+            <Link href="/settings" className="text-foreground underline underline-offset-4">
+              Add it in Settings
             </Link>
-            . Your key funds your own conversations; it is stored encrypted.
-          </p>
+            . Your key funds your own conversations and is stored encrypted.
+          </Notice>
         )}
-        <MessageInput onSend={send} disabled={sending || needsKey || needsSources} />
+        <MessageInput
+          onSend={send}
+          disabled={sending || needsKey || needsSources}
+          busy={sending}
+          sources={available}
+          chosen={picked}
+          onChoose={setChosen}
+        />
       </main>
 
-      <aside className="flex w-80 shrink-0 flex-col xl:w-[26rem]">
+      <aside
+        className={
+          panel === "trace"
+            ? "fixed inset-0 z-50 flex flex-col bg-background"
+            : "hidden w-80 shrink-0 flex-col bg-card/40 lg:flex xl:w-[26rem]"
+        }
+      >
+        {panel === "trace" && <PanelBar title="Trace" onClose={() => setPanel(null)} />}
         <TracePanel
           runId={activeRunId}
           stream={stream}
           trace={activeRunId ? (traces[activeRunId] ?? null) : null}
         />
       </aside>
+    </div>
+  );
+}
+
+function Notice({ tone, children }: { tone?: "error"; children: React.ReactNode }) {
+  return (
+    <div className="px-4 sm:px-6">
+      <p
+        role={tone === "error" ? "alert" : undefined}
+        className={`mx-auto max-w-3xl rounded-xl border px-4 py-2.5 text-sm leading-relaxed ${
+          tone === "error"
+            ? "border-destructive/30 bg-destructive/5 text-destructive"
+            : "border-border bg-card text-muted-foreground"
+        }`}
+      >
+        {children}
+      </p>
+    </div>
+  );
+}
+
+function PanelBar({ title, onClose }: { title: string; onClose: () => void }) {
+  return (
+    <div className="flex h-14 shrink-0 items-center justify-between border-b border-border pl-4 pr-2">
+      <span className="text-sm font-medium">{title}</span>
+      <Button variant="ghost" size="icon" onClick={onClose} aria-label={`Close ${title.toLowerCase()}`}>
+        <X className="size-4" />
+      </Button>
     </div>
   );
 }

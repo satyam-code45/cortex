@@ -6,7 +6,9 @@
 
 import { useEffect, useState } from "react";
 
-import { Badge } from "@/components/ui/badge";
+import { ArrowUpRight, X } from "lucide-react";
+
+import { SourceLabel } from "@/components/sources/DocumentRow";
 import { Button } from "@/components/ui/button";
 import { ApiRequestError, getDocument } from "@/lib/api";
 import { humanizeDate } from "@/lib/humanize";
@@ -60,42 +62,35 @@ export function DocumentDrawer({
   }, [documentId]);
 
   return (
-    <aside className="flex w-96 shrink-0 flex-col border-l xl:w-[30rem]">
-      <div className="flex items-center gap-2 border-b p-3">
-        {doc && (
-          <Badge variant="secondary" className="capitalize">
-            {doc.source}
-          </Badge>
-        )}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">
-          {doc?.title ?? "…"}
-        </span>
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          Close
+    <aside className="sb-rise fixed inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border bg-background shadow-[-16px_0_40px_-24px_rgba(0,0,0,0.25)] sm:w-[28rem] lg:static lg:z-auto lg:shadow-none xl:w-[32rem]" aria-label="Document">
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border pl-5 pr-2">
+        {doc && <SourceLabel source={doc.source} />}
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{doc?.title ?? "Loading…"}</span>
+        <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close">
+          <X className="size-4" />
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
         {error && <p className="text-sm text-destructive">{error}</p>}
+        {!doc && !error && (
+          <div className="space-y-2">
+            {[90, 75, 82, 60].map((w) => (
+              <div key={w} className="h-3 animate-pulse rounded bg-muted" style={{ width: `${w}%` }} />
+            ))}
+          </div>
+        )}
         {doc && (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              {doc.source_timestamp && (
-                <span>{humanizeDate(doc.source_timestamp)}</span>
-              )}
+          <div className="flex flex-col gap-4">
+            <div className="flex items-center gap-4 text-xs text-muted-foreground">
+              {doc.source_timestamp && <span className="nums">{humanizeDate(doc.source_timestamp)}</span>}
               {doc.url && (
-                <a
-                  href={doc.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-primary underline"
-                >
+                <a href={doc.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline">
                   {sourceLabels[doc.source] ?? "Open source"}
+                  <ArrowUpRight className="size-3" />
                 </a>
               )}
             </div>
-            <pre className="whitespace-pre-wrap font-sans text-sm">
-              {doc.content}
-            </pre>
+            <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed">{doc.content}</pre>
           </div>
         )}
       </div>

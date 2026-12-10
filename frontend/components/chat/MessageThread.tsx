@@ -9,7 +9,11 @@
 
 import { useEffect, useRef } from "react";
 
+import { ArrowUpRight, ListTree } from "lucide-react";
+
 import { AnswerMarkdown } from "@/components/chat/AnswerMarkdown";
+import { CortexMark } from "@/components/nav/Header";
+import RotatingWord from "@/components/RotatingWord";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Message, Trace } from "@/lib/types";
@@ -27,6 +31,9 @@ interface Props {
   onSelectRun: (runId: string) => void;
   onNeedTrace: (runId: string) => void;
   hasConversation: boolean;
+  // Example questions on the empty screen; absent when asking is not possible yet.
+  onAsk?: (question: string) => void;
+  examples?: string[];
 }
 
 export function MessageThread({
@@ -39,6 +46,8 @@ export function MessageThread({
   onSelectRun,
   onNeedTrace,
   hasConversation,
+  onAsk,
+  examples = [],
 }: Props) {
   // Fetch traces for answers whose chips cannot resolve yet.
   useEffect(() => {
@@ -57,20 +66,37 @@ export function MessageThread({
 
   if (!hasConversation) {
     return (
-      <div className="flex flex-1 items-center justify-center p-8">
-        <div className="max-w-md text-center">
-          <h2 className="text-lg font-semibold">Ask Cortex anything</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            It investigates live Jira, Notion and Gmail data, shows you every
-            step in the trace panel, and cites its sources.
+      <div className="paper flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6">
+        <div className="w-full max-w-xl">
+          <CortexMark className="sb-rise size-9 rounded-xl" />
+          <h1 className="mt-5 text-[28px] leading-tight sm:text-[32px]">
+            <span className="sb-fade block">Ask across</span>
+            <RotatingWord />
+          </h1>
+          <p className="sb-rise mt-3 max-w-[52ch] text-[15px] leading-relaxed text-muted-foreground" style={{ animationDelay: "350ms" }}>
+            It investigates live data, shows every step in the trace, and cites what it read.
           </p>
+          {examples.length > 0 && (
+            <ul className="mt-7 space-y-2">
+              {examples.map((q, i) => (
+                <li key={q} className="sb-rise" style={{ animationDelay: `${450 + i * 80}ms` }}>
+                  <button
+                    type="button"
+                    onClick={() => onAsk?.(q)}
+                    disabled={!onAsk}
+                    className="group flex w-full items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left text-sm transition-[border-color,background-color] hover:border-foreground/20 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <span className="flex-1">{q}</span>
+                    <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     );
   }
-
-  // The stored history already contains the live answer once the terminal
-  // reload lands; until then the streamed answer is appended locally.
   const showLiveAnswer =
     liveAnswer !== null &&
     !(messages ?? []).some(
@@ -79,75 +105,70 @@ export function MessageThread({
 
   return (
     <ScrollArea className="min-h-0 flex-1">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4">
+      <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-8 sm:px-6">
         {messages === null ? (
           <>
-            <Skeleton className="h-10 w-2/3 self-end" />
-            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-11 w-2/3 self-end rounded-2xl" />
+            <Skeleton className="h-28 w-full rounded-2xl" />
           </>
         ) : (
           messages.map((m) =>
             m.role === "user" ? (
               <div
                 key={m.id}
-                className="max-w-[85%] self-end rounded-lg bg-primary px-3 py-2 text-sm whitespace-pre-wrap text-primary-foreground"
+                className="sb-rise max-w-[85%] self-end whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[15px] leading-relaxed"
               >
                 {m.content}
               </div>
             ) : (
-              // A div, not a button: the bubble contains citation chips
-              // (buttons) and links, and interactive elements must not nest.
-              // The click is a convenience duplicated by an explicit "trace"
-              // affordance below for keyboard users.
-              <div
-                key={m.id}
-                onClick={() => m.agent_run_id && onSelectRun(m.agent_run_id)}
-                className={cn(
-                  "max-w-full self-start rounded-lg border px-3 py-2 text-left text-sm",
-                  m.agent_run_id !== null && "cursor-pointer",
-                  m.agent_run_id === activeRunId && activeRunId !== null
-                    ? "border-primary/40 bg-accent/50"
-                    : "hover:bg-accent/30",
-                )}
-              >
-                <AnswerMarkdown
-                  markdown={m.content}
-                  trace={m.agent_run_id ? (traces[m.agent_run_id] ?? null) : null}
+              <article key={m.id} className="sb-rise">
+                <AnswerHeader
+                  steps={m.agent_run_id ? traces[m.agent_run_id]?.tool_calls.length : undefined}
+                  active={m.agent_run_id !== null && m.agent_run_id === activeRunId}
+                  onTrace={m.agent_run_id ? () => onSelectRun(m.agent_run_id!) : undefined}
                 />
-                {m.agent_run_id && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectRun(m.agent_run_id!);
-                    }}
-                    className="mt-1.5 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                  >
-                    show trace
-                  </button>
-                )}
-              </div>
+                <div className="text-[15px]">
+                  <AnswerMarkdown
+                    markdown={m.content}
+                    trace={m.agent_run_id ? (traces[m.agent_run_id] ?? null) : null}
+                  />
+                </div>
+              </article>
             ),
           )
         )}
 
         {showLiveAnswer && (
-          <div className="max-w-full self-start rounded-lg border border-primary/40 bg-accent/50 px-3 py-2 text-sm">
-            <AnswerMarkdown
-              markdown={liveAnswer}
-              trace={activeRunId ? (traces[activeRunId] ?? null) : null}
-            />
-          </div>
+          <article className="sb-rise">
+            <AnswerHeader active />
+            <div className="text-[15px]">
+              <AnswerMarkdown
+                markdown={liveAnswer}
+                trace={activeRunId ? (traces[activeRunId] ?? null) : null}
+              />
+            </div>
+          </article>
         )}
 
         {investigating && (
-          <div className="flex items-center gap-2 self-start rounded-lg border px-3 py-2 text-sm text-muted-foreground">
-            <span className="size-2 animate-pulse rounded-full bg-primary" />
-            investigating…
+          <div className="sb-rise flex items-center gap-2.5 text-sm text-muted-foreground" role="status">
+            <CortexMark className="size-6 rounded-md" />
+            Investigating
+            <span className="flex gap-0.5" aria-hidden="true">
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  className="size-1 animate-[sb-fade_900ms_ease-in-out_infinite_alternate] rounded-full bg-current"
+                  style={{ animationDelay: `${i * 150}ms` }}
+                />
+              ))}
+            </span>
+            <span className="hidden text-xs sm:inline">each step shows in the trace</span>
           </div>
         )}
 
         {runError && (
-          <div className="max-w-full self-start rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+          <div className="sb-rise rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm">
             <p className="font-medium text-destructive">Run failed</p>
             <p className="mt-1 text-muted-foreground">{runError}</p>
           </div>
@@ -156,5 +177,29 @@ export function MessageThread({
         <div ref={endRef} />
       </div>
     </ScrollArea>
+  );
+}
+
+function AnswerHeader({ steps, active, onTrace }: { steps?: number; active: boolean; onTrace?: () => void }) {
+  return (
+    <div className="mb-2 flex items-center gap-2.5">
+      <CortexMark className="size-6 rounded-md" />
+      <span className="text-sm font-medium">Cortex</span>
+      {onTrace && (
+        <button
+          type="button"
+          onClick={onTrace}
+          aria-pressed={active}
+          className={cn(
+            "ml-auto flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors",
+            active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          )}
+        >
+          <ListTree className="size-3.5" />
+          {active ? "Showing trace" : "Show trace"}
+          {steps !== undefined && <span className="nums text-muted-foreground">{steps} steps</span>}
+        </button>
+      )}
+    </div>
   );
 }
