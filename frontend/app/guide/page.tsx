@@ -94,8 +94,7 @@ export default function GuidePage() {
           <li>Allow Cortex to <strong>read your email</strong>. That is the only permission asked for at this point; Cortex cannot send anything.</li>
         </Steps>
         <Note>
-          The hosted Cortex is still in Google&rsquo;s review for Gmail access, so Google allows only approved test accounts for now. If you see &ldquo;Access blocked&rdquo;, ask to be added through the{" "}
-          <a href={CONTACT_URL} target="_blank" rel="noreferrer">issue tracker</a>. Approved accounts may see &ldquo;Google hasn&rsquo;t verified this app&rdquo;; click <strong>Continue</strong>.
+          Google has not finished reviewing Cortex for Gmail access, so it shows &ldquo;Google hasn&rsquo;t verified this app&rdquo; first. Click <strong>Advanced</strong>, then <strong>Go to Cortex</strong>, to continue. Signing in with Google shows no such warning; it only shares your name and email.
         </Note>
       </Section>
 

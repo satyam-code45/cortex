@@ -180,6 +180,9 @@ func TestGmailConnectAsksForReadonlyScopeOfflineConsent(t *testing.T) {
 	if got := q.Get("prompt"); got != "consent" {
 		t.Errorf("prompt = %q, want consent (forces the refresh token to be re-issued)", got)
 	}
+	if got := q.Get("login_hint"); got != devUserEmail {
+		t.Errorf("login_hint = %q, want the signed-in user's email %q (Google opens on that account)", got, devUserEmail)
+	}
 	if got := q.Get("redirect_uri"); got != "http://localhost:8080/api/connections/gmail/callback" {
 		t.Errorf("redirect_uri = %q, want the connect callback", got)
 	}

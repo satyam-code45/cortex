@@ -114,13 +114,11 @@ describe("Home onboarding with no connected sources", () => {
     api.getConnections.mockResolvedValue(freshAccount());
     render(<Home />);
 
-    const link = await screen.findByRole("link", {
-      name: /connect Jira, Notion or Gmail/i,
-    });
-    expect(link).toHaveAttribute("href", "/connections");
-    expect(
-      screen.getByText(/Connect a source to start asking questions/i),
-    ).toBeInTheDocument();
+    // The empty screen's setup panel lists every tool as not connected, each
+    // with its own Connect button, and links to Connections for the rest.
+    expect(await screen.findAllByText("Not connected")).toHaveLength(3);
+    expect(screen.getAllByRole("link", { name: "Connect" })).toHaveLength(3);
+    expect(screen.getByRole("link", { name: "Manage" })).toHaveAttribute("href", "/connections");
 
     // The input is not merely decorated: a question that cannot run must not be
     // sendable, because the only outcome would be a 409.

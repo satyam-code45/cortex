@@ -85,15 +85,22 @@ func (s *Server) handleGmailConnect(w http.ResponseWriter, r *http.Request) {
 		SameSite: sameSite,
 	})
 
+	extra := url.Values{
+		"access_type": {"offline"},
+		"prompt":      {"consent"},
+	}
+	// Open Google on the account the user signed in with, so connecting the
+	// usual mailbox is one click. Only a hint: Google still lets them pick
+	// another account, and the stored identity is whatever mailbox they chose.
+	if user, ok := auth.UserFrom(r.Context()); ok && user.Email != "" {
+		extra.Set("login_hint", user.Email)
+	}
 	authURL := s.deps.OIDC.Client.AuthCodeURL(auth.AuthCodeParams{
 		RedirectURI: s.deps.ConnectRedirectURI,
 		State:       state,
 		PKCE:        pkce,
 		Scopes:      scopes,
-		Extra: url.Values{
-			"access_type": {"offline"},
-			"prompt":      {"consent"},
-		},
+		Extra:       extra,
 	})
 	http.Redirect(w, r, authURL, http.StatusFound)
 }

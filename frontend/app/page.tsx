@@ -16,6 +16,7 @@ import { ApprovalQueue } from "@/components/actions/ApprovalQueue";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { MessageInput } from "@/components/chat/MessageInput";
 import { MessageThread } from "@/components/chat/MessageThread";
+import { SetupPanel } from "@/components/chat/SetupPanel";
 import { useAuthContext } from "@/components/nav/AppShell";
 import { TracePanel } from "@/components/trace/TracePanel";
 import { Button } from "@/components/ui/button";
@@ -309,6 +310,7 @@ export default function Home() {
   // cannot run. Rendered only once the connections state is known, so the input
   // is not briefly disabled on every load.
   const needsSources = connections !== undefined && connections?.mode === "none";
+  const hasConversation = activeConversationId !== null || sending;
 
   return (
     <div className="flex h-full">
@@ -354,8 +356,9 @@ export default function Home() {
           activeRunId={activeRunId}
           onSelectRun={selectRun}
           onNeedTrace={loadTrace}
-          hasConversation={activeConversationId !== null || sending}
+          hasConversation={hasConversation}
           examples={connections?.mode === "demo" ? DEMO_QUESTIONS : []}
+          setup={<SetupPanel needsKey={needsKey} connections={connections} />}
           onAsk={needsKey || needsSources || sending ? undefined : (q) => void send(q)}
         />
         {activeRunId && (
@@ -368,7 +371,8 @@ export default function Home() {
         {(sendError ?? loadError) && (
           <Notice tone="error">{sendError ?? loadError}</Notice>
         )}
-        {!needsKey && needsSources && (
+        {/* The empty screen's setup panel says the same thing with buttons. */}
+        {hasConversation && !needsKey && needsSources && (
           <Notice>
             Connect a source to start asking questions.{" "}
             <Link href="/connections" className="text-foreground underline underline-offset-4">
@@ -377,7 +381,7 @@ export default function Home() {
             , or try the demo workspace. Nothing is searched until you do.
           </Notice>
         )}
-        {needsKey && (
+        {hasConversation && needsKey && (
           <Notice>
             Add your API key to start asking questions.{" "}
             <Link href="/settings" className="text-foreground underline underline-offset-4">

@@ -34,6 +34,8 @@ interface Props {
   // Example questions on the empty screen; absent when asking is not possible yet.
   onAsk?: (question: string) => void;
   examples?: string[];
+  // Shown under the empty screen's heading: setup steps and tool status.
+  setup?: React.ReactNode;
 }
 
 export function MessageThread({
@@ -48,6 +50,7 @@ export function MessageThread({
   hasConversation,
   onAsk,
   examples = [],
+  setup,
 }: Props) {
   // Fetch traces for answers whose chips cannot resolve yet.
   useEffect(() => {
@@ -76,6 +79,7 @@ export function MessageThread({
           <p className="sb-rise mt-3 max-w-[52ch] text-[15px] leading-relaxed text-muted-foreground" style={{ animationDelay: "350ms" }}>
             It investigates live data, shows every step in the trace, and cites what it read.
           </p>
+          {setup}
           {examples.length > 0 && (
             <ul className="mt-7 space-y-2">
               {examples.map((q, i) => (
