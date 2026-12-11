@@ -3,8 +3,11 @@
 // The client parts of the signed-out landing: the sign-in error and the email
 // form. Everything else on the page is static and renders on the server.
 
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
+
+import { useAuthContext } from "@/components/nav/AppShell";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +39,32 @@ type Mode = "signin" | "create" | "forgot";
 // Every way into Cortex on one card: Google, an email and password, a new
 // account (a mailed link sets its password) and a forgotten password (the same
 // link). The server answers the link request the same way for any address.
+// SessionLink is a landing-page call to action that knows whether you are
+// signed in: signed out it goes to sign-in with the given label; signed in it
+// says "Open Cortex" and goes to the app. The landing stays readable either
+// way, which is the point: a signed-in user can come back to it on purpose.
+export function SessionLink({ className, children, openLabel = "Open Cortex" }: { className?: string; children: React.ReactNode; openLabel?: React.ReactNode }) {
+  const { me } = useAuthContext();
+  return me ? (
+    <Link href="/" className={className}>{openLabel}</Link>
+  ) : (
+    <Link href="/login/sign-in" className={className}>{children}</Link>
+  );
+}
+
+// SignedOutOnly hides what only makes sense before signing in, such as a
+// second "Continue with Google" button.
+export function SignedOutOnly({ children }: { children: React.ReactNode }) {
+  const { me } = useAuthContext();
+  return me ? null : <>{children}</>;
+}
+
 export function SignInPanel({ googleUrl }: { googleUrl: string }) {
+  const { me } = useAuthContext();
+  // Already signed in: the sign-in form has nothing to do, so go to the app.
+  useEffect(() => {
+    if (me) window.location.replace("/");
+  }, [me]);
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPw] = useState("");

@@ -20,7 +20,7 @@ import { buttonVariants } from "@/components/ui/button";
 import Words from "@/components/Words";
 import { googleLoginUrl } from "@/lib/api";
 
-import { GoogleMark, LoginError } from "./landing-client";
+import { GoogleMark, LoginError, SessionLink, SignedOutOnly } from "./landing-client";
 import "./landing.css";
 
 export const metadata: Metadata = {
@@ -107,7 +107,7 @@ export default function LoginPage() {
           </ul>
           <div className="ml-auto flex items-center gap-1.5">
             <ThemeToggle />
-            <a href="/login/sign-in" className={buttonVariants({ size: "sm" })}>Sign in</a>
+            <SessionLink className={buttonVariants({ size: "sm" })}>Sign in</SessionLink>
           </div>
         </nav>
       </header>
@@ -124,10 +124,10 @@ export default function LoginPage() {
                 An agent that reads your tickets, docs and mail, cites every claim, and asks before it writes.
               </p>
               <div className="sb-rise mt-8 flex flex-wrap gap-3" style={{ animationDelay: "600ms" }}>
-                <a href="/login/sign-in" className={buttonVariants({ size: "lg" })}>
+                <SessionLink className={buttonVariants({ size: "lg" })} openLabel={<>Open Cortex<ArrowRight className="size-4" /></>}>
                   Get started
                   <ArrowRight className="size-4" />
-                </a>
+                </SessionLink>
                 <a href="#trace" className={buttonVariants({ size: "lg", variant: "outline" })}>
                   Watch a run
                 </a>
@@ -268,14 +268,16 @@ export default function LoginPage() {
               <h2 id="run-h" className={h2}><Words text="Ask it about your own project" /></h2>
               <p className="mt-4 text-muted-foreground" data-reveal>Sign in, add your OpenAI key, connect your tools.</p>
               <div className="mt-8 flex max-w-sm flex-col gap-3" data-reveal style={delay(250)}>
-                <a href="/login/sign-in" className={`${buttonVariants({ size: "lg" })} w-full`}>
+                <SessionLink className={`${buttonVariants({ size: "lg" })} w-full`} openLabel={<>Open Cortex<ArrowRight className="size-4" /></>}>
                   Create an account or sign in
                   <ArrowRight className="size-4" />
-                </a>
-                <a href={login} className={`${buttonVariants({ size: "lg", variant: "outline" })} w-full`}>
-                  <GoogleMark />
-                  Continue with Google
-                </a>
+                </SessionLink>
+                <SignedOutOnly>
+                  <a href={login} className={`${buttonVariants({ size: "lg", variant: "outline" })} w-full`}>
+                    <GoogleMark />
+                    Continue with Google
+                  </a>
+                </SignedOutOnly>
                 <p className="mt-2 text-sm text-muted-foreground">Email and password, or Google. Your key, your data.</p>
               </div>
             </div>
@@ -323,7 +325,7 @@ export default function LoginPage() {
               <a href="/guide" className="transition-colors hover:text-foreground">Setup guide</a>
               <a href="/privacy" className="transition-colors hover:text-foreground">Privacy</a>
               <a href="/terms" className="transition-colors hover:text-foreground">Terms</a>
-              <a href="/login/sign-in" className="transition-colors hover:text-foreground">Sign in</a>
+              <SessionLink className="transition-colors hover:text-foreground">Sign in</SessionLink>
             </nav>
             <p>
               Built by{" "}

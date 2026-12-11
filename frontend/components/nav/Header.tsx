@@ -61,7 +61,7 @@ export function Header({
 
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-6 border-b border-border bg-background/80 px-4 backdrop-blur sm:px-6 md:h-14 md:flex-nowrap">
-      <Link href="/" className="flex h-14 items-center gap-2.5" aria-label="Cortex home">
+      <Link href="/login" className="flex h-14 items-center gap-2.5" aria-label="Cortex home page" title="Cortex home page">
         <CortexMark />
         <span className="text-[15px] font-medium">Cortex</span>
       </Link>

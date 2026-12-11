@@ -5,6 +5,7 @@
 
 import Link from "next/link";
 
+import { SessionLink } from "@/app/login/landing-client";
 import { CortexMark } from "@/components/nav/Header";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { buttonVariants } from "@/components/ui/button";
@@ -48,9 +49,7 @@ export function DocPage({
           </ul>
           <div className="ml-auto flex items-center gap-1.5">
             <ThemeToggle />
-            <Link href="/login/sign-in" className={buttonVariants({ size: "sm" })}>
-              Sign in
-            </Link>
+            <SessionLink className={buttonVariants({ size: "sm" })}>Sign in</SessionLink>
           </div>
         </nav>
       </header>
