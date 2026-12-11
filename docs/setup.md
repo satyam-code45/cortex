@@ -167,6 +167,34 @@ string at the end, with or without dashes.
 If writes are on, the integration also needs **Insert content** and **Update content**
 capabilities — see [section 7](#7-enabling-write-actions).
 
+### One-click Connect Notion and Connect Jira (optional)
+
+The sections above are for the **demo workspace** and for pasting tokens. To let
+users connect their own Notion and Jira with one button instead, register Cortex
+once with each provider. Both are free.
+
+**Notion.** At [notion.so/profile/integrations](https://www.notion.so/profile/integrations),
+create a new integration and set its type to **Public**. Notion asks for a
+company name, website, privacy policy and terms URL; your frontend URL works for
+the website. Add the redirect URI
+`http://localhost:8080/api/connections/notion/callback` (and the
+`https://<your-api>/api/connections/notion/callback` one when deployed). Give it
+**Read content**, plus **Insert content** and **Update content** if you want
+writes. Copy the OAuth client ID and secret into `NOTION_OAUTH_CLIENT_ID` and
+`NOTION_OAUTH_CLIENT_SECRET`.
+
+**Atlassian.** At [developer.atlassian.com/console/myapps](https://developer.atlassian.com/console/myapps/),
+create an **OAuth 2.0 integration**. Under **Permissions**, add the **Jira API**
+and the classic scopes `read:jira-work`, `read:jira-user` and `write:jira-work`.
+Under **Authorization**, set the callback URL to
+`http://localhost:8080/api/connections/jira/callback` (and the deployed
+`https://<your-api>/api/connections/jira/callback`). Under **Distribution**,
+set it to **Sharing** so accounts other than yours can use it. Copy the client ID
+and secret into `ATLASSIAN_OAUTH_CLIENT_ID` and `ATLASSIAN_OAUTH_CLIENT_SECRET`.
+
+Restart the server. The Connections page now shows **Connect Notion** and
+**Connect Jira**, with the token forms folded under "Use a token instead".
+
 ---
 
 ## 6. Google Cloud, Gmail, and sign-in

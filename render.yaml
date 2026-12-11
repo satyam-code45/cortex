@@ -97,6 +97,16 @@ services:
         sync: false
       - key: GOOGLE_OAUTH_CLIENT_SECRET
         sync: false
+      # Optional: one-click "Connect Notion" / "Connect Jira". Without them
+      # users paste tokens instead. See docs/setup.md.
+      - key: NOTION_OAUTH_CLIENT_ID
+        sync: false
+      - key: NOTION_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: ATLASSIAN_OAUTH_CLIENT_ID
+        sync: false
+      - key: ATLASSIAN_OAUTH_CLIENT_SECRET
+        sync: false
       - key: AUTH_ALLOWED_EMAILS
         sync: false
       - key: AUTH_API_TOKEN
