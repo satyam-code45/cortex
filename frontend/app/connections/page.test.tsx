@@ -421,3 +421,60 @@ describe("ConnectionsPage Gmail callback banner", () => {
     ).toBeInTheDocument();
   });
 });
+
+// oneClickInfo is a fresh user on a deployment with the Atlassian and Notion
+// OAuth apps configured.
+const oneClickInfo = (): ConnectionsInfo => ({
+  ...demoInfo(),
+  one_click: { jira: true, notion: true, gmail: true },
+});
+
+describe("ConnectionsPage one-click Jira and Notion", () => {
+  it("leads with Connect buttons and tucks the token forms away", async () => {
+    searchParams.value = "";
+    api.getConnections.mockResolvedValue(oneClickInfo());
+    render(<ConnectionsPage />);
+
+    const jira = await screen.findByRole("button", { name: "Connect Jira" });
+    const notion = screen.getByRole("button", { name: "Connect Notion" });
+    expect(jira).toBeInTheDocument();
+    expect(notion).toBeInTheDocument();
+    // The paste forms are still there for anyone who wants them, but folded:
+    // the fields are not visible until the disclosure is opened.
+    expect(screen.getByText("Use an API token instead")).toBeInTheDocument();
+    expect(screen.getByText("Use an integration token instead")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("https://your-site.atlassian.net")).not.toBeVisible();
+  });
+
+  it("keeps the paste forms up front when the deployment has no OAuth apps", async () => {
+    searchParams.value = "";
+    api.getConnections.mockResolvedValue(demoInfo());
+    render(<ConnectionsPage />);
+    await screen.findByText("Connect Gmail");
+    expect(screen.queryByRole("button", { name: "Connect Jira" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Connect Notion" })).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("https://your-site.atlassian.net")).toBeVisible();
+  });
+
+  it("shows the Jira success banner after ?connected=jira", async () => {
+    searchParams.value = "connected=jira";
+    api.getConnections.mockResolvedValue({ ...jiraConnectedInfo(), one_click: { jira: true } });
+    render(<ConnectionsPage />);
+    expect(await screen.findByText("Jira connected.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reconnect Jira" })).toBeInTheDocument();
+  });
+
+  it("names the tool when a consent is declined", async () => {
+    searchParams.value = "error=access_denied&source=notion";
+    api.getConnections.mockResolvedValue(oneClickInfo());
+    render(<ConnectionsPage />);
+    expect(await screen.findByText(/Notion access was declined/)).toBeInTheDocument();
+  });
+
+  it("explains a consent that granted no Jira site", async () => {
+    searchParams.value = "error=jira_no_site&source=jira";
+    api.getConnections.mockResolvedValue(oneClickInfo());
+    render(<ConnectionsPage />);
+    expect(await screen.findByText(/pick your Jira site/)).toBeInTheDocument();
+  });
+});

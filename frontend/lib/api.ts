@@ -298,6 +298,13 @@ export function gmailConnectUrl(withWrites = false): string {
   return `${API_URL}/api/connections/gmail/connect${qs}`;
 }
 
+// oauthConnectUrl starts one-click "Connect Jira" / "Connect Notion": the
+// provider's own consent screen picks the site or the pages, and the callback
+// lands back on /connections.
+export function oauthConnectUrl(source: "jira" | "notion"): string {
+  return `${API_URL}/api/connections/${source}/connect`;
+}
+
 // PUT /api/connections/{source}/writes — turns writes on or off for one source;
 // returns the fresh overview.
 //

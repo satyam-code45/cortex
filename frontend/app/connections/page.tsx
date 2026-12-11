@@ -1,8 +1,9 @@
 "use client";
 
-// Connections: per-user source connections. Jira and Notion connect by
-// pasting a key — validated live against the provider before anything is
-// stored — and Gmail connects with one OAuth click. With no connections (or
+// Connections: per-user source connections. Each source connects with one
+// click where the deployment has the provider's OAuth app (always for Gmail),
+// and Jira and Notion keep a paste-a-token form — validated live against the
+// provider before anything is stored — for deployments without one. With no connections (or
 // the demo toggle on) every question runs against the demo workspace; with any
 // connection, ONLY the connected sources are searched, never demo data.
 
@@ -19,6 +20,7 @@ import {
   deleteConnection,
   getConnections,
   gmailConnectUrl,
+  oauthConnectUrl,
   putConnectionWrites,
   putConnectionsMode,
   putJiraConnection,
@@ -30,26 +32,42 @@ import type {
   SourceName,
 } from "@/lib/types";
 
-// Messages for the query params the Gmail callback redirects back with.
-const callbackErrors: Record<string, string> = {
+const sourceLabel: Record<SourceName, string> = {
+  jira: "Jira",
+  notion: "Notion",
+  gmail: "Gmail",
+};
+
+// Messages for the query params the connect callbacks redirect back with.
+// Jira and Notion add ?source= so the shared ones can name the tool.
+const callbackErrors: Record<string, string | ((label: string) => string)> = {
+  connect_expired: (label) =>
+    `The ${label} sign-in took too long or was started in another tab. Try again.`,
+  connect_failed: (label) =>
+    `${label} could not be connected. Try again — nothing was stored.`,
+  jira_no_site:
+    "That Atlassian account has no Jira site, or a non-Jira site was picked. Try again and pick your Jira site.",
   no_refresh_token:
     "Google returned no refresh token. Remove Cortex's access at myaccount.google.com/permissions, then connect again.",
   gmail_validation_failed:
     "Connected to Google, but the mailbox could not be read. Try again.",
-  access_denied: "Google access was declined — nothing was connected.",
+  // Gmail's consent screen is Google's, so the account is named, not the app.
+  access_denied: (label) =>
+    `${label === "Gmail" ? "Google" : label} access was declined — nothing was connected.`,
   gmail_send_not_granted:
     "Gmail is connected for reading, but permission to send was not granted — so sending stays off. Try again and allow the “send email on your behalf” permission.",
 };
 
-// CallbackBanner renders the ?connected= / ?error= result of the Gmail flow.
+// CallbackBanner renders the ?connected= / ?error= result of a connect flow.
 // The success banner is additionally gated on the live card state, so a
 // disconnect on this same page doesn't leave a banner contradicting the card
 // beside it.
-function CallbackBanner({ gmailConnected }: { gmailConnected: boolean }) {
+function CallbackBanner({ isConnected }: { isConnected: (s: SourceName) => boolean }) {
   const params = useSearchParams();
-  const connected = params.get("connected");
+  const connected = params.get("connected") as SourceName | null;
   const error = params.get("error");
-  if (params.get("writes_enabled") === "gmail" && gmailConnected) {
+  const label = sourceLabel[(params.get("source") as SourceName) ?? "gmail"] ?? "Gmail";
+  if (params.get("writes_enabled") === "gmail" && isConnected("gmail")) {
     return (
       <p className="mb-6 rounded-xl border border-border bg-card px-4 py-3 text-sm">
         Cortex can now propose emails from this mailbox. Every one waits for your
@@ -57,17 +75,20 @@ function CallbackBanner({ gmailConnected }: { gmailConnected: boolean }) {
       </p>
     );
   }
-  if (connected === "gmail" && gmailConnected) {
+  if (connected && sourceLabel[connected] && isConnected(connected)) {
     return (
       <p className="mb-6 rounded-xl border border-border bg-card px-4 py-3 text-sm">
-        Gmail connected.
+        {sourceLabel[connected]} connected.
       </p>
     );
   }
   if (error) {
+    const message = callbackErrors[error];
     return (
       <p className="mb-6 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-        {callbackErrors[error] ?? `Gmail connection failed: ${error}`}
+        {typeof message === "function"
+          ? message(label)
+          : (message ?? `${label} connection failed: ${error}`)}
       </p>
     );
   }
@@ -102,6 +123,19 @@ const writeConsequence: Record<SourceName, string> = {
   gmail:
     "Cortex will be able to send email from this mailbox. Recipients see it as coming from you.",
 };
+
+// TokenFallback tucks a paste-a-token form behind a disclosure when the
+// one-click button is the way most people should connect.
+function TokenFallback({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <details className="text-sm">
+      <summary className="w-fit cursor-pointer text-muted-foreground transition-colors hover:text-foreground">
+        {label}
+      </summary>
+      <div className="mt-3">{children}</div>
+    </details>
+  );
+}
 
 // ConnectedRow shows a connected (or errored) source's identity, the writes
 // switch, and the disconnect control.
@@ -342,6 +376,101 @@ export default function ConnectionsPage() {
   const hasConnections =
     !!sources &&
     Object.values(sources).some((s) => s && s.status !== "absent");
+  const jiraOneClick = !!info?.one_click?.jira;
+  const notionOneClick = !!info?.one_click?.notion;
+
+  const jiraForm = (
+    <form
+      className="grid gap-3 sm:grid-cols-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void saveJira();
+      }}
+    >
+      <label className="flex flex-col gap-1.5 text-sm sm:col-span-2">
+        Site URL
+        <Input
+          placeholder="https://your-site.atlassian.net"
+          value={jiraBaseUrl}
+          onChange={(e) => setJiraBaseUrl(e.target.value)}
+        />
+      </label>
+      <label className="flex flex-col gap-1.5 text-sm">
+        Email
+        <Input
+          type="email"
+          autoComplete="off"
+          placeholder="you@example.com"
+          value={jiraEmail}
+          onChange={(e) => setJiraEmail(e.target.value)}
+        />
+      </label>
+      <label className="flex flex-col gap-1.5 text-sm">
+        API token
+        <Input
+          type="password"
+          autoComplete="off"
+          value={jiraToken}
+          onChange={(e) => setJiraToken(e.target.value)}
+        />
+      </label>
+      {jiraError && (
+        <p className="text-sm text-destructive sm:col-span-2" role="alert">{jiraError}</p>
+      )}
+      <div className="sm:col-span-2">
+        <Button
+          type="submit"
+          disabled={
+            jiraSaving ||
+            jiraBaseUrl.trim() === "" ||
+            jiraEmail.trim() === "" ||
+            jiraToken.trim() === ""
+          }
+        >
+          {jiraSaving
+            ? "Validating…"
+            : jira && jira.status !== "absent"
+              ? "Validate & replace"
+              : "Validate & connect"}
+        </Button>
+      </div>
+    </form>
+  );
+  const notionForm = (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void saveNotion();
+      }}
+    >
+      <label className="flex flex-col gap-1.5 text-sm">
+        Integration token
+        <Input
+          type="password"
+          autoComplete="off"
+          placeholder="ntn_…"
+          value={notionToken}
+          onChange={(e) => setNotionToken(e.target.value)}
+        />
+      </label>
+      {notionError && (
+        <p className="text-sm text-destructive" role="alert">{notionError}</p>
+      )}
+      <div>
+        <Button
+          type="submit"
+          disabled={notionSaving || notionToken.trim() === ""}
+        >
+          {notionSaving
+            ? "Validating…"
+            : notion && notion.status !== "absent"
+              ? "Validate & replace"
+              : "Validate & connect"}
+        </Button>
+      </div>
+    </form>
+  );
 
   return (
     <Page
@@ -352,7 +481,7 @@ export default function ConnectionsPage() {
       <div className="flex flex-col gap-4">
         <Suspense>
           <CallbackBanner
-            gmailConnected={info?.sources?.gmail?.status === "connected"}
+            isConnected={(s) => info?.sources?.[s]?.status === "connected"}
           />
         </Suspense>
         {disconnectError && (
@@ -432,6 +561,12 @@ export default function ConnectionsPage() {
                   </span>
                   <div className="min-w-0 flex-1">
                   <h2 id="h-jira" className="text-[15px] font-medium tracking-normal">Jira</h2>
+                  {jiraOneClick ? (
+                    <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                      One click: sign in to Atlassian and pick your Jira site.
+                      Nothing to copy or paste.
+                    </p>
+                  ) : (
                   <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                     Paste an API token from{" "}
                     <a
@@ -445,6 +580,7 @@ export default function ConnectionsPage() {
                     . It is validated against your site before being stored
                     encrypted.
                   </p>
+                  )}
                   </div>
                 </div>
                 {jira && jira.status !== "absent" && (
@@ -456,61 +592,18 @@ export default function ConnectionsPage() {
                     writesError={writesErrors.jira}
                   />
                 )}
-                <form
-                  className="grid gap-3 sm:grid-cols-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void saveJira();
-                  }}
-                >
-                  <label className="flex flex-col gap-1.5 text-sm sm:col-span-2">
-                    Site URL
-                    <Input
-                      placeholder="https://your-site.atlassian.net"
-                      value={jiraBaseUrl}
-                      onChange={(e) => setJiraBaseUrl(e.target.value)}
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1.5 text-sm">
-                    Email
-                    <Input
-                      type="email"
-                      autoComplete="off"
-                      placeholder="you@example.com"
-                      value={jiraEmail}
-                      onChange={(e) => setJiraEmail(e.target.value)}
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1.5 text-sm">
-                    API token
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      value={jiraToken}
-                      onChange={(e) => setJiraToken(e.target.value)}
-                    />
-                  </label>
-                  {jiraError && (
-                    <p className="text-sm text-destructive sm:col-span-2" role="alert">{jiraError}</p>
-                  )}
-                  <div className="sm:col-span-2">
-                    <Button
-                      type="submit"
-                      disabled={
-                        jiraSaving ||
-                        jiraBaseUrl.trim() === "" ||
-                        jiraEmail.trim() === "" ||
-                        jiraToken.trim() === ""
-                      }
-                    >
-                      {jiraSaving
-                        ? "Validating…"
-                        : jira && jira.status !== "absent"
-                          ? "Validate & replace"
-                          : "Validate & connect"}
-                    </Button>
-                  </div>
-                </form>
+                {jiraOneClick ? (
+                  <>
+                    <div>
+                      <Button onClick={() => window.location.assign(oauthConnectUrl("jira"))}>
+                        {jira && jira.status !== "absent" ? "Reconnect Jira" : "Connect Jira"}
+                      </Button>
+                    </div>
+                    <TokenFallback label="Use an API token instead">{jiraForm}</TokenFallback>
+                  </>
+                ) : (
+                  jiraForm
+                )}
               </div>
             </section>
 
@@ -523,9 +616,9 @@ export default function ConnectionsPage() {
                   <div className="min-w-0 flex-1">
                   <h2 id="h-notion" className="text-[15px] font-medium tracking-normal">Notion</h2>
                   <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                    Paste an internal integration token. Remember to share the
-                    pages you want searchable with the integration — it can
-                    only see what is shared with it.
+                    {notionOneClick
+                      ? "One click: Notion asks which pages Cortex may read, and those are the only ones it sees."
+                      : "Paste an internal integration token. Remember to share the pages you want searchable with the integration — it can only see what is shared with it."}
                   </p>
                   </div>
                 </div>
@@ -538,39 +631,18 @@ export default function ConnectionsPage() {
                     writesError={writesErrors.notion}
                   />
                 )}
-                <form
-                  className="flex flex-col gap-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void saveNotion();
-                  }}
-                >
-                  <label className="flex flex-col gap-1.5 text-sm">
-                    Integration token
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      placeholder="ntn_…"
-                      value={notionToken}
-                      onChange={(e) => setNotionToken(e.target.value)}
-                    />
-                  </label>
-                  {notionError && (
-                    <p className="text-sm text-destructive" role="alert">{notionError}</p>
-                  )}
-                  <div>
-                    <Button
-                      type="submit"
-                      disabled={notionSaving || notionToken.trim() === ""}
-                    >
-                      {notionSaving
-                        ? "Validating…"
-                        : notion && notion.status !== "absent"
-                          ? "Validate & replace"
-                          : "Validate & connect"}
-                    </Button>
-                  </div>
-                </form>
+                {notionOneClick ? (
+                  <>
+                    <div>
+                      <Button onClick={() => window.location.assign(oauthConnectUrl("notion"))}>
+                        {notion && notion.status !== "absent" ? "Reconnect Notion" : "Connect Notion"}
+                      </Button>
+                    </div>
+                    <TokenFallback label="Use an integration token instead">{notionForm}</TokenFallback>
+                  </>
+                ) : (
+                  notionForm
+                )}
               </div>
             </section>
 

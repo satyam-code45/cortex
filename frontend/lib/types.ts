@@ -98,6 +98,9 @@ export interface ConnectionsInfo {
   // one must not offer a mode it cannot enter.
   demo_available: boolean;
   demo_sources?: SourceName[];
+  // Sources this deployment connects with a button rather than a pasted token.
+  // Gmail always; Jira and Notion when their OAuth apps are configured.
+  one_click?: Partial<Record<SourceName, boolean>>;
   // Whether this deployment has an indexed corpus. Not the same question as
   // demo_available: indexing needs both a demo workspace to crawl and the
   // server's own OpenAI key to embed it, so a demo configured without that key
