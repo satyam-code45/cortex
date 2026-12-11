@@ -22,7 +22,9 @@ import { Button } from "@/components/ui/button";
 import {
   ApiRequestError,
   getConnections,
+  getRun,
   getTrace,
+  listActions,
   listConversations,
   listMessages,
   sendChat,
@@ -175,18 +177,38 @@ export default function Home() {
     setSendError(null);
   }, []);
 
+  // A run waiting on an approval has no answer message yet, so reopening its
+  // conversation (or coming back after a reload) showed only the question and
+  // left the proposal with no card to decide it on. Reattach to that run: its
+  // event stream replays up to run_paused, which brings back the trace and the
+  // approval card. selectedRef drops the lookup if another conversation was
+  // opened while it ran.
+  const selectedRef = useRef<string | null>(null);
+  const reattachPausedRun = useCallback(async (conversationId: string) => {
+    const pending = (await listActions()).filter((a) => a.status === "pending");
+    for (const runId of new Set(pending.map((a) => a.agent_run_id))) {
+      const run = await getRun(runId);
+      if (run.conversation_id !== conversationId || run.status !== "awaiting_approval") continue;
+      if (selectedRef.current === conversationId) setActiveRunId(runId);
+      return;
+    }
+  }, []);
+
   const selectConversation = useCallback(
     (id: string) => {
       abandonLiveRun();
+      selectedRef.current = id;
       setActiveConversationId(id);
       setMessages(null);
       loadMessages(id);
+      reattachPausedRun(id).catch(() => {});
     },
-    [abandonLiveRun, loadMessages],
+    [abandonLiveRun, loadMessages, reattachPausedRun],
   );
 
   const startNewConversation = useCallback(() => {
     abandonLiveRun();
+    selectedRef.current = null;
     setActiveConversationId(null);
     setMessages([]);
   }, [abandonLiveRun]);
