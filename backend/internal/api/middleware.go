@@ -121,6 +121,23 @@ func corsMiddleware(allowedOrigin string, exemptPaths ...string) func(http.Handl
 				return
 			}
 
+			// A browser always sends Origin on a cross-origin POST, PUT or
+			// DELETE, including the kinds it sends without a preflight: a form
+			// post, or a no-cors fetch with no body. Deployed, the session
+			// cookie is SameSite=None (frontend and API are different sites),
+			// so those requests carry the session; refusing every state change
+			// that comes from a page other than the frontend is what stops
+			// another site from logging someone out or approving an action
+			// with an empty body. Requests with no Origin (curl, make index)
+			// are not a browser acting for a signed-in person and go on to the
+			// normal auth checks.
+			if allowedOrigin != "" && r.Method != http.MethodGet && r.Method != http.MethodHead {
+				if origin := r.Header.Get("Origin"); origin != "" && origin != allowedOrigin {
+					writeError(w, slog.Default(), http.StatusForbidden, "cross-origin request refused")
+					return
+				}
+			}
+
 			next.ServeHTTP(w, r)
 		})
 	}
