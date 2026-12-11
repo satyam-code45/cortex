@@ -313,7 +313,7 @@ export default function LoginPage() {
           <p className="max-w-3xl text-3xl leading-tight tracking-[-0.02em] sm:text-5xl">
             <Words text="The reason a date moved is already written down somewhere." />
           </p>
-          <div data-reveal className="mt-16 flex flex-col justify-between gap-6 border-t border-border pt-8 text-sm text-muted-foreground sm:flex-row sm:items-center">
+          <div className="mt-16 flex flex-col justify-between gap-6 border-t border-border pt-8 text-sm text-muted-foreground sm:flex-row sm:items-center">
             <div className="flex items-center gap-2.5 text-[15px] font-medium text-foreground">
               <CortexMark />
               Cortex
@@ -324,7 +324,7 @@ export default function LoginPage() {
               <a href="/login/sign-in" className="transition-colors hover:text-foreground">Sign in</a>
             </nav>
             <p>
-              MIT licensed. Built by{" "}
+              Built by{" "}
               <a href="https://satyam-phi.vercel.app/" className="text-foreground underline underline-offset-4 hover:text-primary">Satyam</a>.
             </p>
           </div>
