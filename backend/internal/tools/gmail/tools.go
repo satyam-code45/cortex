@@ -59,7 +59,14 @@ func (t *searchTool) Description() string {
 		"after:/before: as YYYY/MM/DD, has:attachment) are for narrowing a search that returns too " +
 		"much, not for the first attempt — an operator-heavy first query is the most common way to " +
 		"get zero results from a mailbox that contains the answer. If a query with operators " +
-		"returns nothing, retry with a single bare keyword before concluding anything.\n" +
+		"returns nothing, retry with a single bare keyword before concluding anything. That caution " +
+		"is about operators you invent; an operator that expresses what the user asked for belongs " +
+		"in the first query.\n" +
+		"WHAT THE SYNTAX CAN SAY: results come newest first. in:inbox / in:sent pick a folder (alone, " +
+		"with max_results, they list the latest mail); is:unread, is:starred, has:attachment; " +
+		"newer_than:2d / older_than:1m for relative time; after:/before: as YYYY/MM/DD for exact " +
+		"dates; from:/to: match a display name as well as an address; subject:; OR and -word. An " +
+		"empty query means in:inbox.\n" +
 		"Returns one compact line per message; call gmail_get_message for the full text. One " +
 		"message is rarely the whole story — a cause and the decision it led to are usually " +
 		"separate messages, days apart."
@@ -71,7 +78,7 @@ func (t *searchTool) Schema() json.RawMessage {
   "properties": {
     "query": {
       "type": "string",
-      "description": "A Gmail search query, e.g. subject:refunds after:2026/05/01"
+      "description": "A Gmail search query, e.g. subject:refunds after:2026/05/01. Use in:inbox to list the newest mail."
     },
     "max_results": {
       "type": "integer",
@@ -94,10 +101,11 @@ func (t *searchTool) Execute(ctx context.Context, args json.RawMessage) (tools.R
 	}
 	query := strings.TrimSpace(in.Query)
 	if query == "" {
-		// Wrapped so the loop does not retry: Validate cannot express minLength,
-		// and an empty query would return the entire mailbox newest-first, which
-		// is never what was meant.
-		return tools.Result{}, fmt.Errorf("query must not be empty: %w", tools.ErrInvalidArgument)
+		// "Summarize my last 5 emails" has nothing to search for, and the model
+		// sends an empty query for it. Read that as the newest inbox mail —
+		// exactly what was meant — rather than refusing and leaving the model to
+		// ask the user for keywords. max_results still bounds it.
+		query = "in:inbox"
 	}
 	limit := in.MaxResults
 	if limit <= 0 {

@@ -147,6 +147,10 @@ func (t *searchIssuesTool) Name() string { return "jira_search_issues" }
 func (t *searchIssuesTool) Description() string {
 	return "Search Jira issues with a JQL query. Use this to find issues by project, status, " +
 		"assignee, label, or date, e.g. `project = ATLAS AND status = Blocked ORDER BY updated DESC`. " +
+		"WHAT JQL CAN SAY: currentUser() is the connected account (assignee = currentUser(), " +
+		"reporter = currentUser()); statusCategory != Done means still open; relative dates like " +
+		"updated >= -7d or created >= startOfWeek(); text ~ \"word\" searches summaries, " +
+		"descriptions and comments; ORDER BY updated DESC puts the newest first.\n" +
 		"Returns one compact line per issue (key, status, summary, assignee, due date, last update). " +
 		"Call jira_get_issue for an issue's full description."
 }

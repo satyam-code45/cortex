@@ -130,3 +130,21 @@ func TestBuildSystemPromptUserModeCarriesOnlyConnectedSources(t *testing.T) {
 		})
 	}
 }
+
+// People only ever ask in plain words. A user run must tell the model that
+// translating them into each tool's query language is its job; the demo
+// prompt stays pinned.
+func TestUserPromptMakesTranslatingPlainLanguageTheModelsJob(t *testing.T) {
+	got := buildSystemPrompt("2026-12-11", nil, Sources{Mode: ModeUser, Connected: []string{"gmail"}}, false)
+	for _, want := range []string{"PLAIN LANGUAGE", "is your job,\nnever theirs", "Never ask them for keywords"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("user prompt lacks %q", want)
+		}
+	}
+	if strings.Index(got, "PLAIN LANGUAGE") > strings.Index(got, "Today's date is") {
+		t.Error("the section must come before the date line it refers to")
+	}
+	if demo := buildSystemPrompt("2026-12-11", nil, Sources{Mode: ModeDemo}, false); strings.Contains(demo, "PLAIN LANGUAGE") {
+		t.Error("the pinned demo prompt changed")
+	}
+}

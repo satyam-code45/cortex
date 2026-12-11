@@ -238,21 +238,27 @@ func TestSearchMessagesEmptyResult(t *testing.T) {
 	}
 }
 
-// An empty query would return the whole mailbox newest-first, which is never
-// what was meant — and a retry would return the same thing.
-func TestSearchMessagesRejectsEmptyQuery(t *testing.T) {
-	fake := newFakeGmail(t, map[string]*route{})
-	tool := fake.tool("gmail_search")
+// "Summarize my last 5 emails" has nothing to search for, and the model sends
+// an empty query for it. That must list the newest inbox mail, bounded by
+// max_results and still inside the mailbox scope — not fail and leave the model
+// asking the user for keywords.
+func TestSearchMessagesEmptyQueryListsNewestInbox(t *testing.T) {
+	fake := newFakeGmail(t, map[string]*route{
+		pathMessages: fixtureRoute("messages_empty.json"),
+	})
+	tool := fake.scopedTool("gmail_search", "label:vantage-labs")
 
-	_, err := tool.Execute(context.Background(), json.RawMessage(`{"query":"   "}`))
-	if err == nil {
-		t.Fatal("Execute with an empty query returned no error")
+	mustExecute(t, tool, `{"query":"   ","max_results":5}`)
+
+	list := fake.requestsTo(pathMessages)
+	if len(list) != 1 {
+		t.Fatalf("requests to %s = %d, want 1", pathMessages, len(list))
 	}
-	if !errors.Is(err, tools.ErrInvalidArgument) {
-		t.Errorf("error = %v, want it to wrap tools.ErrInvalidArgument", err)
+	if got := list[0].query.Get("q"); got != "label:vantage-labs (in:inbox)" {
+		t.Errorf("q = %q, want the newest inbox mail inside the scope", got)
 	}
-	if fake.requestCount() != 0 {
-		t.Errorf("requests = %d, want 0", fake.requestCount())
+	if got := list[0].query.Get("maxResults"); got != "5" {
+		t.Errorf("maxResults = %q, want 5", got)
 	}
 }
 

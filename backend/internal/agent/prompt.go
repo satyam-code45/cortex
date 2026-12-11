@@ -231,6 +231,30 @@ const promptTail = `- You have a limited number of investigation steps, so make 
 const systemPrompt = promptHead + demoSourceLead + guideJira + guideNotion + guideGmail +
 	knowledgeBaseGuide + crossSourceGuide + promptRules + readOnlyRule + promptTail
 
+// People only ever type plain language. Translating it into Gmail's operators,
+// JQL or a Notion search is the model's job, stated once as a principle rather
+// than as a list of phrases — a list always misses the next wording. What each
+// query language can express lives in that tool's own description. User mode
+// only: the demo prompt is pinned.
+const plainLanguageRule = `
+
+PLAIN LANGUAGE
+
+The people you work for speak plain language and know nothing about search syntax. Translating what
+they mean into what each tool needs — Gmail search operators, JQL, a Notion search — is your job,
+never theirs. Work out dates from today's date, read "me" and "my" as the account these tools are
+connected as, and read "latest" or "last few" as newest first. When they mention something without
+naming it, find it yourself by listing and reading what is there. Never ask them for keywords, dates,
+operators or titles; ask a question back only when what they want is genuinely unclear, and answer
+the most likely reading first.
+For example, each showing a different move rather than a phrase to match:
+- "what did Priya send me this week?" → Gmail from:Priya newer_than:7d
+- "anything I haven't read today?" → Gmail is:unread newer_than:1d
+- "what's still on my plate?" → Jira assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC
+- "summarize my Notion" → list the pages, read the most recently edited ones, summarize them
+Use only the examples for systems this run can see.
+`
+
 // sourceGuides maps a connection source name to its item-4 bullet.
 var sourceGuides = map[string]string{
 	"jira":   guideJira,
@@ -282,6 +306,7 @@ func buildSystemPrompt(today string, toolNames []string, src Sources, canWrite b
 		b.WriteString(promptRules)
 		b.WriteString(writeOrReadOnlyRule(canWrite))
 		b.WriteString(promptTail)
+		b.WriteString(plainLanguageRule)
 	} else if canWrite {
 		// Demo mode with writes is not a state the system can reach — the demo
 		// registry holds read tools only — but the prompt is assembled from the

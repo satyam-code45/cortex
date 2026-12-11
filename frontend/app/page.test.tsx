@@ -150,3 +150,26 @@ describe("Home onboarding with no connected sources", () => {
     ).toBeNull();
   });
 });
+
+describe("Home trace on reopening a conversation", () => {
+  it("shows the latest answer's trace without clicking Show trace", async () => {
+    // jsdom has no layout, so no scrollIntoView; the thread calls it on load.
+    Element.prototype.scrollIntoView ??= () => {};
+    authState.me = signedInUser;
+    api.getConnections.mockResolvedValue(connectedAccount());
+    const at = "2026-12-11T10:00:00Z";
+    api.listConversations.mockResolvedValue([{ id: "c1", title: "my last emails", created_at: at, updated_at: at }]);
+    api.listMessages.mockResolvedValue([
+      { id: "m1", role: "user", content: "first", agent_run_id: null, created_at: at },
+      { id: "m2", role: "assistant", content: "older answer", agent_run_id: "run-old", created_at: at },
+      { id: "m3", role: "user", content: "second", agent_run_id: null, created_at: at },
+      { id: "m4", role: "assistant", content: "newest answer", agent_run_id: "run-new", created_at: at },
+    ]);
+    api.getTrace.mockReturnValue(new Promise(() => {}));
+    render(<Home />);
+
+    (await screen.findAllByText("my last emails"))[0].click();
+
+    await waitFor(() => expect(api.getTrace).toHaveBeenCalledWith("run-new"));
+  });
+});

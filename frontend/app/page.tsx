@@ -117,10 +117,11 @@ export default function Home() {
   useEffect(refreshConversations, [refreshConversations]);
 
   const loadMessages = useCallback((conversationId: string) => {
-    listMessages(conversationId).then(
+    return listMessages(conversationId).then(
       (list) => {
         setMessages(list);
         setLoadError(null);
+        return list;
       },
       (err: unknown) => {
         setMessages([]);
@@ -201,10 +202,18 @@ export default function Home() {
       selectedRef.current = id;
       setActiveConversationId(id);
       setMessages(null);
-      loadMessages(id);
+      // Reopening a conversation shows the trace of its latest answer instead
+      // of an empty panel until "Show trace" is clicked. A paused run found by
+      // reattachPausedRun wins if it got there first.
+      void loadMessages(id).then((list) => {
+        const latest = list?.findLast((m) => m.role === "assistant" && m.agent_run_id)?.agent_run_id;
+        if (!latest || selectedRef.current !== id) return;
+        setActiveRunId((current) => current ?? latest);
+        loadTrace(latest);
+      });
       reattachPausedRun(id).catch(() => {});
     },
-    [abandonLiveRun, loadMessages, reattachPausedRun],
+    [abandonLiveRun, loadMessages, loadTrace, reattachPausedRun],
   );
 
   const startNewConversation = useCallback(() => {

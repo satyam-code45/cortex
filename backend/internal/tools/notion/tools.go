@@ -66,7 +66,8 @@ func (t *searchTool) Description() string {
 		"including the names of vendors, partners, and people that tickets refer to only " +
 		"obliquely. Matches on page TITLE only, not body text, so search broad terms " +
 		"(\"Atlas plan\", \"retro\") and then read the page. Returns page id, title, last edited " +
-		"date, and URL. Call notion_get_page with an id to read the contents."
+		"date, and URL, most recently edited first; an empty query lists every page this " +
+		"integration can see. Call notion_get_page with an id to read the contents."
 }
 
 func (t *searchTool) Schema() json.RawMessage {
