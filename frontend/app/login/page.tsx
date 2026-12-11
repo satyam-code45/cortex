@@ -320,7 +320,9 @@ export default function LoginPage() {
             </div>
             <nav className="flex flex-wrap gap-6" aria-label="Footer">
               <a href={REPO} className="transition-colors hover:text-foreground">Source on GitHub</a>
-              <a href={SETUP} className="transition-colors hover:text-foreground">Setup guide</a>
+              <a href="/guide" className="transition-colors hover:text-foreground">Setup guide</a>
+              <a href="/privacy" className="transition-colors hover:text-foreground">Privacy</a>
+              <a href="/terms" className="transition-colors hover:text-foreground">Terms</a>
               <a href="/login/sign-in" className="transition-colors hover:text-foreground">Sign in</a>
             </nav>
             <p>

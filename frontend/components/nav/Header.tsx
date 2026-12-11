@@ -4,6 +4,7 @@
 // cluster (settings, avatar + name, logout, theme). Hidden on /login — that
 // page has no session to render.
 
+import { isPublicPath } from "@/lib/publicPaths";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LogOut, Settings } from "lucide-react";
@@ -36,7 +37,7 @@ export function Header({
   indexingAvailable?: boolean;
 }) {
   const pathname = usePathname();
-  if (pathname.startsWith("/login")) return null;
+  if (isPublicPath(pathname)) return null;
 
   const items = navItems.filter((item) => indexingAvailable || !item.needsIndex);
 

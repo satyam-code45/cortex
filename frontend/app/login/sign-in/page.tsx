@@ -46,7 +46,7 @@ export default function SignInPage() {
             ))}
           </ul>
         </div>
-        <p className="text-sm text-muted-foreground">MIT licensed. Built by Satyam.</p>
+        <p className="text-sm text-muted-foreground">Built by Satyam.</p>
       </aside>
 
       <main className="flex flex-col px-4 py-6 sm:px-8">
@@ -79,6 +79,12 @@ export default function SignInPage() {
             </div>
             <p className="sb-fade mt-8 border-t border-border pt-6 text-sm leading-relaxed text-muted-foreground" style={{ animationDelay: "600ms" }}>
               No Jira or Notion to connect yet? After signing in, switch on the read-only demo workspace from Connections.
+            </p>
+            <p className="sb-fade mt-4 text-xs leading-relaxed text-muted-foreground" style={{ animationDelay: "650ms" }}>
+              By continuing you agree to the{" "}
+              <Link href="/terms" className="text-foreground underline underline-offset-4 hover:text-primary">Terms</Link> and{" "}
+              <Link href="/privacy" className="text-foreground underline underline-offset-4 hover:text-primary">Privacy Policy</Link>.
+              New here? Read the <Link href="/guide" className="text-foreground underline underline-offset-4 hover:text-primary">setup guide</Link>.
             </p>
           </div>
         </div>

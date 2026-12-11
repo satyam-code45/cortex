@@ -5,6 +5,7 @@
 // probe the login page itself makes), so this hook does its own redirect —
 // every page that uses it requires a session.
 
+import { isPublicPath } from "./publicPaths";
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiRequestError, getMe } from "./api";
@@ -35,7 +36,7 @@ export function useAuth(): AuthState {
         if (
           err instanceof ApiRequestError &&
           err.status === 401 &&
-          !window.location.pathname.startsWith("/login")
+          !isPublicPath(window.location.pathname)
         ) {
           window.location.assign("/login");
         }

@@ -1,6 +1,7 @@
 // Typed client for the Go API. One tiny wrapper over fetch: every endpoint is
 // JSON in/out, errors come back as {"error": "..."} with a non-2xx status.
 
+import { isPublicPath } from "./publicPaths";
 import type {
   AgentAction,
   ChatResponse,
@@ -57,7 +58,7 @@ export type AuthRouting = {
 
 let routing: AuthRouting = {
   onUnauthorized: () => {
-    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login"))
+    if (typeof window !== "undefined" && !isPublicPath(window.location.pathname))
       window.location.assign("/login");
   },
   onLLMKeyRequired: () => {
