@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -312,6 +313,30 @@ func (s *Service) SetUseDemo(ctx context.Context, userID uuid.UUID, useDemo bool
 	return nil
 }
 
+// RefuseInternalJiraHosts turns the loopback exemption below off. The server
+// sets it at startup when deployed (API_PUBLIC_URL set): there, a loopback or
+// private address would let any signed-in user point the server's own HTTP
+// client at its localhost ports or private network and read back the status.
+// Local dev and the httptest fakes keep the exemption.
+//
+// ponytail: checks the URL as written; a public hostname that resolves to a
+// private address still passes. A dial-time check in httpx closes that if it
+// ever matters.
+var RefuseInternalJiraHosts bool
+
+// internalHost reports whether host names this machine or a private network:
+// localhost, or a loopback, private, link-local or unspecified IP literal
+// (net.ParseIP also reads IPv4-mapped IPv6 such as ::ffff:127.0.0.1).
+func internalHost(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(host), ".")
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified())
+}
+
 // ValidateJiraBaseURL normalizes and vets a user-supplied Jira site URL. The
 // server fetches this URL (validation at paste time, tools on every run), so
 // it is an SSRF surface: HTTPS is required — every Jira Cloud site is HTTPS,
@@ -324,6 +349,9 @@ func ValidateJiraBaseURL(raw string) (string, error) {
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Host == "" {
 		return "", errors.New("base_url must be your Jira site URL, e.g. https://your-site.atlassian.net")
+	}
+	if RefuseInternalJiraHosts && internalHost(parsed.Hostname()) {
+		return "", errors.New("base_url must be your public Jira site, e.g. https://your-site.atlassian.net")
 	}
 	loopback := parsed.Hostname() == "localhost" || parsed.Hostname() == "::1" ||
 		strings.HasPrefix(parsed.Hostname(), "127.")

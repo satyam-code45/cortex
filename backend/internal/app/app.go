@@ -290,6 +290,8 @@ func build(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, logger *
 		return nil, err
 	}
 	keyService := keys.NewService(pool, cipher)
+	// Deployed, a Jira URL may not name this machine or a private network.
+	connections.RefuseInternalJiraHosts = cfg.APIPublicURL != ""
 	connectionService := connections.NewService(pool, cipher, cfg.DemoSources()...)
 
 	var connectionBuilder *connections.RegistryBuilder

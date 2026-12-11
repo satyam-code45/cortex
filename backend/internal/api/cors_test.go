@@ -175,3 +175,41 @@ func TestCORSNeverReflectsTheRequestOrigin(t *testing.T) {
 		t.Errorf("Access-Control-Allow-Origin = %q for a prefix-spoofed origin, want none", got)
 	}
 }
+
+// A state change from any page but the frontend is refused before auth runs.
+// Deployed, the session cookie is SameSite=None, so a form post or a no-cors
+// fetch from another site would otherwise carry the session: an empty-bodied
+// POST to /api/actions/{id}/approve needs no preflight.
+func TestCrossOriginStateChangesAreRefused(t *testing.T) {
+	t.Parallel()
+	h := newCORSRouter()
+
+	tests := []struct {
+		name    string
+		method  string
+		origin  string
+		refused bool
+	}{
+		{"POST from another site", http.MethodPost, "https://evil.example", true},
+		{"DELETE from another site", http.MethodDelete, "https://evil.example", true},
+		{"POST from a sandboxed page (Origin: null)", http.MethodPost, "null", true},
+		{"POST from a prefix-spoofed origin", http.MethodPost, testFrontendOrigin + ".evil.example", true},
+		{"POST from the frontend", http.MethodPost, testFrontendOrigin, false},
+		{"POST with no Origin (curl, make index)", http.MethodPost, "", false},
+		{"GET from another site (CORS hides the response)", http.MethodGet, "https://evil.example", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := localRequest(tt.method, "/api/auth/logout", nil)
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if got := rec.Code == http.StatusForbidden; got != tt.refused {
+				t.Errorf("status %d, refused = %v, want refused = %v", rec.Code, got, tt.refused)
+			}
+		})
+	}
+}
