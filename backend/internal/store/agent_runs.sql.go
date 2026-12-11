@@ -245,6 +245,47 @@ func (q *Queries) InsertAgentRun(ctx context.Context, arg InsertAgentRunParams) 
 	return i, err
 }
 
+const listActiveRunsByUser = `-- name: ListActiveRunsByUser :many
+SELECT r.id, r.conversation_id
+FROM agent_runs r
+JOIN conversations c ON c.id = r.conversation_id
+WHERE c.user_id = $1
+  AND r.status IN ('pending', 'running', 'awaiting_approval')
+  AND (r.status = 'awaiting_approval' OR r.created_at > now() - interval '30 minutes')
+ORDER BY r.created_at DESC
+`
+
+type ListActiveRunsByUserRow struct {
+	ID             uuid.UUID `json:"id"`
+	ConversationID uuid.UUID `json:"conversation_id"`
+}
+
+// Each of the user's conversations with a run still in progress, newest run
+// first, so a page reopening one can reattach to the question still being
+// worked on instead of showing a question with no answer. Only recent runs
+// count: a run whose worker died mid-way would otherwise read as "still
+// investigating" forever.
+// ponytail: 30-minute cut-off; a reaper that fails orphaned runs would make it exact.
+func (q *Queries) ListActiveRunsByUser(ctx context.Context, userID uuid.UUID) ([]ListActiveRunsByUserRow, error) {
+	rows, err := q.db.Query(ctx, listActiveRunsByUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveRunsByUserRow{}
+	for rows.Next() {
+		var i ListActiveRunsByUserRow
+		if err := rows.Scan(&i.ID, &i.ConversationID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listResumableStalledRuns = `-- name: ListResumableStalledRuns :many
 SELECT r.id FROM agent_runs r
 WHERE r.status = 'awaiting_approval'

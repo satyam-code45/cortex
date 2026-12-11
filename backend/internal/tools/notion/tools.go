@@ -84,8 +84,7 @@ func (t *searchTool) Schema() json.RawMessage {
       "minimum": 1,
       "maximum": 25
     }
-  },
-  "required": ["query"]
+  }
 }`)
 }
 
@@ -246,6 +245,10 @@ func (t *getPageTool) Execute(ctx context.Context, args json.RawMessage) (tools.
 	}
 
 	markdown := BlocksToMarkdown(blocks)
+	// A database row keeps its record in properties; put them first.
+	if props := p.propertiesMarkdown(); props != "" {
+		markdown = strings.TrimSpace("Properties:\n" + props + "\n" + markdown)
+	}
 	if markdown == "" {
 		markdown = "(this page has no readable text content)"
 	}

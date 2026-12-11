@@ -186,6 +186,13 @@ type Querier interface {
 	// it already recorded, and guessing would collide with the unique
 	// (agent_run_id, seq) constraint.
 	InsertToolCall(ctx context.Context, arg InsertToolCallParams) (ToolCall, error)
+	// Each of the user's conversations with a run still in progress, newest run
+	// first, so a page reopening one can reattach to the question still being
+	// worked on instead of showing a question with no answer. Only recent runs
+	// count: a run whose worker died mid-way would otherwise read as "still
+	// investigating" forever.
+	// ponytail: 30-minute cut-off; a reaper that fails orphaned runs would make it exact.
+	ListActiveRunsByUser(ctx context.Context, userID uuid.UUID) ([]ListActiveRunsByUserRow, error)
 	// The Claude Code runner's work list: its owner's delegations in one status,
 	// oldest first. The claim that follows is still the concurrency guard.
 	ListAgentActionIDsForUserByActionAndStatus(ctx context.Context, arg ListAgentActionIDsForUserByActionAndStatusParams) ([]uuid.UUID, error)

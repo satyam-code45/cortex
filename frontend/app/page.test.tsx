@@ -172,4 +172,24 @@ describe("Home trace on reopening a conversation", () => {
 
     await waitFor(() => expect(api.getTrace).toHaveBeenCalledWith("run-new"));
   });
+
+  it("reattaches to a question still being worked on instead of looking stopped", async () => {
+    Element.prototype.scrollIntoView ??= () => {};
+    authState.me = signedInUser;
+    api.getConnections.mockResolvedValue(connectedAccount());
+    const at = "2026-12-11T10:00:00Z";
+    api.listConversations.mockResolvedValue([
+      { id: "c1", title: "still running", created_at: at, updated_at: at, active_run_id: "run-live" },
+    ]);
+    api.listMessages.mockResolvedValue([
+      { id: "m1", role: "user", content: "summarize my last 5 emails", agent_run_id: null, created_at: at },
+    ]);
+    render(<Home />);
+
+    (await screen.findAllByText("still running"))[0].click();
+
+    // Reattached: the page is waiting on that run again, so the input is held
+    // until it answers, exactly as if the question had just been sent.
+    await waitFor(() => expect(screen.getByRole("textbox")).toBeDisabled());
+  });
 });

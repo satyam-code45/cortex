@@ -23,9 +23,7 @@ import { Button } from "@/components/ui/button";
 import {
   ApiRequestError,
   getConnections,
-  getRun,
   getTrace,
-  listActions,
   listConversations,
   listMessages,
   sendChat,
@@ -179,21 +177,20 @@ export default function Home() {
     setSendError(null);
   }, []);
 
-  // A run waiting on an approval has no answer message yet, so reopening its
-  // conversation (or coming back after a reload) showed only the question and
-  // left the proposal with no card to decide it on. Reattach to that run: its
-  // event stream replays up to run_paused, which brings back the trace and the
+  // A question still being worked on has no answer message yet, so reopening
+  // its conversation (or coming back after a reload) showed only the question,
+  // as if the run had stopped. It had not — runs finish on the server whether
+  // or not anyone watches. Reattach: the run's event stream replays from the
+  // start, which brings back the live trace, the answer as it streams, and any
   // approval card. selectedRef drops the lookup if another conversation was
-  // opened while it ran.
+  // opened meanwhile.
   const selectedRef = useRef<string | null>(null);
-  const reattachPausedRun = useCallback(async (conversationId: string) => {
-    const pending = (await listActions()).filter((a) => a.status === "pending");
-    for (const runId of new Set(pending.map((a) => a.agent_run_id))) {
-      const run = await getRun(runId);
-      if (run.conversation_id !== conversationId || run.status !== "awaiting_approval") continue;
-      if (selectedRef.current === conversationId) setActiveRunId(runId);
-      return;
-    }
+  const reattachLiveRun = useCallback(async (conversationId: string) => {
+    const runId = (await listConversations()).find((c) => c.id === conversationId)?.active_run_id;
+    if (!runId || selectedRef.current !== conversationId) return;
+    awaitingRunRef.current = runId;
+    setSending(true);
+    setActiveRunId(runId);
   }, []);
 
   const selectConversation = useCallback(
@@ -204,16 +201,16 @@ export default function Home() {
       setMessages(null);
       // Reopening a conversation shows the trace of its latest answer instead
       // of an empty panel until "Show trace" is clicked. A paused run found by
-      // reattachPausedRun wins if it got there first.
+      // reattachLiveRun wins if it got there first.
       void loadMessages(id).then((list) => {
         const latest = list?.findLast((m) => m.role === "assistant" && m.agent_run_id)?.agent_run_id;
         if (!latest || selectedRef.current !== id) return;
         setActiveRunId((current) => current ?? latest);
         loadTrace(latest);
       });
-      reattachPausedRun(id).catch(() => {});
+      reattachLiveRun(id).catch(() => {});
     },
-    [abandonLiveRun, loadMessages, loadTrace, reattachPausedRun],
+    [abandonLiveRun, loadMessages, loadTrace, reattachLiveRun],
   );
 
   const startNewConversation = useCallback(() => {

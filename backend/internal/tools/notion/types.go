@@ -3,6 +3,8 @@ package notion
 import (
 	"fmt"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,12 +81,123 @@ type page struct {
 	} `json:"parent"`
 }
 
-// pageProperty is one property of a page. Only the title is read: a page
-// parented by another page has exactly one, and a page parented by a data
-// source has many, of which only the title is worth spending tokens on.
+// pageProperty is one property of a page. A page parented by another page has
+// only a title; a row of a Notion database has many, and for a row they are
+// usually the whole record — a people list or a tracker keeps everything in
+// properties and leaves the body empty. So the common types are read too.
 type pageProperty struct {
-	Type  string     `json:"type"`
-	Title []richText `json:"title"`
+	Type        string     `json:"type"`
+	Title       []richText `json:"title"`
+	RichText    []richText `json:"rich_text"`
+	Number      *float64   `json:"number"`
+	Select      *named     `json:"select"`
+	Status      *named     `json:"status"`
+	MultiSelect []named    `json:"multi_select"`
+	Date        *struct {
+		Start string `json:"start"`
+		End   string `json:"end"`
+	} `json:"date"`
+	Email       string  `json:"email"`
+	PhoneNumber string  `json:"phone_number"`
+	URL         string  `json:"url"`
+	Checkbox    *bool   `json:"checkbox"`
+	People      []named `json:"people"`
+	Formula     *struct {
+		Type    string   `json:"type"`
+		String  string   `json:"string"`
+		Number  *float64 `json:"number"`
+		Boolean *bool    `json:"boolean"`
+	} `json:"formula"`
+}
+
+// named is anything Notion identifies by a name: a select option, a status, a person.
+type named struct {
+	Name string `json:"name"`
+}
+
+// text renders a property's value as one line, or "" when it is empty or of a
+// type not worth the tokens (relations and rollups are ids, files are links).
+func (p pageProperty) text() string {
+	num := func(f *float64) string {
+		if f == nil {
+			return ""
+		}
+		return strconv.FormatFloat(*f, 'f', -1, 64)
+	}
+	names := func(ns []named) string {
+		out := make([]string, 0, len(ns))
+		for _, n := range ns {
+			if n.Name != "" {
+				out = append(out, n.Name)
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+	switch p.Type {
+	case "rich_text":
+		return flattenPlain(p.RichText)
+	case "number":
+		return num(p.Number)
+	case "select":
+		if p.Select != nil {
+			return p.Select.Name
+		}
+	case "status":
+		if p.Status != nil {
+			return p.Status.Name
+		}
+	case "multi_select":
+		return names(p.MultiSelect)
+	case "people":
+		return names(p.People)
+	case "date":
+		if p.Date != nil && p.Date.End != "" {
+			return p.Date.Start + " → " + p.Date.End
+		} else if p.Date != nil {
+			return p.Date.Start
+		}
+	case "email":
+		return p.Email
+	case "phone_number":
+		return p.PhoneNumber
+	case "url":
+		return p.URL
+	case "checkbox":
+		if p.Checkbox != nil {
+			return strconv.FormatBool(*p.Checkbox)
+		}
+	case "formula":
+		if f := p.Formula; f != nil {
+			switch f.Type {
+			case "string":
+				return f.String
+			case "number":
+				return num(f.Number)
+			case "boolean":
+				if f.Boolean != nil {
+					return strconv.FormatBool(*f.Boolean)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// propertiesMarkdown lists a page's non-empty properties other than the title,
+// sorted by name so the same page always reads the same way.
+func (p *page) propertiesMarkdown() string {
+	keys := make([]string, 0, len(p.Properties))
+	for k, prop := range p.Properties {
+		if prop.Type != "title" && prop.text() != "" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "- %s: %s\n", k, p.Properties[k].text())
+	}
+	return b.String()
 }
 
 // searchResponse is the body of POST /v1/search.

@@ -247,3 +247,53 @@ func TestListConversationMessagesRejectsBadUnknownAndForeign(t *testing.T) {
 		})
 	}
 }
+
+// A question still being worked on must be findable from the list, so a page
+// that reopens the conversation can reattach to it instead of showing a
+// question with no answer. Finished runs, and runs abandoned long ago, are not.
+func TestListConversationsReportsTheRunStillInProgress(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	userID := seedUserID(t, pool, devUserEmail)
+	base := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	working := seedConversationAt(t, pool, userID, "working", base)
+	done := seedConversationAt(t, pool, userID, "done", base)
+	stale := seedConversationAt(t, pool, userID, "stale", base)
+
+	run := func(conv uuid.UUID, status, age string) uuid.UUID {
+		var id uuid.UUID
+		if err := pool.QueryRow(ctx,
+			`INSERT INTO agent_runs (conversation_id, query, status, model, created_at)
+			 VALUES ($1, 'q', $2, $3, now() - $4::interval) RETURNING id`,
+			conv, status, testModel, age).Scan(&id); err != nil {
+			t.Fatalf("insert %s run: %v", status, err)
+		}
+		return id
+	}
+	run(working, "completed", "5 minutes")
+	live := run(working, "running", "1 minute")
+	run(done, "completed", "1 minute")
+	run(stale, "running", "2 hours")
+
+	rec := getPath(t, newChatRouter(pool, &stubEnqueuer{}), "/api/conversations")
+	var got []struct {
+		ID          string  `json:"id"`
+		ActiveRunID *string `json:"active_run_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	active := map[string]*string{}
+	for _, c := range got {
+		active[c.ID] = c.ActiveRunID
+	}
+	if a := active[working.String()]; a == nil || *a != live.String() {
+		t.Errorf("working conversation active_run_id = %v, want %s", a, live)
+	}
+	if a := active[done.String()]; a != nil {
+		t.Errorf("finished conversation reports active run %s", *a)
+	}
+	if a := active[stale.String()]; a != nil {
+		t.Errorf("a run abandoned 2 hours ago still reads as in progress: %s", *a)
+	}
+}

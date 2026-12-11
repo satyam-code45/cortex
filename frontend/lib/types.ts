@@ -39,6 +39,8 @@ export interface Conversation {
   title: string | null;
   created_at: string;
   updated_at: string;
+  // The run still working on (or waiting for approval in) this conversation.
+  active_run_id?: string;
 }
 
 // messageResponse (backend/internal/api/conversations.go)

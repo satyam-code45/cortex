@@ -86,8 +86,7 @@ func (t *searchTool) Schema() json.RawMessage {
       "minimum": 1,
       "maximum": 25
     }
-  },
-  "required": ["query"]
+  }
 }`)
 }
 

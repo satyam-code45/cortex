@@ -19,6 +19,10 @@ type conversationResponse struct {
 	Title     *string   `json:"title"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// ActiveRunID is the run still working on (or waiting for approval in)
+	// this conversation, so a page reopening it can reattach. Absent when
+	// nothing is in progress.
+	ActiveRunID *uuid.UUID `json:"active_run_id,omitempty"`
 }
 
 // messageResponse is one row of the GET /api/conversations/{id}/messages body.
@@ -56,16 +60,34 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	active, err := q.ListActiveRunsByUser(ctx, user.ID)
+	if err != nil {
+		logger.Error("conversations: failed to list active runs", "error", err)
+		writeError(w, logger, http.StatusInternalServerError, "failed to list conversations")
+		return
+	}
+	// Newest run first, so the first one seen per conversation wins.
+	activeRun := make(map[uuid.UUID]uuid.UUID, len(active))
+	for _, r := range active {
+		if _, seen := activeRun[r.ConversationID]; !seen {
+			activeRun[r.ConversationID] = r.ID
+		}
+	}
+
 	// Never null: an empty list is "no conversations yet", and making the
 	// frontend distinguish [] from null would be a bug factory.
 	out := make([]conversationResponse, 0, len(conversations))
 	for _, c := range conversations {
-		out = append(out, conversationResponse{
+		resp := conversationResponse{
 			ID:        c.ID,
 			Title:     c.Title,
 			CreatedAt: c.CreatedAt.Time.UTC(),
 			UpdatedAt: c.UpdatedAt.Time.UTC(),
-		})
+		}
+		if id, ok := activeRun[c.ID]; ok {
+			resp.ActiveRunID = &id
+		}
+		out = append(out, resp)
 	}
 	writeJSON(w, logger, http.StatusOK, out)
 }
