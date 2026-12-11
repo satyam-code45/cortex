@@ -205,14 +205,17 @@ func (s *Server) handleJiraCallback(w http.ResponseWriter, r *http.Request) {
 		s.redirectConnections(w, r, "error=connect_failed&source=jira")
 		return
 	}
-	account, err := client.Myself(ctx)
-	if err != nil {
+	if _, err := client.Myself(ctx); err != nil {
 		logger.Error("connections: jira validation failed", "error", err)
 		s.redirectConnections(w, r, "error=connect_failed&source=jira")
 		return
 	}
 
-	identity := jiraIdentity{SiteURL: site.URL, AccountName: account.DisplayName, Email: account.Email}
+	// Only the site is kept, not the account's name or email. The Atlassian
+	// app is declared as storing no personal data, which spares it the
+	// Personal Data Reporting API; keeping a name or an email here would make
+	// that declaration false. The live call above still proves the token works.
+	identity := jiraIdentity{SiteURL: site.URL}
 	creds := connections.JiraCredentials{BaseURL: site.URL, CloudID: site.CloudID, RefreshToken: token.RefreshToken}
 	if err := s.deps.Connections.Save(r.Context(), user.ID, connections.SourceJira, creds, identity); err != nil {
 		logger.Error("connections: save jira", "error", err)

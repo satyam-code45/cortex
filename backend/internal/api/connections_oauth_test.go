@@ -262,8 +262,10 @@ func TestJiraOneClickConnectStoresSiteAndRefreshToken(t *testing.T) {
 	if creds != want {
 		t.Errorf("stored jira credentials = %+v, want %+v", creds, want)
 	}
-	if !strings.Contains(identity, "Asha Rao") || !strings.Contains(identity, oauthJiraSite) {
-		t.Errorf("identity = %s, want the account name and site", identity)
+	// The site only: the Atlassian app is declared as storing no personal
+	// data, so neither the account's name nor its email may be kept.
+	if !strings.Contains(identity, oauthJiraSite) || strings.Contains(identity, "Asha Rao") || strings.Contains(identity, "asha@") {
+		t.Errorf("identity = %s, want the site and no name or email", identity)
 	}
 	for _, token := range []string{oauthJiraAccess, oauthJiraRefresh} {
 		if strings.Contains(rec.Body.String()+rec.Header().Get("Location"), token) {
