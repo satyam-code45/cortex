@@ -211,6 +211,15 @@ type Config struct {
 	GoogleOAuthClientID string
 	// GoogleOAuthClientSecret authenticates the code exchange (required).
 	GoogleOAuthClientSecret string
+	// NotionOAuthClientID and NotionOAuthClientSecret are a public Notion
+	// integration, for one-click "Connect Notion". Optional: without them the
+	// Connections page offers only the paste-a-token form.
+	NotionOAuthClientID     string
+	NotionOAuthClientSecret string
+	// AtlassianOAuthClientID and AtlassianOAuthClientSecret are an Atlassian
+	// OAuth 2.0 (3LO) app, for one-click "Connect Jira". Optional, like Notion's.
+	AtlassianOAuthClientID     string
+	AtlassianOAuthClientSecret string
 	// AuthAllowedEmails, when set, restricts sign-in to these addresses.
 	// Empty means any Google account may sign in.
 	AuthAllowedEmails []string
@@ -304,6 +313,7 @@ func (c Config) String() string {
 		"JiraProjects:%s NotionToken:%s NotionParentPageID:%s "+
 		"GmailCredentialsPath:%s GmailTokenPath:%s GmailTokenJSON:%s GmailQueryScope:%s "+
 		"GoogleOAuthClientID:%s GoogleOAuthClientSecret:%s AuthAllowedEmails:%s "+
+		"NotionOAuthClientID:%s NotionOAuthClientSecret:%s AtlassianOAuthClientID:%s AtlassianOAuthClientSecret:%s "+
 		"SMTPAddr:%s SMTPUsername:%s SMTPPassword:%s SMTPFrom:%s "+
 		"AuthAPIToken:%s AdminEmails:%s DevUserEmail:%s LLMKeyEncryptionSecret:%s "+
 		"RunsPerUserPerHour:%d IndexRefreshCooldown:%s "+
@@ -316,6 +326,7 @@ func (c Config) String() string {
 		strings.Join(c.JiraProjects, ","), redact(c.NotionToken), c.NotionParentPageID,
 		c.GmailCredentialsPath, c.GmailTokenPath, redact(c.GmailTokenJSON), c.GmailQueryScope,
 		c.GoogleOAuthClientID, redact(c.GoogleOAuthClientSecret), strings.Join(c.AuthAllowedEmails, ","),
+		c.NotionOAuthClientID, redact(c.NotionOAuthClientSecret), c.AtlassianOAuthClientID, redact(c.AtlassianOAuthClientSecret),
 		c.SMTPAddr, c.SMTPUsername, redact(c.SMTPPassword), c.SMTPFrom,
 		redact(c.AuthAPIToken), strings.Join(c.AdminEmails, ","), c.DevUserEmail, redact(c.LLMKeyEncryptionSecret),
 		c.RunsPerUserPerHour, c.IndexRefreshCooldown,
@@ -388,19 +399,23 @@ func Load() (*Config, error) {
 		GmailTokenJSON:       strings.TrimSpace(os.Getenv("GMAIL_TOKEN_JSON")),
 		GmailQueryScope:      strings.TrimSpace(os.Getenv("GMAIL_QUERY_SCOPE")),
 
-		GoogleOAuthClientID:     strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID")),
-		GoogleOAuthClientSecret: strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")),
-		AuthAllowedEmails:       envList("AUTH_ALLOWED_EMAILS"),
-		AuthAPIToken:            strings.TrimSpace(os.Getenv("AUTH_API_TOKEN")),
-		SMTPAddr:                strings.TrimSpace(os.Getenv("SMTP_ADDR")),
-		SMTPUsername:            strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
-		SMTPPassword:            strings.TrimSpace(os.Getenv("SMTP_PASSWORD")),
-		SMTPFrom:                strings.TrimSpace(os.Getenv("SMTP_FROM")),
-		AdminEmails:             envList("ADMIN_EMAILS"),
-		DevUserEmail:            envOr("DEV_USER_EMAIL", DefaultDevUserEmail),
-		LLMKeyEncryptionSecret:  strings.TrimSpace(os.Getenv("LLM_KEY_ENCRYPTION_SECRET")),
-		RunsPerUserPerHour:      envInt("RUNS_PER_USER_PER_HOUR", DefaultRunsPerUserPerHour),
-		IndexRefreshCooldown:    envDuration("INDEX_REFRESH_COOLDOWN", DefaultIndexRefreshCooldown),
+		GoogleOAuthClientID:        strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID")),
+		GoogleOAuthClientSecret:    strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET")),
+		NotionOAuthClientID:        strings.TrimSpace(os.Getenv("NOTION_OAUTH_CLIENT_ID")),
+		NotionOAuthClientSecret:    strings.TrimSpace(os.Getenv("NOTION_OAUTH_CLIENT_SECRET")),
+		AtlassianOAuthClientID:     strings.TrimSpace(os.Getenv("ATLASSIAN_OAUTH_CLIENT_ID")),
+		AtlassianOAuthClientSecret: strings.TrimSpace(os.Getenv("ATLASSIAN_OAUTH_CLIENT_SECRET")),
+		AuthAllowedEmails:          envList("AUTH_ALLOWED_EMAILS"),
+		AuthAPIToken:               strings.TrimSpace(os.Getenv("AUTH_API_TOKEN")),
+		SMTPAddr:                   strings.TrimSpace(os.Getenv("SMTP_ADDR")),
+		SMTPUsername:               strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+		SMTPPassword:               strings.TrimSpace(os.Getenv("SMTP_PASSWORD")),
+		SMTPFrom:                   strings.TrimSpace(os.Getenv("SMTP_FROM")),
+		AdminEmails:                envList("ADMIN_EMAILS"),
+		DevUserEmail:               envOr("DEV_USER_EMAIL", DefaultDevUserEmail),
+		LLMKeyEncryptionSecret:     strings.TrimSpace(os.Getenv("LLM_KEY_ENCRYPTION_SECRET")),
+		RunsPerUserPerHour:         envInt("RUNS_PER_USER_PER_HOUR", DefaultRunsPerUserPerHour),
+		IndexRefreshCooldown:       envDuration("INDEX_REFRESH_COOLDOWN", DefaultIndexRefreshCooldown),
 
 		ActionTTL:               envDuration("ACTION_TTL", DefaultActionTTL),
 		WritesPerUserPerHour:    envInt("WRITES_PER_USER_PER_HOUR", DefaultWritesPerUserPerHour),

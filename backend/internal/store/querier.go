@@ -290,6 +290,13 @@ type Querier interface {
 	// refusing to restart a run that already reached a terminal state — returning
 	// no rows is the signal to skip.
 	StartAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, error)
+	// Replaces a credential only if it is still the one the caller read: a
+	// compare-and-swap on the ciphertext. Used when a provider rotates a refresh
+	// token mid-run. Zero rows means the connection was replaced, disconnected or
+	// already rotated by another run in the meantime, and the caller's copy must
+	// not overwrite it. Status, identity and updated_at are deliberately left
+	// alone: nothing the user would see has changed.
+	SwapUserConnectionCredentials(ctx context.Context, arg SwapUserConnectionCredentialsParams) (int64, error)
 	TouchConversation(ctx context.Context, id uuid.UUID) error
 	TouchSession(ctx context.Context, id uuid.UUID) error
 	// One runner per account. Session-scoped, so it is held for as long as the

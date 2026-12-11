@@ -10,6 +10,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -226,10 +227,13 @@ func ParseOAuthError(status int, raw []byte) error {
 	var body struct {
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
+		// Notion answers in its API error shape instead: code and message.
+		NotionCode    string `json:"code"`
+		NotionMessage string `json:"message"`
 	}
 	if err := json.Unmarshal(raw, &body); err == nil {
-		oauthErr.Code = body.Error
-		oauthErr.Description = body.Description
+		oauthErr.Code = cmp.Or(body.Error, body.NotionCode)
+		oauthErr.Description = cmp.Or(body.Description, body.NotionMessage)
 	}
 	return oauthErr
 }

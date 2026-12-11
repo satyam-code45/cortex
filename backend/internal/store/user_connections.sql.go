@@ -132,6 +132,39 @@ func (q *Queries) SetUserDemoWorkspace(ctx context.Context, arg SetUserDemoWorks
 	return err
 }
 
+const swapUserConnectionCredentials = `-- name: SwapUserConnectionCredentials :execrows
+UPDATE user_connections
+SET credentials_ciphertext = $1
+WHERE user_id = $2 AND source = $3
+  AND credentials_ciphertext = $4
+`
+
+type SwapUserConnectionCredentialsParams struct {
+	NewCiphertext []byte    `json:"new_ciphertext"`
+	UserID        uuid.UUID `json:"user_id"`
+	Source        string    `json:"source"`
+	OldCiphertext []byte    `json:"old_ciphertext"`
+}
+
+// Replaces a credential only if it is still the one the caller read: a
+// compare-and-swap on the ciphertext. Used when a provider rotates a refresh
+// token mid-run. Zero rows means the connection was replaced, disconnected or
+// already rotated by another run in the meantime, and the caller's copy must
+// not overwrite it. Status, identity and updated_at are deliberately left
+// alone: nothing the user would see has changed.
+func (q *Queries) SwapUserConnectionCredentials(ctx context.Context, arg SwapUserConnectionCredentialsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, swapUserConnectionCredentials,
+		arg.NewCiphertext,
+		arg.UserID,
+		arg.Source,
+		arg.OldCiphertext,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertUserConnection = `-- name: UpsertUserConnection :one
 INSERT INTO user_connections (user_id, source, credentials_ciphertext, identity)
 VALUES ($1, $2, $3, $4)

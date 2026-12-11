@@ -59,6 +59,10 @@ type connectionsResponse struct {
 	// on the wrong one of the two puts a Sources tab in front of a user whose
 	// every refresh would answer 503.
 	IndexingAvailable bool `json:"indexing_available"`
+	// OneClick names the sources this deployment can connect with a button
+	// rather than a pasted token. Gmail is always one-click; Jira and Notion
+	// are when their OAuth apps are configured.
+	OneClick map[string]bool `json:"one_click"`
 }
 
 // jiraIdentity is the display-facts blob stored for a jira connection.
@@ -101,6 +105,11 @@ func (s *Server) handleGetConnections(w http.ResponseWriter, r *http.Request) {
 		DemoAvailable:     s.deps.Connections.DemoAvailable(),
 		DemoSources:       s.deps.Connections.DemoSources(),
 		IndexingAvailable: len(s.deps.IndexSources) > 0,
+		OneClick: map[string]bool{
+			connections.SourceJira:   s.deps.AtlassianOAuth.Configured(),
+			connections.SourceNotion: s.deps.NotionOAuth.Configured(),
+			connections.SourceGmail:  true,
+		},
 		Sources: map[string]sourceStatus{
 			connections.SourceJira:   {Status: "absent"},
 			connections.SourceNotion: {Status: "absent"},

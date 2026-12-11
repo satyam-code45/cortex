@@ -129,6 +129,15 @@ type Deps struct {
 	// ConnectRedirectURI is where Google sends the browser after Gmail
 	// consent — must be registered on the Web OAuth client.
 	ConnectRedirectURI string
+	// NotionOAuth and AtlassianOAuth are the apps behind one-click "Connect
+	// Notion" and "Connect Jira". Nil (or unconfigured) leaves only the paste
+	// forms, which is what a self-hosted deployment without them gets.
+	NotionOAuth    *connections.NotionOAuth
+	AtlassianOAuth *connections.AtlassianOAuth
+	// NotionConnectRedirectURI and JiraConnectRedirectURI are where those
+	// consents return; each must be registered on its app.
+	NotionConnectRedirectURI string
+	JiraConnectRedirectURI   string
 	// PublicHostname is the hostname this API is reached at from outside, e.g.
 	// cortex-api.onrender.com. Empty for local development, where the
 	// loopback names are the only ones that should ever be answered to.
@@ -221,6 +230,10 @@ func NewRouter(deps Deps) http.Handler {
 		r.Delete("/connections/{source}", s.handleDeleteConnection)
 		r.Get("/connections/gmail/connect", s.handleGmailConnect)
 		r.Get("/connections/gmail/callback", s.handleGmailCallback)
+		r.Get("/connections/notion/connect", s.handleNotionConnect)
+		r.Get("/connections/notion/callback", s.handleNotionCallback)
+		r.Get("/connections/jira/connect", s.handleJiraConnect)
+		r.Get("/connections/jira/callback", s.handleJiraCallback)
 		r.Get("/actions", s.handleListActions)
 		r.Post("/actions/{id}/approve", s.handleApproveAction)
 		r.Post("/actions/{id}/reject", s.handleRejectAction)

@@ -23,6 +23,7 @@ import (
 	"cortex/internal/app"
 	"cortex/internal/auth"
 	"cortex/internal/config"
+	"cortex/internal/connections"
 	"cortex/internal/jobs"
 )
 
@@ -284,22 +285,32 @@ func run(logger *slog.Logger) error {
 			JWKS:        auth.NewJWKSCache(auth.GoogleJWKSURL, nil),
 			RedirectURI: apiOrigin(cfg) + "/api/auth/google/callback",
 		},
-		SendMail:             smtpSender(cfg),
-		Keys:                 deps.Keys,
-		Connections:          deps.Connections,
-		ConnectRedirectURI:   apiOrigin(cfg) + "/api/connections/gmail/callback",
-		PublicHostname:       publicHostname(cfg),
-		CookieSecure:         cookieSecure(cfg),
-		CookieCrossSite:      cookieCrossSite(cfg),
-		APIToken:             cfg.AuthAPIToken,
-		BearerEmail:          cfg.DevUserEmail,
-		AllowedEmails:        lowered(cfg.AuthAllowedEmails),
-		AdminEmails:          lowered(cfg.AdminEmails),
-		RunsPerUserPerHour:   cfg.RunsPerUserPerHour,
-		IndexRefreshCooldown: cfg.IndexRefreshCooldown,
-		ActionTTL:            cfg.ActionTTL,
-		WriteReadiness:       writeReadiness(deps),
-		OpenAIBaseURL:        cfg.OpenAIBaseURL,
+		SendMail:           smtpSender(cfg),
+		Keys:               deps.Keys,
+		Connections:        deps.Connections,
+		ConnectRedirectURI: apiOrigin(cfg) + "/api/connections/gmail/callback",
+		NotionOAuth: &connections.NotionOAuth{
+			ClientID:     cfg.NotionOAuthClientID,
+			ClientSecret: cfg.NotionOAuthClientSecret,
+		},
+		AtlassianOAuth: &connections.AtlassianOAuth{
+			ClientID:     cfg.AtlassianOAuthClientID,
+			ClientSecret: cfg.AtlassianOAuthClientSecret,
+		},
+		NotionConnectRedirectURI: apiOrigin(cfg) + "/api/connections/notion/callback",
+		JiraConnectRedirectURI:   apiOrigin(cfg) + "/api/connections/jira/callback",
+		PublicHostname:           publicHostname(cfg),
+		CookieSecure:             cookieSecure(cfg),
+		CookieCrossSite:          cookieCrossSite(cfg),
+		APIToken:                 cfg.AuthAPIToken,
+		BearerEmail:              cfg.DevUserEmail,
+		AllowedEmails:            lowered(cfg.AuthAllowedEmails),
+		AdminEmails:              lowered(cfg.AdminEmails),
+		RunsPerUserPerHour:       cfg.RunsPerUserPerHour,
+		IndexRefreshCooldown:     cfg.IndexRefreshCooldown,
+		ActionTTL:                cfg.ActionTTL,
+		WriteReadiness:           writeReadiness(deps),
+		OpenAIBaseURL:            cfg.OpenAIBaseURL,
 	})
 
 	srv := &http.Server{

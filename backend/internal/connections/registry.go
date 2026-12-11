@@ -47,6 +47,11 @@ type RegistryBuilderConfig struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 
+	// Atlassian is the OAuth app "Connect Jira" connections refresh through.
+	// Nil when this deployment has none; such connections are then marked
+	// errored rather than built.
+	Atlassian *AtlassianOAuth
+
 	// GoogleTokenURL, NotionBaseURL and GmailBaseURL override provider
 	// endpoints; tests point them at httptest servers. Production leaves
 	// them empty.
@@ -192,28 +197,21 @@ func (b *RegistryBuilder) buildSource(ctx context.Context, userID uuid.UUID, inf
 		if err := b.load(ctx, userID, source, &creds); err != nil {
 			return b.handleLoadError(ctx, userID, source, err)
 		}
-		// Re-vetted at construction, not just at paste time, so a stored URL
-		// that predates (or slipped past) the paste check still cannot point
-		// a run's client at an internal host.
-		baseURL, err := ValidateJiraBaseURL(creds.BaseURL)
+		client, tokens, err := b.jiraClient(userID, creds)
 		if err != nil {
 			return b.drop(ctx, userID, source, err.Error())
 		}
-		// No project pin: the JIRA_PROJECTS pin protects the shared demo
-		// workspace's index crawl; a user's own site is theirs to search, and
-		// jira_list_projects discovers their projects.
-		client, err := jira.NewClient(jira.Config{
-			BaseURL:  baseURL,
-			Email:    creds.Email,
-			APIToken: creds.APIToken,
-			// A user's own site, reached with their own token: theirs to search
-			// in full. The pin exists to confine the shared demo workspace, and
-			// applying it here would silently hide their own projects.
-			AllowUnscoped: true,
-			Logger:        b.cfg.Logger,
-		})
-		if err != nil {
-			return b.drop(ctx, userID, source, err.Error())
+		if tokens != nil {
+			// Eager refresh, as for Gmail: a revoked grant is found here, where
+			// the connection can still be marked, and the token is cached for
+			// the run.
+			if _, err := tokens.AccessToken(ctx); err != nil {
+				var oauthErr *auth.OAuthError
+				if errors.As(err, &oauthErr) && oauthErr.Permanent() {
+					return b.drop(ctx, userID, source, "Jira access was revoked or expired — reconnect Jira ("+oauthErr.Error()+")")
+				}
+				return nil, err
+			}
 		}
 		built.jira = client
 		return built, nil
@@ -298,6 +296,61 @@ func (b *RegistryBuilder) buildSource(ctx context.Context, userID uuid.UUID, inf
 	default:
 		return b.drop(ctx, userID, source, fmt.Sprintf("unknown source %q", source))
 	}
+}
+
+// jiraClient builds the client for a stored Jira credential: basic auth for a
+// pasted API token, the Atlassian gateway and a refreshing bearer token for an
+// OAuth connection. tokens is nil for the former.
+//
+// One constructor for the run and the write-readiness check, so the two can
+// never disagree on which site or credential a write goes out through.
+func (b *RegistryBuilder) jiraClient(userID uuid.UUID, creds JiraCredentials) (*jira.Client, *atlassianTokens, error) {
+	if !creds.OAuth() {
+		// Re-vetted at construction, not just at paste time, so a stored URL
+		// that predates (or slipped past) the paste check still cannot point
+		// a run's client at an internal host.
+		baseURL, err := ValidateJiraBaseURL(creds.BaseURL)
+		if err != nil {
+			return nil, nil, err
+		}
+		client, err := jira.NewClient(jira.Config{
+			BaseURL:  baseURL,
+			Email:    creds.Email,
+			APIToken: creds.APIToken,
+			// A user's own site, reached with their own token: theirs to search
+			// in full. The pin exists to confine the shared demo workspace, and
+			// applying it here would silently hide their own projects.
+			AllowUnscoped: true,
+			Logger:        b.cfg.Logger,
+		})
+		return client, nil, err
+	}
+	if !b.cfg.Atlassian.Configured() {
+		return nil, nil, errors.New("this server no longer has its Atlassian app configured — connect Jira with an API token instead")
+	}
+	if creds.CloudID == "" {
+		return nil, nil, errors.New("stored Jira connection has no site — reconnect Jira")
+	}
+	tokens := &atlassianTokens{
+		oauth:   b.cfg.Atlassian,
+		service: b.cfg.Service,
+		userID:  userID,
+		logger:  b.cfg.Logger,
+		refresh: creds.RefreshToken,
+	}
+	// The API goes through Atlassian's gateway, which is fixed, so there is no
+	// user-supplied URL to vet; the site URL only feeds browse links.
+	client, err := jira.NewClient(jira.Config{
+		BaseURL:       b.cfg.Atlassian.JiraAPIBase(creds.CloudID),
+		SiteURL:       creds.BaseURL,
+		AccessToken:   tokens.AccessToken,
+		AllowUnscoped: true,
+		Logger:        b.cfg.Logger,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return client, tokens, nil
 }
 
 // load decrypts one connection's credentials.

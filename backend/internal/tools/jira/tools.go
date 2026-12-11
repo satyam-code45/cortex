@@ -127,7 +127,7 @@ func (t *listProjectsTool) Execute(ctx context.Context, _ json.RawMessage) (tool
 			Source:     sourceJira,
 			ExternalID: p.Key,
 			Title:      p.Name,
-			URL:        t.client.baseURL + "/browse/" + url.PathEscape(p.Key),
+			URL:        t.client.siteURL + "/browse/" + url.PathEscape(p.Key),
 			Snippet:    snippet(line),
 		})
 	}

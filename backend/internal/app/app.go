@@ -341,10 +341,14 @@ func build(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, logger *
 		// mixed. The demo registry instance is shared so its per-upstream
 		// pacing state stays shared across demo-mode runs.
 		builder, err := connections.NewRegistryBuilder(connections.RegistryBuilderConfig{
-			Service:                 connectionService,
-			Demo:                    registry,
-			GoogleClientID:          cfg.GoogleOAuthClientID,
-			GoogleClientSecret:      cfg.GoogleOAuthClientSecret,
+			Service:            connectionService,
+			Demo:               registry,
+			GoogleClientID:     cfg.GoogleOAuthClientID,
+			GoogleClientSecret: cfg.GoogleOAuthClientSecret,
+			Atlassian: &connections.AtlassianOAuth{
+				ClientID:     cfg.AtlassianOAuthClientID,
+				ClientSecret: cfg.AtlassianOAuthClientSecret,
+			},
 			GmailSendAllowedDomains: cfg.GmailSendAllowedDomains,
 			RunnerRepos:             connections.OnlineRunnerRepos(store.New(pool)),
 			Logger:                  logger,

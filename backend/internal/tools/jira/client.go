@@ -67,12 +67,21 @@ const (
 
 // Config configures a Client.
 type Config struct {
-	// BaseURL is the site root, e.g. https://your-site.atlassian.net.
+	// BaseURL is the API root requests go to: the site root, e.g.
+	// https://your-site.atlassian.net, for an API token, or
+	// https://api.atlassian.com/ex/jira/{cloudid} for an OAuth connection.
 	BaseURL string
+	// SiteURL is the human-facing site that browse links point at. Empty means
+	// BaseURL, which is the site itself whenever an API token is in use.
+	SiteURL string
 	// Email is the Atlassian account email used for basic auth.
 	Email string
 	// APIToken is the account's API token.
 	APIToken string
+	// AccessToken, when set, replaces Email and APIToken: each request carries
+	// the bearer token it returns. An OAuth connection sets it, so a token that
+	// expires mid-run is refreshed rather than failing the next call.
+	AccessToken func(ctx context.Context) (string, error)
 
 	// Projects confines this client to a set of project keys. Every JQL search
 	// is ANDed with `project IN (...)`, issue-addressed reads refuse a key
@@ -109,8 +118,9 @@ type Config struct {
 // through a throttle: the agent may run several tool calls at once, and Jira
 // counts them against a single per-account budget.
 type Client struct {
-	http    *httpx.Client
-	baseURL string
+	http *httpx.Client
+	// siteURL is where browse links point; see Config.SiteURL.
+	siteURL string
 	logger  *slog.Logger
 	// projects is the normalized, validated pin; empty means unscoped.
 	projects []string
@@ -122,11 +132,17 @@ func NewClient(cfg Config) (*Client, error) {
 	if base == "" {
 		return nil, errors.New("jira: BaseURL is required")
 	}
-	if cfg.Email == "" {
-		return nil, errors.New("jira: Email is required")
+	if cfg.AccessToken == nil {
+		if cfg.Email == "" {
+			return nil, errors.New("jira: Email is required")
+		}
+		if cfg.APIToken == "" {
+			return nil, errors.New("jira: APIToken is required")
+		}
 	}
-	if cfg.APIToken == "" {
-		return nil, errors.New("jira: APIToken is required")
+	site := strings.TrimRight(strings.TrimSpace(cfg.SiteURL), "/")
+	if site == "" {
+		site = base
 	}
 
 	// The pin is normalized and validated once, here, because it is
@@ -153,7 +169,7 @@ func NewClient(cfg Config) (*Client, error) {
 		return nil, errors.New("jira: AllowUnscoped contradicts a non-empty Projects — pick one")
 	}
 
-	email, apiToken := cfg.Email, cfg.APIToken
+	email, apiToken, accessToken := cfg.Email, cfg.APIToken, cfg.AccessToken
 	transport, err := httpx.New(httpx.Config{
 		Name:              "jira",
 		BaseURL:           base,
@@ -164,8 +180,16 @@ func NewClient(cfg Config) (*Client, error) {
 		MaxResponseBytes:  maxResponseBytes,
 		MaxErrorBodyBytes: maxErrorBodyBytes,
 		Logger:            cfg.Logger,
-		Authorize: func(_ context.Context, req *http.Request) error {
-			req.SetBasicAuth(email, apiToken)
+		Authorize: func(ctx context.Context, req *http.Request) error {
+			if accessToken == nil {
+				req.SetBasicAuth(email, apiToken)
+				return nil
+			}
+			token, err := accessToken(ctx)
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
 			return nil
 		},
 		ParseError: parseAPIError,
@@ -179,7 +203,7 @@ func NewClient(cfg Config) (*Client, error) {
 		logger = slog.Default()
 	}
 
-	return &Client{http: transport, baseURL: base, logger: logger, projects: projects}, nil
+	return &Client{http: transport, siteURL: site, logger: logger, projects: projects}, nil
 }
 
 // Projects reports the project keys this client is confined to, empty for an
@@ -435,7 +459,7 @@ func (c *Client) requireAllowedIssue(key string) error {
 // BrowseURL returns the human-facing URL for an issue key. Evidence carries
 // this so a citation can be clicked through to the source.
 func (c *Client) BrowseURL(key string) string {
-	return c.baseURL + "/browse/" + url.PathEscape(key)
+	return c.siteURL + "/browse/" + url.PathEscape(key)
 }
 
 // APIError is a non-2xx response from Jira.

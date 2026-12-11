@@ -45,15 +45,33 @@ var ErrNoConnection = errors.New("connections: no connection on file")
 var ErrUnusableCredentials = errors.New("connections: stored credentials are unusable")
 
 // JiraCredentials is the plaintext shape encrypted for a jira connection.
+//
+// Two kinds share it. A pasted API token fills Email and APIToken. An OAuth
+// connection ("Connect Jira") fills CloudID and RefreshToken instead, and its
+// requests go through Atlassian's API gateway rather than the site itself.
+// BaseURL is the site either way: it is what browse links and the
+// Connections page show.
 type JiraCredentials struct {
 	BaseURL  string `json:"base_url"`
-	Email    string `json:"email"`
-	APIToken string `json:"api_token"`
+	Email    string `json:"email,omitempty"`
+	APIToken string `json:"api_token,omitempty"`
+
+	CloudID      string `json:"cloud_id,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
 }
 
+// OAuth reports whether these credentials came from the OAuth connect flow.
+func (c JiraCredentials) OAuth() bool { return c.RefreshToken != "" }
+
 // NotionCredentials is the plaintext shape encrypted for a notion connection.
+//
+// Token is the bearer token either way: a pasted internal integration secret,
+// or the access token the OAuth connect flow received. RefreshToken is kept
+// from the OAuth flow so a token Notion one day expires can be renewed
+// without sending the user through consent again.
 type NotionCredentials struct {
-	Token string `json:"token"`
+	Token        string `json:"token"`
+	RefreshToken string `json:"refresh_token,omitempty"`
 }
 
 // GmailCredentials is the plaintext shape encrypted for a gmail connection.
@@ -415,4 +433,50 @@ func Mode(connectionCount int, useDemo, demoAvailable bool) string {
 	default:
 		return ModeNone
 	}
+}
+
+// RotateJiraRefreshToken stores the refresh token Atlassian issued in place of
+// oldToken, which that refresh invalidated.
+//
+// It only ever replaces the credential it is rotating: if the stored
+// connection no longer holds oldToken — the user disconnected, reconnected to
+// another site, or a concurrent run rotated first — nothing is written and
+// stored reports false. Writing anyway would resurrect a deleted connection or
+// clobber a newer one. Losing that race is harmless: the other writer's token
+// is just as valid.
+func (s *Service) RotateJiraRefreshToken(ctx context.Context, userID uuid.UUID, oldToken, newToken string) (stored bool, err error) {
+	q := store.New(s.db)
+	row, err := q.GetUserConnection(ctx, store.GetUserConnectionParams{UserID: userID, Source: SourceJira})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("connections: load jira connection: %w", err)
+	}
+	var creds JiraCredentials
+	if err := s.decrypt(row.CredentialsCiphertext, &creds); err != nil {
+		return false, err
+	}
+	if creds.RefreshToken != oldToken {
+		return false, nil
+	}
+	creds.RefreshToken = newToken
+	plaintext, err := json.Marshal(creds)
+	if err != nil {
+		return false, fmt.Errorf("connections: marshal credentials: %w", err)
+	}
+	ciphertext, err := s.cipher.Encrypt(string(plaintext))
+	if err != nil {
+		return false, fmt.Errorf("connections: encrypt credentials: %w", err)
+	}
+	rows, err := q.SwapUserConnectionCredentials(ctx, store.SwapUserConnectionCredentialsParams{
+		UserID:        userID,
+		Source:        SourceJira,
+		OldCiphertext: row.CredentialsCiphertext,
+		NewCiphertext: ciphertext,
+	})
+	if err != nil {
+		return false, fmt.Errorf("connections: store rotated jira token: %w", err)
+	}
+	return rows == 1, nil
 }

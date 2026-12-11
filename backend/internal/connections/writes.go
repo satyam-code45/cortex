@@ -191,17 +191,7 @@ func (b *RegistryBuilder) CheckWriteReadiness(ctx context.Context, userID uuid.U
 		if err := b.load(ctx, userID, source, &creds); err != nil {
 			return err
 		}
-		baseURL, err := ValidateJiraBaseURL(creds.BaseURL)
-		if err != nil {
-			return fmt.Errorf("%w: %s", ErrWritesUnavailable, err)
-		}
-		client, err := jira.NewClient(jira.Config{
-			BaseURL:       baseURL,
-			Email:         creds.Email,
-			APIToken:      creds.APIToken,
-			AllowUnscoped: true, // the user's own site; writes never touch the demo workspace
-			Logger:        b.cfg.Logger,
-		})
+		client, _, err := b.jiraClient(userID, creds)
 		if err != nil {
 			return fmt.Errorf("%w: %s", ErrWritesUnavailable, err)
 		}
