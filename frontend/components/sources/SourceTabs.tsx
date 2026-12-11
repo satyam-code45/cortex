@@ -25,7 +25,7 @@ export function SourceTabs({
 }) {
   const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
   return (
-    <div role="tablist" className="flex items-center gap-1">
+    <div role="tablist" aria-label="Source" className="flex items-center gap-0.5 rounded-xl border border-border bg-card p-1">
       {tabs.map((tab) => {
         const count = tab.key === null ? total : (counts[tab.key] ?? 0);
         const selected = active === tab.key;
@@ -36,14 +36,14 @@ export function SourceTabs({
             aria-selected={selected}
             onClick={() => onSelect(tab.key)}
             className={cn(
-              "rounded-md px-2.5 py-1 text-sm transition-colors",
+              "flex h-8 items-center rounded-lg px-3 text-sm transition-colors",
               selected
-                ? "bg-muted font-medium text-foreground"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                ? "bg-accent text-foreground"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {tab.label}
-            <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">
+            <span className="nums ml-2 text-xs text-muted-foreground">
               {count}
             </span>
           </button>

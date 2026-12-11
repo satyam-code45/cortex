@@ -6,6 +6,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { RefreshCw } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import { formatCountdown, humanizeDate } from "@/lib/humanize";
 
@@ -63,16 +65,12 @@ export function RefreshButton({
   return (
     <div className="flex items-center gap-3">
       {lastRefreshed && (
-        <span className="text-xs text-muted-foreground">
+        <span className="nums text-xs text-muted-foreground">
           last refreshed {humanizeDate(lastRefreshed)}
         </span>
       )}
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={refreshing || coolingDown}
-        onClick={onRefresh}
-      >
+      <Button variant="outline" disabled={refreshing || coolingDown} onClick={onRefresh}>
+        <RefreshCw className={refreshing ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
         {coolingDown
           ? `Refresh in ${formatCountdown(remaining)}`
           : refreshing

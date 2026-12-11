@@ -73,7 +73,7 @@ export function ApprovalQueue({
   }
   if (actions === null) {
     return (
-      <p className="px-4 py-3 text-sm text-muted-foreground">
+      <p className="mx-auto w-full max-w-3xl px-4 py-3 text-sm text-muted-foreground sm:px-6">
         Loading what needs your decision…
       </p>
     );
@@ -83,15 +83,15 @@ export function ApprovalQueue({
     // run is being resumed, or they expired. Saying so beats an empty gap where
     // the cards were.
     return (
-      <p className="px-4 py-3 text-sm text-muted-foreground">
+      <p className="mx-auto w-full max-w-3xl px-4 py-3 text-sm text-muted-foreground sm:px-6">
         Nothing left to decide — picking the investigation back up.
       </p>
     );
   }
 
   return (
-    <div className="space-y-3 px-4 py-3">
-      <p className="text-sm font-medium">
+    <div className="mx-auto max-h-[60vh] w-full max-w-3xl space-y-3 overflow-y-auto px-4 py-3 sm:px-6">
+      <p className="text-sm text-muted-foreground">
         {decidable.length === 1
           ? "The agent wants to do one thing before it answers. Nothing happens until you decide."
           : `The agent wants to do ${decidable.length} things before it answers. Nothing happens until you decide.`}

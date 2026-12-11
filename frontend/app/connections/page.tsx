@@ -9,8 +9,10 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
+import { FileText, Mail, SquareKanban } from "lucide-react";
+
+import { Page } from "@/components/nav/Page";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   ApiRequestError,
@@ -49,7 +51,7 @@ function CallbackBanner({ gmailConnected }: { gmailConnected: boolean }) {
   const error = params.get("error");
   if (params.get("writes_enabled") === "gmail" && gmailConnected) {
     return (
-      <p className="rounded-md bg-muted px-3 py-2 text-sm">
+      <p className="mb-6 rounded-xl border border-border bg-card px-4 py-3 text-sm">
         Cortex can now propose emails from this mailbox. Every one waits for your
         approval before it is sent.
       </p>
@@ -57,14 +59,14 @@ function CallbackBanner({ gmailConnected }: { gmailConnected: boolean }) {
   }
   if (connected === "gmail" && gmailConnected) {
     return (
-      <p className="rounded-md bg-muted px-3 py-2 text-sm">
+      <p className="mb-6 rounded-xl border border-border bg-card px-4 py-3 text-sm">
         Gmail connected.
       </p>
     );
   }
   if (error) {
     return (
-      <p className="rounded-md bg-muted px-3 py-2 text-sm text-destructive">
+      <p className="mb-6 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
         {callbackErrors[error] ?? `Gmail connection failed: ${error}`}
       </p>
     );
@@ -117,7 +119,7 @@ function ConnectedRow({
   writesError?: string;
 }) {
   return (
-    <div className="space-y-2 rounded-md border px-3 py-2">
+    <div className="space-y-3 rounded-xl border border-border bg-background px-4 py-3">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate text-sm">
@@ -126,7 +128,10 @@ function ConnectedRow({
                 Needs reconnecting
               </span>
             ) : (
-              <span className="font-medium">Connected</span>
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                Connected
+              </span>
             )}{" "}
             <span className="text-muted-foreground">
               {identityLine(status.identity)}
@@ -151,7 +156,7 @@ function ConnectedRow({
           on runs a live permission check, which cannot pass against a credential
           that has already stopped working. */}
       {status.status === "connected" && (
-        <div className="border-t pt-2">
+        <div className="border-t border-border pt-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-sm font-medium">
@@ -339,25 +344,32 @@ export default function ConnectionsPage() {
     Object.values(sources).some((s) => s && s.status !== "absent");
 
   return (
-    <div className="flex justify-center overflow-y-auto p-6">
-      <div className="flex w-full max-w-xl flex-col gap-4">
-        <h1 className="text-lg font-semibold tracking-tight">Connections</h1>
+    <Page
+      width="max-w-4xl"
+      title="Connections"
+      description="Where Cortex reads from. Every credential is checked live before it is stored, and stored encrypted."
+    >
+      <div className="flex flex-col gap-4">
         <Suspense>
           <CallbackBanner
             gmailConnected={info?.sources?.gmail?.status === "connected"}
           />
         </Suspense>
         {disconnectError && (
-          <p className="text-sm text-destructive">{disconnectError}</p>
+          <p className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" role="alert">{disconnectError}</p>
         )}
 
         {info === undefined ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <p className="rounded-2xl border border-border bg-card px-5 py-4 text-sm text-muted-foreground">Loading…</p>
         ) : info === null ? (
-          <p className="text-sm text-destructive">{loadError}</p>
+          <p className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{loadError}</p>
         ) : (
           <>
-            <div className="rounded-md bg-muted px-3 py-2 text-sm">
+            <div className="sb-rise rounded-2xl border border-border bg-card p-5 text-sm leading-relaxed" style={{ animationDelay: "300ms" }}>
+              <p className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+                <span className={`size-1.5 rounded-full ${info.mode === "none" ? "bg-amber-500" : info.mode === "demo" ? "bg-primary" : "bg-emerald-500"}`} aria-hidden="true" />
+                {info.mode === "none" ? "Nothing connected" : info.mode === "demo" ? "Demo workspace" : "Your sources"}
+              </p>
               {info.mode === "none" ? (
                 <p>
                   <span className="font-medium">No sources connected yet.</span>{" "}
@@ -387,11 +399,17 @@ export default function ConnectionsPage() {
                   exists: a deployment without one must not advertise a mode it
                   cannot enter. */}
               {info.demo_available && (
-                <label className="mt-2 flex items-center gap-2">
+                <label className="mt-4 flex cursor-pointer items-center gap-3 border-t border-border pt-4">
                   <input
                     type="checkbox"
+                    role="switch"
+                    className="peer sr-only"
                     checked={info.use_demo_workspace}
                     onChange={(e) => void setUseDemo(e.target.checked)}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="relative h-5 w-9 shrink-0 rounded-full bg-input transition-colors peer-checked:bg-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring after:absolute after:left-0.5 after:top-0.5 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-4"
                   />
                   Use demo workspace
                   {info.demo_sources && info.demo_sources.length > 0 && (
@@ -406,23 +424,28 @@ export default function ConnectionsPage() {
               )}
             </div>
 
-            <Card>
-              <CardContent className="flex flex-col gap-4 p-6">
-                <div>
-                  <h2 className="text-sm font-medium">Jira</h2>
-                  <p className="text-sm text-muted-foreground">
+            <section className="sb-rise rounded-2xl border border-border bg-card" style={{ animationDelay: "380ms" }} aria-labelledby="h-jira">
+              <div className="flex flex-col gap-4 p-5 sm:p-6">
+                <div className="flex items-start gap-4">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent">
+                    <SquareKanban className="size-[18px] text-muted-foreground" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                  <h2 id="h-jira" className="text-[15px] font-medium tracking-normal">Jira</h2>
+                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                     Paste an API token from{" "}
                     <a
                       href="https://id.atlassian.com/manage-profile/security/api-tokens"
                       target="_blank"
                       rel="noreferrer"
-                      className="underline"
+                      className="text-foreground underline underline-offset-4"
                     >
                       id.atlassian.com
                     </a>
                     . It is validated against your site before being stored
                     encrypted.
                   </p>
+                  </div>
                 </div>
                 {jira && jira.status !== "absent" && (
                   <ConnectedRow
@@ -434,13 +457,13 @@ export default function ConnectionsPage() {
                   />
                 )}
                 <form
-                  className="flex flex-col gap-3"
+                  className="grid gap-3 sm:grid-cols-2"
                   onSubmit={(e) => {
                     e.preventDefault();
                     void saveJira();
                   }}
                 >
-                  <label className="flex flex-col gap-1 text-sm">
+                  <label className="flex flex-col gap-1.5 text-sm sm:col-span-2">
                     Site URL
                     <Input
                       placeholder="https://your-site.atlassian.net"
@@ -448,7 +471,7 @@ export default function ConnectionsPage() {
                       onChange={(e) => setJiraBaseUrl(e.target.value)}
                     />
                   </label>
-                  <label className="flex flex-col gap-1 text-sm">
+                  <label className="flex flex-col gap-1.5 text-sm">
                     Email
                     <Input
                       type="email"
@@ -458,7 +481,7 @@ export default function ConnectionsPage() {
                       onChange={(e) => setJiraEmail(e.target.value)}
                     />
                   </label>
-                  <label className="flex flex-col gap-1 text-sm">
+                  <label className="flex flex-col gap-1.5 text-sm">
                     API token
                     <Input
                       type="password"
@@ -468,9 +491,9 @@ export default function ConnectionsPage() {
                     />
                   </label>
                   {jiraError && (
-                    <p className="text-sm text-destructive">{jiraError}</p>
+                    <p className="text-sm text-destructive sm:col-span-2" role="alert">{jiraError}</p>
                   )}
-                  <div>
+                  <div className="sm:col-span-2">
                     <Button
                       type="submit"
                       disabled={
@@ -488,18 +511,23 @@ export default function ConnectionsPage() {
                     </Button>
                   </div>
                 </form>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
 
-            <Card>
-              <CardContent className="flex flex-col gap-4 p-6">
-                <div>
-                  <h2 className="text-sm font-medium">Notion</h2>
-                  <p className="text-sm text-muted-foreground">
+            <section className="sb-rise rounded-2xl border border-border bg-card" style={{ animationDelay: "380ms" }} aria-labelledby="h-notion">
+              <div className="flex flex-col gap-4 p-5 sm:p-6">
+                <div className="flex items-start gap-4">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent">
+                    <FileText className="size-[18px] text-muted-foreground" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                  <h2 id="h-notion" className="text-[15px] font-medium tracking-normal">Notion</h2>
+                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                     Paste an internal integration token. Remember to share the
                     pages you want searchable with the integration — it can
                     only see what is shared with it.
                   </p>
+                  </div>
                 </div>
                 {notion && notion.status !== "absent" && (
                   <ConnectedRow
@@ -517,7 +545,7 @@ export default function ConnectionsPage() {
                     void saveNotion();
                   }}
                 >
-                  <label className="flex flex-col gap-1 text-sm">
+                  <label className="flex flex-col gap-1.5 text-sm">
                     Integration token
                     <Input
                       type="password"
@@ -528,7 +556,7 @@ export default function ConnectionsPage() {
                     />
                   </label>
                   {notionError && (
-                    <p className="text-sm text-destructive">{notionError}</p>
+                    <p className="text-sm text-destructive" role="alert">{notionError}</p>
                   )}
                   <div>
                     <Button
@@ -543,18 +571,23 @@ export default function ConnectionsPage() {
                     </Button>
                   </div>
                 </form>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
 
-            <Card>
-              <CardContent className="flex flex-col gap-4 p-6">
-                <div>
-                  <h2 className="text-sm font-medium">Gmail</h2>
-                  <p className="text-sm text-muted-foreground">
+            <section className="sb-rise rounded-2xl border border-border bg-card" style={{ animationDelay: "380ms" }} aria-labelledby="h-gmail">
+              <div className="flex flex-col gap-4 p-5 sm:p-6">
+                <div className="flex items-start gap-4">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent">
+                    <Mail className="size-[18px] text-muted-foreground" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                  <h2 id="h-gmail" className="text-[15px] font-medium tracking-normal">Gmail</h2>
+                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                     One click: Google asks for read-only mail access and Cortex
                     stores a refresh token encrypted. No password or API key to
                     paste.
                   </p>
+                  </div>
                 </div>
                 {gmail && gmail.status !== "absent" && (
                   <ConnectedRow
@@ -576,11 +609,11 @@ export default function ConnectionsPage() {
                         : "Connect Gmail"}
                   </Button>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
           </>
         )}
       </div>
-    </div>
+    </Page>
   );
 }

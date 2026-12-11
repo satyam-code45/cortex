@@ -1,6 +1,6 @@
 -- name: InsertAgentRun :one
-INSERT INTO agent_runs (conversation_id, query, status, model)
-VALUES ($1, $2, $3, $4)
+INSERT INTO agent_runs (conversation_id, query, status, model, sources)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
 
 -- name: CompleteAgentRun :one
@@ -37,6 +37,10 @@ WHERE r.id = $1 AND c.user_id = $2;
 SELECT c.user_id FROM agent_runs r
          JOIN conversations c ON c.id = r.conversation_id
 WHERE r.id = $1;
+
+-- name: GetAgentRunSources :one
+-- The sources chosen for the run's question; NULL means all of them.
+SELECT sources FROM agent_runs WHERE id = $1;
 
 -- name: CountUserRunsSince :one
 -- Per-user rate limit: the shared cost of a run is Satyam's upstream

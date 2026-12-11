@@ -57,7 +57,7 @@ export type AuthRouting = {
 
 let routing: AuthRouting = {
   onUnauthorized: () => {
-    if (typeof window !== "undefined" && window.location.pathname !== "/login")
+    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login"))
       window.location.assign("/login");
   },
   onLLMKeyRequired: () => {
@@ -80,7 +80,14 @@ export function setAuthRouting(next: AuthRouting): AuthRouting {
 
 // Paths whose 401 must NOT bounce to /login: /api/auth/me returning 401 is the
 // normal signed-out probe the login page itself makes.
-const authProbePaths = new Set(["/api/auth/me"]);
+// The password endpoints answer 401 for a wrong password, which the form
+// shows; it is not a lost session.
+const authProbePaths = new Set([
+  "/api/auth/me",
+  "/api/auth/password/login",
+  "/api/auth/password/link",
+  "/api/auth/password/set",
+]);
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -125,18 +132,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 // POST /api/chat — records the question and queues an agent run.
+// sources limits the question to some of jira, notion and gmail; omitted, the
+// run searches every source the user's workspace has.
 export function sendChat(
   message: string,
   conversationId?: string,
+  sources?: SourceName[],
 ): Promise<ChatResponse> {
   return request<ChatResponse>("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(
-      conversationId
-        ? { conversation_id: conversationId, message }
-        : { message },
-    ),
+    body: JSON.stringify({
+      ...(conversationId && { conversation_id: conversationId }),
+      message,
+      ...(sources && { sources }),
+    }),
   });
 }
 
@@ -180,6 +190,30 @@ export function logout(): Promise<void> {
 // not a fetch — the whole point is leaving for Google's consent screen).
 export function googleLoginUrl(): string {
   return `${API_URL}/api/auth/google/login`;
+}
+
+function postAuth(path: string, body: object): Promise<void> {
+  return request<void>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+// Signs in with an email and password; the session cookie comes back set.
+export function passwordLogin(email: string, password: string): Promise<void> {
+  return postAuth("/api/auth/password/login", { email, password });
+}
+
+// Mails a one-hour link to set a password: for a new account and for a
+// forgotten password alike.
+export function requestPasswordLink(email: string): Promise<void> {
+  return postAuth("/api/auth/password/link", { email });
+}
+
+// Spends a mailed link: sets the password and signs in.
+export function setPassword(token: string, password: string): Promise<void> {
+  return postAuth("/api/auth/password/set", { token, password });
 }
 
 // GET /api/settings/llm-key — provider + last4 of the stored key; 404 if none.

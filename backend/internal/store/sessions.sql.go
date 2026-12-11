@@ -63,6 +63,19 @@ func (q *Queries) DeleteSessionByTokenHash(ctx context.Context, tokenHash []byte
 	return result.RowsAffected(), nil
 }
 
+const deleteUserSessions = `-- name: DeleteUserSessions :execrows
+DELETE FROM sessions WHERE user_id = $1
+`
+
+// A password change signs every device out, including whoever knew the old one.
+func (q *Queries) DeleteUserSessions(ctx context.Context, userID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUserSessions, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getSessionUserByTokenHash = `-- name: GetSessionUserByTokenHash :one
 SELECT s.id AS session_id, s.last_seen_at, s.expires_at,
        u.id AS user_id, u.email, u.name, u.avatar_url

@@ -6,6 +6,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { LogOut, Settings } from "lucide-react";
 
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ export function Header({
   indexingAvailable?: boolean;
 }) {
   const pathname = usePathname();
-  if (pathname === "/login") return null;
+  if (pathname.startsWith("/login")) return null;
 
   const items = navItems.filter((item) => indexingAvailable || !item.needsIndex);
 
@@ -49,69 +50,71 @@ export function Header({
     }
   };
 
+  const link = (href: string) =>
+    cn(
+      "rounded-lg px-3 py-1.5 text-sm transition-colors",
+      pathname === href
+        ? "bg-accent text-foreground"
+        : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+    );
+
   return (
-    <header className="flex h-12 shrink-0 items-center gap-4 border-b px-4">
-      <Link href="/" className="text-sm font-semibold tracking-tight">
-        Cortex
+    <header className="flex shrink-0 flex-wrap items-center gap-x-6 border-b border-border bg-background/80 px-4 backdrop-blur sm:px-6 md:h-14 md:flex-nowrap">
+      <Link href="/" className="flex h-14 items-center gap-2.5" aria-label="Cortex home">
+        <CortexMark />
+        <span className="text-[15px] font-medium">Cortex</span>
       </Link>
-      <nav className="flex items-center gap-1">
+      <nav className="order-last -mx-4 flex w-[calc(100%+2rem)] items-center gap-1 overflow-x-auto border-t border-border px-3 py-2 [scrollbar-width:none] md:order-none md:mx-0 md:w-auto md:overflow-visible md:border-0 md:p-0" aria-label="Main">
         {items.map((item) => (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={cn(
-              "rounded-md px-2.5 py-1 text-sm transition-colors",
-              pathname === item.href
-                ? "bg-muted font-medium text-foreground"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
+          <Link key={item.href} href={item.href} className={cn(link(item.href), "shrink-0")} aria-current={pathname === item.href ? "page" : undefined}>
             {item.label}
           </Link>
         ))}
       </nav>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex items-center gap-1.5">
         <ThemeToggle />
         {me && (
           <>
-            <Link
-              href="/settings"
-              className={cn(
-                "rounded-md px-2.5 py-1 text-sm transition-colors",
-                pathname === "/settings"
-                  ? "bg-muted font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
-            >
-              Settings
+            <Link href="/settings" className={cn(link("/settings"), "flex items-center gap-1.5")} aria-current={pathname === "/settings" ? "page" : undefined}>
+              <Settings className="size-4 sm:hidden" aria-hidden="true" />
+              <span className="max-sm:sr-only">Settings</span>
             </Link>
-            <span className="flex items-center gap-2" title={me.email}>
+            <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
+            <span className="flex items-center gap-2 pl-1" title={me.email}>
               {me.avatar_url ? (
                 // Google avatar URLs are remote and per-user; next/image would
                 // demand a remotePatterns allowlist for lh3.googleusercontent.com
-                // for zero optimization benefit on a 24px avatar.
+                // for zero optimization benefit on a 28px avatar.
                 // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={me.avatar_url}
-                  alt=""
-                  className="size-6 rounded-full"
-                  referrerPolicy="no-referrer"
-                />
+                <img src={me.avatar_url} alt="" className="size-7 rounded-full" referrerPolicy="no-referrer" />
               ) : (
-                <span className="flex size-6 items-center justify-center rounded-full bg-muted text-xs font-medium uppercase">
+                <span className="flex size-7 items-center justify-center rounded-full bg-accent text-xs font-medium uppercase">
                   {(me.name || me.email).slice(0, 1)}
                 </span>
               )}
-              <span className="hidden text-sm text-muted-foreground sm:inline">
+              <span className="hidden max-w-[22ch] truncate text-sm text-muted-foreground lg:inline">
                 {me.name || me.email}
               </span>
             </span>
-            <Button variant="ghost" size="sm" onClick={signOut}>
-              Log out
+            <Button variant="ghost" size="sm" onClick={signOut} className="text-muted-foreground" aria-label="Log out">
+              <LogOut className="size-3.5" />
+              <span className="hidden sm:inline">Log out</span>
             </Button>
           </>
         )}
       </div>
     </header>
+  );
+}
+
+// Three sources feeding one answer: the product in a 20px mark.
+export function CortexMark({ className = "" }: { className?: string }) {
+  return (
+    <span className={cn("flex size-7 items-center justify-center rounded-lg bg-foreground text-background", className)}>
+      <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+        <path d="M4 5l6 5M4 10h6M4 15l6-5M10 10h6" />
+        <circle cx="16" cy="10" r="1.6" fill="currentColor" stroke="none" />
+      </svg>
+    </span>
   );
 }
