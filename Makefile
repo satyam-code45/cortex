@@ -42,17 +42,17 @@ sqlc: ## regenerate type-safe query code
 	cd backend && sqlc generate
 
 test: migrate-test ## run all backend tests
-	cd backend && go test ./...
+	cd backend && go test -p 1 ./...
 
 check: migrate-test check-web ## full gate: build + vet + test (backend + frontend)
 	cd backend && test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
-	cd backend && go build ./... && go vet ./... && go test ./...
+	cd backend && go build ./... && go vet ./... && go test -p 1 ./...
 	# Uncached on purpose: the privacy scrub greps the working tree through git,
 	# which the test cache cannot observe, so a stale pass would hide a fresh leak.
 	cd backend && go test -count=1 ./internal/repohygiene/
 
 check-web: ## frontend gate: typecheck + tests
-	cd frontend && npx tsc --noEmit && npx vitest run
+	cd frontend && npx tsc --noEmit && npx eslint . && npx vitest run
 
 seed: ## load every fixture set into Jira, Notion and Gmail
 	cd backend && go run ./cmd/seed --confirm

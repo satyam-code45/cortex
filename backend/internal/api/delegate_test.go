@@ -36,6 +36,8 @@ func TestApprovingADelegationEnqueuesNothingWhileOtherWritesStillQueue(t *testin
 			pool := testPool(t)
 			h, enq := newActionsRouter(t, pool, time.Hour)
 			seeded := seedPendingAction(t, pool, devUserEmail, tc.action, tc.payload, 0)
+			// other packages' tests can leave river jobs behind, so compare before and after
+			jobsBefore := queryInt(t, pool, `SELECT count(*) FROM river_job`)
 
 			rec := postAction(t, pool, h, "/api/actions/"+seeded.actionID.String()+"/approve", "{}")
 			if rec.Code != http.StatusOK {
@@ -54,8 +56,8 @@ func TestApprovingADelegationEnqueuesNothingWhileOtherWritesStillQueue(t *testin
 			if resumed := enq.queuedResumes(); len(resumed) != 0 {
 				t.Errorf("queued resumes = %v, want none on approval", resumed)
 			}
-			if n := queryInt(t, pool, `SELECT count(*) FROM river_job`); n != 0 {
-				t.Errorf("river_job rows = %d, want 0 (the stub enqueuer is the only way in)", n)
+			if n := queryInt(t, pool, `SELECT count(*) FROM river_job`); n != jobsBefore {
+				t.Errorf("river_job rows = %d, want %d (the stub enqueuer is the only way in)", n, jobsBefore)
 			}
 		})
 	}

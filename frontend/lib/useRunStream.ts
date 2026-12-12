@@ -100,15 +100,10 @@ export function useRunStream(
 
   // Seen seqs, so a replayed stream cannot duplicate cards — whether the replay
   // came from EventSource's automatic reconnect or from reopen().
-  const seenRef = useRef<Set<number>>(new Set());
-  // Reset only when the run changes, never on a reopen: a reopened stream
-  // replays from seq 1, and forgetting what was already rendered is exactly how
-  // the transcript would double.
-  const runIdRef = useRef(runId);
-  if (runIdRef.current !== runId) {
-    runIdRef.current = runId;
-    seenRef.current = new Set();
-  }
+  // Keyed by run and reset only when the run changes, never on a reopen: a
+  // reopened stream replays from seq 1, and forgetting what was already rendered
+  // is exactly how the transcript would double.
+  const seenRef = useRef<{ runId: string | null; seqs: Set<number> }>({ runId, seqs: new Set() });
   // The latest onTerminal, without making it an effect dependency — the
   // subscription must not be torn down because a parent re-rendered.
   const onTerminalRef = useRef(onTerminal);
@@ -118,13 +113,15 @@ export function useRunStream(
 
   useEffect(() => {
     if (!runId) return;
+    if (seenRef.current.runId !== runId) seenRef.current = { runId, seqs: new Set() };
+    const seen = seenRef.current.seqs;
 
     const source = new EventSource(runEventsUrl(runId), { withCredentials: true });
 
     const onEvent = (type: RunEventType) => (e: MessageEvent<string>) => {
       const seq = Number(e.lastEventId);
-      if (!Number.isFinite(seq) || seenRef.current.has(seq)) return;
-      seenRef.current.add(seq);
+      if (!Number.isFinite(seq) || seen.has(seq)) return;
+      seen.add(seq);
 
       let payload: RunEvent["payload"];
       try {
