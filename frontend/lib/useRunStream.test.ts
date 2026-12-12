@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useRunStream } from "./useRunStream";
 
@@ -28,7 +28,10 @@ beforeEach(() => {
   FakeSource.all = [];
   vi.stubGlobal("EventSource", FakeSource);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 test("a reopened stream replays from the start without duplicating events", () => {
   const { result } = renderHook(() => useRunStream("run-1"));

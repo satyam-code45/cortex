@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Header } from "@/components/nav/Header";
 import type { Me } from "@/lib/types";
@@ -17,6 +17,9 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/api", () => ({
   logout: vi.fn(),
 }));
+
+// no vitest globals, so testing-library cannot register its own cleanup
+afterEach(cleanup);
 
 const me: Me = {
   email: "someone@example.com",
