@@ -1,4 +1,4 @@
-# Cortex
+# <img src="frontend/public/logo.svg" width="36" height="36" align="top" alt=""> Cortex
 
 **An AI analyst for your organization's project data.**
 

@@ -108,13 +108,14 @@ export function Header({
   );
 }
 
-// Three sources feeding one answer: the product in a 20px mark.
+// Sources feeding one answer: the product in a 16px mark. Same shape as app/icon.svg.
 export function CortexMark({ className = "" }: { className?: string }) {
   return (
     <span className={cn("flex size-7 items-center justify-center rounded-lg bg-foreground text-background", className)}>
-      <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-        <path d="M4 5l6 5M4 10h6M4 15l6-5M10 10h6" />
-        <circle cx="16" cy="10" r="1.6" fill="currentColor" stroke="none" />
+      <svg viewBox="0 0 64 64" className="size-4" fill="none" strokeWidth="6.5" strokeLinecap="round" aria-hidden="true">
+        <path d="M14 16C25 16 26 32 34 32M14 48C25 48 26 32 34 32" stroke="currentColor" />
+        <path d="M30 32h12" stroke="#ec7a1c" />
+        <circle cx="48" cy="32" r="8.5" fill="#ec7a1c" />
       </svg>
     </span>
   );
