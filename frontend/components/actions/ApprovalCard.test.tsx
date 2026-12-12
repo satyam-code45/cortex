@@ -88,6 +88,23 @@ describe("ApprovalCard", () => {
     expect(screen.getByText(/nothing has happened yet/i)).toBeInTheDocument();
   });
 
+  it("renders a Gmail draft like a send, saying nothing will be sent", () => {
+    render(
+      <ApprovalCard
+        action={pendingAction({ action: "gmail.draft" })}
+        onDecided={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Save an email draft")).toBeInTheDocument();
+    expect((screen.getByLabelText("Body") as HTMLTextAreaElement).value).toBe(
+      "Hi Ines,\n\nWe received the sandbox notice. Thanks.",
+    );
+    expect(
+      screen.getByText(/save a draft to 3 recipients in your Gmail Drafts folder\. Nothing is sent/i),
+    ).toBeInTheDocument();
+  });
+
   it("approves the proposal unchanged by sending no payload at all", async () => {
     const user = userEvent.setup();
     const onDecided = vi.fn();

@@ -71,7 +71,7 @@ func (s *Server) handleGmailConnect(w http.ResponseWriter, r *http.Request) {
 		// for this client, so asking for send alone would produce a token that
 		// can send mail and no longer read it — and every existing read tool
 		// would start failing.
-		scopes = []string{gmail.ScopeReadonly, gmail.ScopeSend}
+		scopes = []string{gmail.ScopeReadonly, gmail.ScopeSend, gmail.ScopeCompose}
 	}
 
 	secure, sameSite := s.cookieAttrs(r)

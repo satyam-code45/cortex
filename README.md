@@ -71,7 +71,7 @@ The quickstart takes about 15 minutes **once you have these in hand** (allow an 
   - a **Web application** client — user sign-in, with redirect URIs `http://localhost:8080/api/auth/google/callback` and `http://localhost:8080/api/connections/gmail/callback`
 - A Gmail account you're comfortable seeding ~16 fixture emails into (they're labeled, backdated, and stay in your mailbox)
 
-Write actions need one extra scope (`gmail.send`) and are off until you enable them per source — see [Write actions](#write-actions).
+Write actions need two extra scopes (`gmail.send`, `gmail.compose` for drafts) and are off until you enable them per source — see [Write actions](#write-actions).
 
 ## Quickstart
 
@@ -111,7 +111,7 @@ The full demo script with expected behavior notes is in [`docs/demo.md`](docs/de
 
 ## Write actions
 
-Cortex ships seven write tools — `gmail_send_email`, `jira_create_issue`, `jira_update_issue`,
+Cortex ships eight write tools — `gmail_send_email`, `gmail_create_draft`, `jira_create_issue`, `jira_update_issue`,
 `jira_add_comment`, `jira_transition_issue`, `notion_append_to_page`, `notion_create_page` — and
 none of them writes anything. Each one validates its request against the live system, records the
 exact payload it *would* send, and stops the run. A person then reads the request in full and

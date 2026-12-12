@@ -38,6 +38,8 @@ export function actionLabel(action: string): string {
   switch (action) {
     case "gmail.send":
       return "Send an email";
+    case "gmail.draft":
+      return "Save an email draft";
     case "jira.create_issue":
       return "Create a Jira issue";
     case "jira.update_issue":
@@ -69,6 +71,13 @@ export function consequence(action: string, payload: unknown): string {
         count === 1 ? (p.to?.[0] ?? "1 recipient") : `${count} recipients`;
       const from = p.from?.trim() ? p.from : "this mailbox";
       return `This will send an email from ${from} to ${who}. It cannot be unsent.`;
+    }
+    case "gmail.draft": {
+      const p = payload as SendEmailPayload;
+      const count = (p.to?.length ?? 0) + (p.cc?.length ?? 0);
+      const who =
+        count === 1 ? (p.to?.[0] ?? "1 recipient") : `${count} recipients`;
+      return `This will save a draft to ${who} in your Gmail Drafts folder. Nothing is sent.`;
     }
     case "jira.create_issue": {
       const p = payload as CreateIssuePayload;
@@ -130,6 +139,7 @@ export function changedFields(payload: UpdateIssuePayload): string[] {
 export function bodyField(action: string): { key: string; label: string } | null {
   switch (action) {
     case "gmail.send":
+    case "gmail.draft":
       return { key: "body", label: "Body" };
     case "jira.create_issue":
       return { key: "description", label: "Description" };

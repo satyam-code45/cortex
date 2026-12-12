@@ -54,6 +54,10 @@ const (
 	// a published app needs Google's review and possibly a security assessment
 	// before it may ask the public for it. Test users are unaffected.
 	ScopeSend = "https://www.googleapis.com/auth/gmail.send"
+	// ScopeCompose lets Cortex save drafts. Requested alongside ScopeSend when
+	// writes are enabled; a connection made before drafts existed lacks it and
+	// simply has no draft tool until the user reconnects.
+	ScopeCompose = "https://www.googleapis.com/auth/gmail.compose"
 	// ScopeLabels lets the seeder create the fixture label. EnsureLabel needs
 	// it; without this scope label creation fails with a 403.
 	ScopeLabels = "https://www.googleapis.com/auth/gmail.labels"

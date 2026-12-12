@@ -31,6 +31,7 @@ export function PayloadFields({
 }) {
   switch (action) {
     case "gmail.send":
+    case "gmail.draft":
       return <SendEmailFields payload={payload as SendEmailPayload} />;
     case "jira.create_issue":
       return <CreateIssueFields payload={payload as CreateIssuePayload} />;

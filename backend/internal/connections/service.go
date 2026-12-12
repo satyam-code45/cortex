@@ -293,6 +293,16 @@ func GmailCanSend(creds GmailCredentials) bool {
 	return false
 }
 
+// GmailCanDraft reports whether a stored Gmail credential can save drafts.
+func GmailCanDraft(creds GmailCredentials) bool {
+	for _, scope := range strings.Fields(creds.Scopes) {
+		if scope == gmail.ScopeCompose {
+			return true
+		}
+	}
+	return false
+}
+
 // MarkError records that a stored credential stopped working (e.g. a revoked
 // Gmail refresh token). The row is kept so the UI can offer "reconnect" and
 // the user's runs stay in user mode — an errored source drops out of the

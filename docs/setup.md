@@ -229,6 +229,7 @@ clients**, because they do different jobs and Google will not let one do both.
    | `https://www.googleapis.com/auth/gmail.insert` | the seeder placing fixture emails | **restricted** |
    | `https://www.googleapis.com/auth/gmail.labels` | the seeder creating the fixture label | sensitive |
    | `https://www.googleapis.com/auth/gmail.send` | write actions — sending mail | **restricted** |
+   | `https://www.googleapis.com/auth/gmail.compose` | write actions — saving drafts | **restricted** |
 
 > **What "restricted" means.** In Testing mode restricted scopes work normally for your
 > listed test users, which is all a local demo needs. Publishing the app to the public
@@ -335,10 +336,12 @@ succeeds, and a missing capability surfaces on the first real attempt as an erro
 the checkbox to tick. Cortex only ever *appends* to a page or creates a new one; it never
 replaces or removes existing content.
 
-**Gmail** — sending needs the `gmail.send` scope, which only a fresh consent screen can
-grant. Add the scope to your consent screen (section 6), then click **Allow changes** on
-the Gmail card: it sends you to Google, where you will see the permission named, and back.
-Until you do, enabling refuses and says so. Recipients see the mail as coming from you.
+**Gmail** — sending needs the `gmail.send` scope and saving drafts needs `gmail.compose`,
+which only a fresh consent screen can grant. Add both scopes to your consent screen
+(section 6), then click **Allow changes** on the Gmail card: it sends you to Google, where
+you will see the permissions named, and back. Until you do, enabling refuses and says so.
+Recipients see the mail as coming from you. A connection that enabled writes before drafts
+existed keeps sending but has no draft tool until you click **Allow changes** again.
 
 You can turn writes back off at any time, and turning off never depends on the upstream
 service being reachable. A proposal already approved but not yet carried out will fail

@@ -71,7 +71,7 @@ const START = [
 const TOOLS = [
   { src: "Jira", read: ["jira_search_issues", "jira_get_issue", "jira_get_comments", "jira_get_issue_history", "jira_list_projects"], write: ["jira_create_issue", "jira_add_comment", "jira_update_issue", "jira_transition_issue"] },
   { src: "Notion", read: ["notion_search", "notion_get_page"], write: ["notion_create_page", "notion_append_to_page"] },
-  { src: "Gmail", read: ["gmail_search", "gmail_get_message"], write: ["gmail_send_email"] },
+  { src: "Gmail", read: ["gmail_search", "gmail_get_message"], write: ["gmail_send_email", "gmail_create_draft"] },
   { src: "Knowledge base", read: ["search_knowledge_base"], write: [] },
 ];
 

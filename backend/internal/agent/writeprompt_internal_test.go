@@ -50,7 +50,11 @@ func TestTheWriteRuleReplacesTheReadOnlyLineAndNothingElse(t *testing.T) {
 
 			// The swap is the only difference: everything else in the prompt is
 			// the same bytes either way.
-			want := strings.Replace(readOnly, readOnlyRule, writeRule, 1)
+			from, to := readOnlyRule, writeRule
+			if mode.src.Mode == ModeUser {
+				from, to = writeOrReadOnlyRule(false), writeOrReadOnlyRule(true)
+			}
+			want := strings.Replace(readOnly, from, to, 1)
 			if withWrites != want {
 				t.Errorf("the write prompt differs from the read-only one by more than the swapped "+
 					"fragment\nfirst divergence: %s", firstDivergence(withWrites, want))
@@ -120,6 +124,18 @@ func TestAPromptNeverCarriesBothConstraints(t *testing.T) {
 				t.Errorf("mode=%s canWrite=%v: read-only present %v, write present %v — exactly one must be",
 					mode, canWrite, hasReadOnly, hasWrite)
 			}
+		}
+	}
+}
+
+// Asked for a change it cannot make, a user-mode run must say so and point at
+// Allow changes rather than re-answering an earlier question.
+func TestUserModeRunsAreToldWhatToDoWhenChangesAreOff(t *testing.T) {
+	src := Sources{Mode: ModeUser, Connected: []string{"jira"}}
+	for _, canWrite := range []bool{false, true} {
+		prompt := buildSystemPrompt("2026-12-12", []string{"jira_search_issues"}, src, canWrite)
+		if !strings.Contains(prompt, `"Allow changes" on the Connections page`) {
+			t.Errorf("canWrite=%v: the prompt does not say how to turn changes on", canWrite)
 		}
 	}
 }

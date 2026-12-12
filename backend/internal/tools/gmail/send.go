@@ -78,6 +78,33 @@ func (c *Client) Send(ctx context.Context, msg OutgoingMessage) (messageID, thre
 	return sent.ID, sent.ThreadID, nil
 }
 
+// draftRequest is the body of POST /gmail/v1/users/me/drafts.
+type draftRequest struct {
+	Message sendRequest `json:"message"`
+}
+
+// CreateDraft saves a message to the Drafts folder and returns the draft id and
+// the id of the message inside it. Nothing is sent.
+func (c *Client) CreateDraft(ctx context.Context, msg OutgoingMessage) (draftID, messageID string, err error) {
+	raw, err := buildOutgoing(msg, time.Now())
+	if err != nil {
+		return "", "", err
+	}
+
+	var created struct {
+		ID      string  `json:"id"`
+		Message message `json:"message"`
+	}
+	body := draftRequest{Message: sendRequest{
+		Raw:      base64.URLEncoding.EncodeToString([]byte(raw)),
+		ThreadID: msg.ThreadID,
+	}}
+	if err := c.postRaw(ctx, "/gmail/v1/users/me/drafts", nil, body, &created); err != nil {
+		return "", "", fmt.Errorf("create draft: %w", err)
+	}
+	return created.ID, created.Message.ID, nil
+}
+
 // ReplyContext is what a message being replied to contributes to the reply.
 type ReplyContext struct {
 	// ThreadID is the thread to send into.

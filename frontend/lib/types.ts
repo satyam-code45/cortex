@@ -484,7 +484,7 @@ export interface ActionResult {
 // instead of a JSON blob. They are the proposed_payload of the matching action
 // name; anything unrecognized falls back to a formatted JSON view.
 
-// gmail.send
+// gmail.send and gmail.draft
 export interface SendEmailPayload {
   from: string;
   to: string[];

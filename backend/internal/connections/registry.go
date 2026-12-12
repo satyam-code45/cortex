@@ -281,6 +281,7 @@ func (b *RegistryBuilder) buildSource(ctx context.Context, userID uuid.UUID, inf
 		// it is display copy on the approval card, not a credential. One fewer
 		// round trip on every single run.
 		built.gmailSender = identityEmail(info.Identity)
+		built.gmailCanDraft = GmailCanDraft(creds)
 		// Writes need the send scope on the token itself. A connection made
 		// before writes were enabled has a readonly-only token, so writes stay
 		// off until the user re-consents — silently registering a send tool

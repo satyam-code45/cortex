@@ -324,12 +324,21 @@ func buildSystemPrompt(today string, toolNames []string, src Sources, canWrite b
 	return b.String()
 }
 
+// changesOffRule stops a run from answering a different question when it is
+// asked for a change it has no tool for. User mode only: the demo prompt is
+// pinned byte for byte, and the demo never allows changes anyway.
+const changesOffRule = `- If the person asks for a change none of your tools can make (commenting on or updating an issue,
+  sending or drafting an email, editing a page), do not answer a different question instead. Say
+  plainly that changes are switched off for that source, and that they can turn them on with
+  "Allow changes" on the Connections page.
+`
+
 // writeOrReadOnlyRule picks the constraint that matches the run's tool list.
 func writeOrReadOnlyRule(canWrite bool) string {
 	if canWrite {
-		return writeRule
+		return writeRule + changesOffRule
 	}
-	return readOnlyRule
+	return readOnlyRule + changesOffRule
 }
 
 // formatSourceList renders connected source names for the user-mode item 4

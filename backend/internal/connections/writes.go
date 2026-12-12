@@ -54,6 +54,8 @@ type sourceClients struct {
 
 	// allowedDomains restricts proposed email recipients; empty means any.
 	allowedDomains []string
+	// gmailCanDraft is whether the stored token carries the compose scope.
+	gmailCanDraft bool
 }
 
 // tools returns the tool set for a run: the read tools always, the write tools
@@ -112,7 +114,7 @@ func (c *sourceClients) writers() []tools.Writer {
 // gmailWriteConfig is shared by the send tool and its executor so both enforce
 // the same sender and the same allowlist.
 func (c *sourceClients) gmailWriteConfig() gmail.WriteConfig {
-	return gmail.WriteConfig{Sender: c.gmailSender, AllowedDomains: c.allowedDomains}
+	return gmail.WriteConfig{Sender: c.gmailSender, AllowedDomains: c.allowedDomains, CanDraft: c.gmailCanDraft}
 }
 
 // WritersForUser builds the executors for one user's approved writes.
