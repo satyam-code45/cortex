@@ -181,6 +181,10 @@ func (s *Server) handlePasswordLink(w http.ResponseWriter, r *http.Request) {
 		"\r\n\r\nIt works once, for an hour. If you did not ask for it, ignore this email; nothing changes.\r\n"
 	if err := s.deps.SendMail(email, "Set your Cortex password", body); err != nil {
 		logger.Error("auth: send password link", "error", err)
+		// Drop the unsent link so it doesn't start the cooldown: a retry must really send.
+		if _, err := q.ConsumePasswordLink(r.Context(), hash); err != nil {
+			logger.Warn("auth: drop unsent link", "error", err)
+		}
 		writeError(w, logger, http.StatusBadGateway, "could not send the email — try again in a minute")
 		return
 	}

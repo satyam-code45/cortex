@@ -2,10 +2,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -229,7 +232,7 @@ func run(logger *slog.Logger) error {
 			JWKS:        auth.NewJWKSCache(auth.GoogleJWKSURL, nil),
 			RedirectURI: apiOrigin(cfg) + "/api/auth/google/callback",
 		},
-		SendMail:           smtpSender(cfg),
+		SendMail:           mailSender(cfg),
 		Keys:               deps.Keys,
 		Connections:        deps.Connections,
 		ConnectRedirectURI: apiOrigin(cfg) + "/api/connections/gmail/callback",
@@ -303,22 +306,60 @@ func run(logger *slog.Logger) error {
 	return <-serveErr
 }
 
-// smtpSender returns a plain-text mail sender, or nil when SMTP is not configured.
-func smtpSender(cfg *config.Config) func(to, subject, body string) error {
+// mailSender returns a plain-text mail sender, or nil when no mail service is
+// configured. Brevo goes over HTTPS, which works where SMTP ports are blocked.
+func mailSender(cfg *config.Config) func(to, subject, body string) error {
+	from := cmp.Or(cfg.SMTPFrom, cfg.SMTPUsername)
+	if cfg.BrevoAPIKey != "" && from != "" {
+		client := &http.Client{Timeout: 15 * time.Second}
+		return func(to, subject, body string) error {
+			payload, _ := json.Marshal(map[string]any{
+				"sender":      map[string]string{"name": "Cortex", "email": from},
+				"to":          []map[string]string{{"email": to}},
+				"subject":     subject,
+				"textContent": body,
+			})
+			req, err := http.NewRequest(http.MethodPost, "https://api.brevo.com/v3/smtp/email", bytes.NewReader(payload))
+			if err != nil {
+				return err
+			}
+			req.Header.Set("api-key", cfg.BrevoAPIKey)
+			req.Header.Set("content-type", "application/json")
+			req.Header.Set("accept", "application/json")
+			resp, err := client.Do(req)
+			if err != nil {
+				return fmt.Errorf("brevo send: %w", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode >= 300 {
+				msg, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+				return fmt.Errorf("brevo send: %s: %s", resp.Status, msg)
+			}
+			return nil
+		}
+	}
 	if cfg.SMTPAddr == "" {
 		return nil
 	}
 	host, _, _ := net.SplitHostPort(cfg.SMTPAddr)
-	from := cmp.Or(cfg.SMTPFrom, cfg.SMTPUsername)
 	auth := smtp.PlainAuth("", cfg.SMTPUsername, cfg.SMTPPassword, host)
 	return func(to, subject, body string) error {
 		// to is a validated address and subject a constant: no header injection.
 		msg := "From: Cortex <" + from + ">\r\nTo: " + to + "\r\nSubject: " + subject +
 			"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
-		if err := smtp.SendMail(cfg.SMTPAddr, auth, from, []string{to}, []byte(msg)); err != nil {
-			return fmt.Errorf("smtp send: %w", err)
+		// net/smtp has no timeout; a blocked port would hang the request for minutes.
+		// ponytail: the goroutine lingers until the OS gives up; a dialer with a deadline if that matters.
+		done := make(chan error, 1)
+		go func() { done <- smtp.SendMail(cfg.SMTPAddr, auth, from, []string{to}, []byte(msg)) }()
+		select {
+		case err := <-done:
+			if err != nil {
+				return fmt.Errorf("smtp send: %w", err)
+			}
+			return nil
+		case <-time.After(20 * time.Second):
+			return fmt.Errorf("smtp send: no answer from %s in 20s", cfg.SMTPAddr)
 		}
-		return nil
 	}
 }
 

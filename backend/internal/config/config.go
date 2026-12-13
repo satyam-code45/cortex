@@ -167,6 +167,9 @@ type Config struct {
 	SMTPPassword string
 	// SMTPFrom is the sender address; defaults to SMTPUsername.
 	SMTPFrom string
+	// BrevoAPIKey sends password links over Brevo's HTTPS API instead of SMTP;
+	// for hosts that block SMTP ports (Render's free plan). SMTPFrom is the sender.
+	BrevoAPIKey string
 	// AuthAPIToken is the static bearer token for non-browser callers (required).
 	// It acts as DevUserEmail with admin rights.
 	AuthAPIToken string
@@ -238,7 +241,7 @@ func (c Config) String() string {
 		"GmailCredentialsPath:%s GmailTokenPath:%s GmailTokenJSON:%s GmailQueryScope:%s "+
 		"GoogleOAuthClientID:%s GoogleOAuthClientSecret:%s AuthAllowedEmails:%s "+
 		"NotionOAuthClientID:%s NotionOAuthClientSecret:%s AtlassianOAuthClientID:%s AtlassianOAuthClientSecret:%s "+
-		"SMTPAddr:%s SMTPUsername:%s SMTPPassword:%s SMTPFrom:%s "+
+		"SMTPAddr:%s SMTPUsername:%s SMTPPassword:%s SMTPFrom:%s BrevoAPIKey:%s "+
 		"AuthAPIToken:%s AdminEmails:%s DevUserEmail:%s LLMKeyEncryptionSecret:%s "+
 		"RunsPerUserPerHour:%d IndexRefreshCooldown:%s "+
 		"ActionTTL:%s WritesPerUserPerHour:%d WriteActionWorkers:%d GmailSendAllowedDomains:%s "+
@@ -251,7 +254,7 @@ func (c Config) String() string {
 		c.GmailCredentialsPath, c.GmailTokenPath, redact(c.GmailTokenJSON), c.GmailQueryScope,
 		c.GoogleOAuthClientID, redact(c.GoogleOAuthClientSecret), strings.Join(c.AuthAllowedEmails, ","),
 		c.NotionOAuthClientID, redact(c.NotionOAuthClientSecret), c.AtlassianOAuthClientID, redact(c.AtlassianOAuthClientSecret),
-		c.SMTPAddr, c.SMTPUsername, redact(c.SMTPPassword), c.SMTPFrom,
+		c.SMTPAddr, c.SMTPUsername, redact(c.SMTPPassword), c.SMTPFrom, redact(c.BrevoAPIKey),
 		redact(c.AuthAPIToken), strings.Join(c.AdminEmails, ","), c.DevUserEmail, redact(c.LLMKeyEncryptionSecret),
 		c.RunsPerUserPerHour, c.IndexRefreshCooldown,
 		c.ActionTTL, c.WritesPerUserPerHour, c.WriteActionWorkers,
@@ -331,6 +334,7 @@ func Load() (*Config, error) {
 		SMTPUsername:               strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
 		SMTPPassword:               strings.TrimSpace(os.Getenv("SMTP_PASSWORD")),
 		SMTPFrom:                   strings.TrimSpace(os.Getenv("SMTP_FROM")),
+		BrevoAPIKey:                strings.TrimSpace(os.Getenv("BREVO_API_KEY")),
 		AdminEmails:                envList("ADMIN_EMAILS"),
 		DevUserEmail:               envOr("DEV_USER_EMAIL", DefaultDevUserEmail),
 		LLMKeyEncryptionSecret:     strings.TrimSpace(os.Getenv("LLM_KEY_ENCRYPTION_SECRET")),
