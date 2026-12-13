@@ -1,10 +1,5 @@
-// The citation marker parser.
-//
-// The contract: [1][2]-style markers in the answer markdown are extracted and
-// mapped to the run trace's evidence — resolution goes through trace.citations
-// (whose marker strings are exactly "[n]") to trace.evidence by evidence_seq.
-// Malformed markers ([abc], [0], [1.5]) and numbers no citation row backs stay
-// literal text, never dead chips.
+// Citation marker parser: markers resolve via trace.citations to evidence;
+// malformed or unbacked markers stay literal text.
 
 import { describe, expect, it } from "vitest";
 import { parseCitations, resolveMarker } from "./citations";
@@ -163,8 +158,7 @@ describe("parseCitations", () => {
 
 describe("resolveMarker", () => {
   it("resolves through the citation row's evidence_seq, not the marker number", () => {
-    // Marker [1] deliberately cites evidence seq 2: the citation row is the
-    // authority, so the chip must carry evidence 2.
+    // [1] cites evidence seq 2: the citation row is authoritative.
     const crossed = makeTrace(
       [makeEvidence(1), makeEvidence(2)],
       [makeCitation(1, 2)],

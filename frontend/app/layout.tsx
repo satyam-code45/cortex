@@ -27,10 +27,8 @@ export const metadata: Metadata = {
   description: "Agentic knowledge system over Jira, Notion and Gmail",
 };
 
-// Applies the saved theme before first paint — as an inline script rather than
-// an effect, because an effect runs after render and light-mode users would see
-// a dark flash (or vice versa). localStorage can throw (private windows), so
-// the whole thing is best-effort.
+// Applies the saved theme before first paint (an effect would flash).
+// Best-effort: localStorage can throw in private windows.
 const themeInit = `
 try {
   const t = localStorage.getItem("theme");
@@ -40,9 +38,7 @@ try {
 } catch {}
 `;
 
-// Explicit children prop rather than Next's generated LayoutProps: that type
-// only exists after a dev/build run has written .next/types, and the check
-// gate runs bare `tsc --noEmit`.
+// Explicit children type: LayoutProps only exists after a Next build.
 export default function RootLayout({
   children,
 }: {

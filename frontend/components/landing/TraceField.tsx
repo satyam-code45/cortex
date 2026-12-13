@@ -1,8 +1,5 @@
-// One run of Cortex as a loop: each source lights up as its signal leaves,
-// the agent loop pulses when they arrive, and the answer writes itself line
-// by line, each line cited in the colour of the source it came from. Every
-// part runs on one 7s cycle (globals.css, "Trace field"), so they stay in step.
-// Horizontal from sm up, vertical on phones. Decorative: the section says it.
+// Decorative loop of one Cortex run. All parts share one 7s cycle (globals.css,
+// "Trace field"). Horizontal from sm up, vertical on phones.
 import { BRAND, BrandPaths, type Brand } from "@/components/BrandIcons";
 
 const SOURCES: { name: string; key: Brand; tool: string }[] = [

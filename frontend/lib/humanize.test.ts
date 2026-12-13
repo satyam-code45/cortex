@@ -1,6 +1,4 @@
-// The countdown formatter behind the refresh button's disabled
-// label. The server sends whole seconds (retry_after_seconds); the UI shows
-// m:ss.
+// Refresh countdown formatter: whole seconds to m:ss.
 
 import { describe, expect, it } from "vitest";
 

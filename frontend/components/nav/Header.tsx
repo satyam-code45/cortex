@@ -1,8 +1,6 @@
 "use client";
 
-// The app-wide header: brand, primary navigation, and the identity
-// cluster (settings, avatar + name, logout, theme). Hidden on /login — that
-// page has no session to render.
+// The app-wide header. Hidden on /login.
 
 import { isPublicPath } from "@/lib/publicPaths";
 import Link from "next/link";
@@ -15,10 +13,7 @@ import { logout } from "@/lib/api";
 import type { Me } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-// Sources browses the indexed corpus, so it is listed only where one exists.
-// Without an index the page has nothing to show and its Refresh answers 503,
-// and a nav entry leading to that reads as a broken feature rather than an
-// absent one.
+// Sources is listed only where an indexed corpus exists.
 const navItems = [
   { href: "/", label: "Chat" },
   { href: "/sources", label: "Sources", needsIndex: true },
@@ -31,9 +26,7 @@ export function Header({
   indexingAvailable,
 }: {
   me: Me | null;
-  // undefined while the capability probe is in flight. The Sources entry is
-  // added only on a positive answer, so a deployment without an index never
-  // shows a tab it would have to take away again.
+  // undefined while probing; Sources appears only on a positive answer.
   indexingAvailable?: boolean;
 }) {
   const pathname = usePathname();
@@ -45,8 +38,7 @@ export function Header({
     try {
       await logout();
     } finally {
-      // Hard navigation on purpose: it drops every piece of client state that
-      // belonged to the session that just ended.
+      // Hard navigation drops all client state from the ended session.
       window.location.assign("/login");
     }
   };
@@ -83,9 +75,7 @@ export function Header({
             <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
             <span className="flex items-center gap-2 pl-1" title={me.email}>
               {me.avatar_url ? (
-                // Google avatar URLs are remote and per-user; next/image would
-                // demand a remotePatterns allowlist for lh3.googleusercontent.com
-                // for zero optimization benefit on a 28px avatar.
+                // next/image would need a remotePatterns allowlist for no gain on a 28px avatar.
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={me.avatar_url} alt="" className="size-7 rounded-full" referrerPolicy="no-referrer" />
               ) : (

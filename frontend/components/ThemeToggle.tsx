@@ -1,12 +1,7 @@
 "use client";
 
-// Light/dark toggle. The saved choice is applied before first paint by the
-// inline script in app/layout.tsx; this button only flips the class and the
-// stored value.
-//
-// Stateless on purpose: both icons are rendered and the `dark:` variant picks
-// one, so the component never has to read the DOM into state — which would
-// either mismatch the server render or need a post-mount effect.
+// Light/dark toggle; app/layout.tsx applies the saved choice before paint.
+// Stateless: both icons render and `dark:` picks one, avoiding hydration mismatch.
 
 import { Moon, Sun } from "lucide-react";
 

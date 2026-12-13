@@ -1,11 +1,7 @@
 "use client";
 
-// The one page: chat on the left, live agent trace on the right.
-//
-// This component owns the cross-cutting state — which conversation is open,
-// which run the trace panel is bound to, and the per-run trace cache — and
-// hands the pieces down. There is no state library on purpose: one page, one
-// owner.
+// Chat on the left, live agent trace on the right. This page owns the shared
+// state (open conversation, bound run, trace cache).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -39,8 +35,7 @@ import { useRunStream } from "@/lib/useRunStream";
 
 const ALL_SOURCES: SourceName[] = ["jira", "notion", "gmail"];
 
-// The demo script's questions (docs/demo.md). Offered only on the demo
-// workspace, where they are known to have answers.
+// Demo questions (docs/demo.md), offered only on the demo workspace.
 const DEMO_QUESTIONS = [
   "Which issues in Project Atlas are blocked, and why?",
   "Who at the payment vendor told us about the delay, and when?",
@@ -50,9 +45,7 @@ const DEMO_QUESTIONS = [
 export default function Home() {
   const { me } = useAuthContext();
 
-  // undefined while loading, null when the lookup failed. A failed lookup must
-  // not disable the input: the server is the authority and answers 409 if there
-  // is genuinely nothing to search.
+  // undefined while loading, null on failure. Failure doesn't disable input; the server decides.
   const [connections, setConnections] = useState<ConnectionsInfo | null | undefined>(
     undefined,
   );
@@ -76,21 +69,16 @@ export default function Home() {
     string | null
   >(null);
   const [messages, setMessages] = useState<Message[] | null>(null);
-  // The run the trace panel is bound to: the in-flight run after a send, or a
-  // finished run selected by clicking its answer in the thread.
+  // The run the trace panel shows: in-flight, or a clicked answer's run.
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [traces, setTraces] = useState<Record<string, Trace>>({});
   const [sendError, setSendError] = useState<string | null>(null);
-  // Backend-unreachable style failures on the read paths; without it a dead
-  // API renders as "No conversations yet", which is affirmatively wrong.
+  // Read-path failures, so a dead API doesn't render as "No conversations yet".
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  // The sources the next question may search; null means all of them. Kept
-  // across questions until changed, so a person who turned Gmail off does not
-  // have to turn it off again for every follow-up.
+  // Sources for the next question; null means all. Sticky across questions.
   const [chosen, setChosen] = useState<SourceName[] | null>(null);
-  // The run we are waiting on, so a historical run's replayed run_finished is
-  // not mistaken for our send completing.
+  // So a replayed run_finished from an older run isn't taken as ours.
   const awaitingRunRef = useRef<string | null>(null);
   // Below md the conversation list, and below lg the trace, open full screen.
   const [panel, setPanel] = useState<"list" | "trace" | null>(null);
@@ -132,9 +120,7 @@ export default function Home() {
     );
   }, []);
 
-  // Which run ids are cached or already being fetched — a ref, not state,
-  // because it exists to dedupe fetches, and checking `traces` itself would
-  // refetch on every render while a request is still in flight.
+  // Run ids cached or in flight; a ref so in-flight fetches dedupe.
   const traceFetchedRef = useRef<Set<string>>(new Set());
   const loadTrace = useCallback((runId: string, force = false) => {
     if (!force && traceFetchedRef.current.has(runId)) return;
@@ -148,8 +134,7 @@ export default function Home() {
     );
   }, []);
 
-  // Called from the SSE event handler when the active run reaches a terminal
-  // event: the stored messages and the full trace are the durable truth now.
+  // On a terminal event, reload the stored messages and full trace.
   const handleTerminal = useCallback(
     (runId: string) => {
       loadTrace(runId, true);
@@ -165,11 +150,8 @@ export default function Home() {
 
   const stream = useRunStream(activeRunId, handleTerminal);
 
-  // Navigating away abandons the live view of an in-flight run (the run
-  // itself continues on the server and its answer lands in the conversation).
-  // sending/awaitingRunRef MUST be reset here: they are otherwise only
-  // cleared by the stream's terminal event, and navigation just tore that
-  // stream down — leaving them set would disable the input forever.
+  // Navigating away drops the live stream, so reset sending/awaitingRunRef here
+  // or the input stays disabled forever.
   const abandonLiveRun = useCallback(() => {
     awaitingRunRef.current = null;
     setSending(false);
@@ -177,13 +159,8 @@ export default function Home() {
     setSendError(null);
   }, []);
 
-  // A question still being worked on has no answer message yet, so reopening
-  // its conversation (or coming back after a reload) showed only the question,
-  // as if the run had stopped. It had not — runs finish on the server whether
-  // or not anyone watches. Reattach: the run's event stream replays from the
-  // start, which brings back the live trace, the answer as it streams, and any
-  // approval card. selectedRef drops the lookup if another conversation was
-  // opened meanwhile.
+  // Reattach to a run still in progress; its stream replays from the start.
+  // selectedRef drops the result if another conversation was opened meanwhile.
   const selectedRef = useRef<string | null>(null);
   const reattachLiveRun = useCallback(async (conversationId: string) => {
     const runId = (await listConversations()).find((c) => c.id === conversationId)?.active_run_id;
@@ -199,9 +176,7 @@ export default function Home() {
       selectedRef.current = id;
       setActiveConversationId(id);
       setMessages(null);
-      // Reopening a conversation shows the trace of its latest answer instead
-      // of an empty panel until "Show trace" is clicked. A paused run found by
-      // reattachLiveRun wins if it got there first.
+      // Show the latest answer's trace, unless reattachLiveRun already bound a run.
       void loadMessages(id).then((list) => {
         const latest = list?.findLast((m) => m.role === "assistant" && m.agent_run_id)?.agent_run_id;
         if (!latest || selectedRef.current !== id) return;
@@ -220,15 +195,13 @@ export default function Home() {
     setMessages([]);
   }, [abandonLiveRun]);
 
-  // The sources this user's runs can reach: the demo's, or the ones they
-  // connected and that are working.
+  // Sources this user's runs can reach.
   const available: SourceName[] = !connections
     ? []
     : connections.mode === "demo"
       ? (connections.demo_sources ?? ALL_SOURCES)
       : ALL_SOURCES.filter((s) => connections.sources[s]?.status === "connected");
-  // Sent only when it actually narrows the search; otherwise the server's
-  // default (every source) applies.
+  // Sent only when it narrows the search.
   const picked = chosen?.filter((s) => available.includes(s)) ?? available;
   // As a string, so send's dependency list compares contents, not arrays.
   const narrowed = picked.length > 0 && picked.length < available.length ? picked.join(",") : "";
@@ -237,10 +210,7 @@ export default function Home() {
     async (text: string) => {
       setSendError(null);
       setSending(true);
-      // Optimistic user message: the POST stores it, but the thread should
-      // show it immediately. Removed again if the POST fails — otherwise the
-      // thread shows a message the backend never stored, and a retry would
-      // duplicate it.
+      // Optimistic user message, removed if the POST fails.
       const localID = `local-${Date.now()}`;
       setMessages((prev) => [
         ...(prev ?? []),
@@ -284,37 +254,24 @@ export default function Home() {
     [loadTrace],
   );
 
-  // A paused run is not investigating and not finished: it is waiting for a
-  // person. The thinking indicator must stop — an agent that appears to be
-  // working while it is actually blocked on you is the worst of both — and the
-  // input stays disabled, because the run is still going to continue.
+  // A paused run waits on the user: stop the thinking indicator but keep input disabled.
   const investigating =
     sending &&
     stream.status !== "terminal" &&
     stream.status !== "paused" &&
     stream.answer === null;
 
-  // Reopening the stream after a decision: the backend closed it on the pause,
-  // and the resumed run's events arrive on a fresh connection.
-  //
-  // Depends on stream.reopen, not stream: useRunStream returns a fresh object
-  // every render, so depending on the whole thing meant this memo never held
-  // and every consumer re-rendered with a new callback identity. reopen itself
-  // is stable.
+  // The pause closed the stream; reopen after a decision. Depends on the stable
+  // stream.reopen, since stream itself is a new object every render.
   const reopen = stream.reopen;
   const handleDecided = useCallback(() => {
     reopen();
   }, [reopen]);
 
-  // BYOK: chat runs on the user's own key, so no key = no input. A disabled
-  // box with no explanation reads as a bug; the call-to-action is the state.
+  // BYOK: no key, no input, with a call to action.
   const needsKey = me !== null && !me.has_llm_key;
 
-  // The same for sources. A run needs something to search, and a new account
-  // has nothing connected — the server answers 409 no_sources_connected, so the
-  // input says why up front instead of letting the user compose a question that
-  // cannot run. Rendered only once the connections state is known, so the input
-  // is not briefly disabled on every load.
+  // Same for sources, once connections are known (avoids a disabled flash on load).
   const needsSources = connections !== undefined && connections?.mode === "none";
   const hasConversation = activeConversationId !== null || sending;
 

@@ -1,7 +1,6 @@
 "use client";
 
-// The client parts of the signed-out landing: the sign-in error and the email
-// form. Everything else on the page is static and renders on the server.
+// Client parts of the signed-out landing: sign-in error and email form.
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -13,9 +12,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError, passwordLogin, requestPasswordLink } from "@/lib/api";
 
-// The callback error param comes back here (?error=not_allowed,
-// ?error=access_denied, ...) so a refused sign-in explains itself instead of
-// silently bouncing. Known codes get a sentence; anything else is shown as-is.
+// Explains a refused sign-in from ?error=. Unknown codes are shown as-is.
 const errorMessages: Record<string, string> = {
   not_allowed:
     "This Cortex instance restricts sign-in to an allowlist, and this address is not on it.",
@@ -32,17 +29,10 @@ export function LoginError() {
   );
 }
 
-// Email sign-in, beside Google. Two modes: a password, or "email me a link",
-// which is both sign-up and forgotten password: the link sets the password.
+// Email sign-in: a password, or a mailed link that sets one (sign-up or reset).
 type Mode = "signin" | "create" | "forgot";
 
-// Every way into Cortex on one card: Google, an email and password, a new
-// account (a mailed link sets its password) and a forgotten password (the same
-// link). The server answers the link request the same way for any address.
-// SessionLink is a landing-page call to action that knows whether you are
-// signed in: signed out it goes to sign-in with the given label; signed in it
-// says "Open Cortex" and goes to the app. The landing stays readable either
-// way, which is the point: a signed-in user can come back to it on purpose.
+// SessionLink goes to sign-in when signed out, or says "Open Cortex" when signed in.
 export function SessionLink({ className, children, openLabel = "Open Cortex" }: { className?: string; children: React.ReactNode; openLabel?: React.ReactNode }) {
   const { me } = useAuthContext();
   return me ? (
@@ -52,8 +42,7 @@ export function SessionLink({ className, children, openLabel = "Open Cortex" }: 
   );
 }
 
-// SignedOutOnly hides what only makes sense before signing in, such as a
-// second "Continue with Google" button.
+// SignedOutOnly renders its children only when signed out.
 export function SignedOutOnly({ children }: { children: React.ReactNode }) {
   const { me } = useAuthContext();
   return me ? null : <>{children}</>;
@@ -61,7 +50,7 @@ export function SignedOutOnly({ children }: { children: React.ReactNode }) {
 
 export function SignInPanel({ googleUrl }: { googleUrl: string }) {
   const { me } = useAuthContext();
-  // Already signed in: the sign-in form has nothing to do, so go to the app.
+  // Already signed in: go to the app.
   useEffect(() => {
     if (me) window.location.replace("/");
   }, [me]);

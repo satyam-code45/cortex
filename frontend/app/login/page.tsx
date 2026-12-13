@@ -1,8 +1,5 @@
-// The signed-out landing. Signed-out visitors are sent here (useAuth, api.ts)
-// and the app header hides itself on this route.
-//
-// The investigation shown is the repo's own demo (docs/demo.md): the seeded
-// Vantage Labs corpus and its "Atlas" launch. Nothing here is a real customer.
+// The signed-out landing. The investigation shown is the seeded demo
+// (docs/demo.md), not a real customer.
 
 import type { Metadata } from "next";
 import { Suspense } from "react";
@@ -45,8 +42,7 @@ const QUICKSTART = [
   "make index",
 ];
 
-// A command name after the prompt or "&&" in the foreground, its arguments
-// muted, so the commands read down the left edge.
+// Highlights command names; arguments are muted.
 function Shell({ line }: { line: string }) {
   let cmd = true;
   return line.split(" ").map((word, i) => {

@@ -1,8 +1,6 @@
 "use client";
 
-// The refresh control: "last refreshed X ago" plus a button that becomes a
-// countdown when the server answers 429. The server owns the cooldown; this
-// component only renders retry_after_seconds — it never computes its own.
+// Refresh button that becomes a countdown on 429. The server owns the cooldown.
 
 import { useEffect, useRef, useState } from "react";
 
@@ -23,15 +21,11 @@ export function RefreshButton({
   cooldownSeconds: number | null;
   refreshing: boolean;
   onRefresh: () => void;
-  // Called when the countdown reaches zero, so the owner clears its
-  // cooldownSeconds back to null. Without that reset, a later 429 carrying
-  // the *same* number (two clicks straddling one crawl both ceil to 900)
-  // would not be a prop change, and the countdown would never restart.
+  // Called at zero so the owner resets to null; otherwise an identical later
+  // 429 value wouldn't be a prop change and wouldn't restart the countdown.
   onCooldownEnd?: () => void;
 }) {
-  // Local ticking copy of the server's figure, so the label counts down
-  // without polling the server. Keyed by the prop and reset during render
-  // when it changes, so the ticking effect never sets state synchronously.
+  // Local ticking copy, reset during render when the prop changes.
   const [state, setState] = useState<{
     key: number | null;
     remaining: number | null;

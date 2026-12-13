@@ -1,12 +1,7 @@
 "use client";
 
-// The live agent trace panel: what the agent is doing, as it does it.
-//
-// It renders from run events in both modes. Live, the events arrive over SSE;
-// for a finished or re-opened run they come from the trace API's timeline,
-// which stores the identical payloads (the SSE stream and GET /trace read the
-// same run_events rows). One derivation, two feeds — the panel cannot drift
-// between live and browsable.
+// The live agent trace panel. Renders from run events either way: live over SSE
+// or from the trace API's timeline, which holds identical payloads.
 
 import {
   Brain,
@@ -57,13 +52,9 @@ type FeedItem =
   | { kind: "tool_call"; seq: number; call: ToolCallView }
   | { kind: "llm_call"; seq: number; payload: LLMCallPayload }
   | { kind: "citations"; seq: number; payload: CitationsPayload }
-  // The approval gate's own rows. They belong in this feed rather than only in
-  // the chat, because the trace is the record of how an answer was reached — and
-  // "a person was asked, and said no" is as much a part of that as a tool call.
+  // Approval rows: a human decision is part of how the answer was reached.
   | { kind: "note"; seq: number; icon: NoteIcon; text: string; tone: NoteTone };
 
-// NoteIcon and NoteTone keep the note rows renderable without a component per
-// event type.
 type NoteIcon = "proposed" | "paused" | "decided" | "executed" | "failed" | "resumed";
 type NoteTone = "muted" | "warn" | "good" | "bad";
 
@@ -80,11 +71,8 @@ interface PanelView {
   };
 }
 
-// deriveView folds the event list into the panel model: started tool calls
-// become running cards that their finished event completes; llm_call and
-// citations events become ticks; the terminal event settles phase and totals
-// (mirroring the backend's traceTotals rule: the terminal event is
-// authoritative where it exists).
+// deriveView folds events into the panel model. The terminal event is
+// authoritative for phase and totals, as in the backend's traceTotals.
 function deriveView(events: RunEvent[]): PanelView {
   const items: FeedItem[] = [];
   const callIndex = new Map<string, number>();
@@ -150,8 +138,7 @@ function deriveView(events: RunEvent[]): PanelView {
         if (at !== undefined) {
           items[at] = { kind: "tool_call", seq: (items[at] as FeedItem).seq, call: done };
         } else {
-          // A resume can start mid-run: the started event is before our
-          // window, so the finished one stands alone.
+          // After a resume the started event may precede our window.
           items.push({ kind: "tool_call", seq: event.seq, call: done });
         }
         break;
@@ -191,9 +178,7 @@ function deriveView(events: RunEvent[]): PanelView {
       }
       case "action_decided": {
         const p = event.payload as ActionDecidedPayload;
-        // Who and when. "you" rather than the raw id: only the run's owner can
-        // decide its actions, so the id is always theirs, and a UUID in a
-        // timeline tells a reader nothing.
+        // Only the run's owner can decide, so say "you", not a UUID.
         const what =
           p.status === "rejected"
             ? `declined${p.reason ? `: ${p.reason}` : ""}`
@@ -271,8 +256,7 @@ function deriveView(events: RunEvent[]): PanelView {
 }
 
 export function TracePanel({ runId, stream, trace }: Props) {
-  // Live events win while they exist; the trace API's identical timeline backs
-  // the panel for a browsed historical run.
+  // Live events win; the trace timeline backs historical runs.
   const events = useMemo<RunEvent[]>(() => {
     if (stream.events.length > 0) return stream.events;
     if (trace) {
@@ -430,9 +414,7 @@ function NoteRow({
   );
 }
 
-// clockTime renders a decision timestamp as " · 14:32", or nothing when the
-// value is missing or unparseable — events recorded before decided_at existed
-// have none, and a trace of an old run must still render.
+// clockTime renders a timestamp as " · 14:32", or "" when missing or unparseable.
 function clockTime(iso: string | undefined): string {
   if (!iso) return "";
   const at = new Date(iso);

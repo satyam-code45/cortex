@@ -1,13 +1,5 @@
-// The approval card.
-//
-// The card is the whole gate as far as a person is concerned, so the tests are
-// about what they see and what their click sends: the payload rendered field by
-// field rather than summarized, an edit that becomes the payload which executes,
-// and a decline that cannot be submitted without a reason — the reason is the
-// only thing the agent has to work with when it resumes.
-//
-// The API module is mocked (the network contract is tested in Go); ApiRequestError
-// stays real so the card's instanceof check runs.
+// The approval card: what a person sees and what their click sends. The API is
+// mocked; ApiRequestError stays real for instanceof checks.
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -79,12 +71,11 @@ describe("ApprovalCard", () => {
       "Hi Ines,\n\nWe received the sandbox notice. Thanks.",
     );
 
-    // The consequence is stated with the real numbers in it: "Approve action"
-    // would tell a person nothing.
+    // The consequence carries the real numbers.
     expect(
       screen.getByText(/send an email from satyam@example\.com to 3 recipients/i),
     ).toBeInTheDocument();
-    // And it is unambiguous that nothing has happened yet.
+    // Nothing has happened yet.
     expect(screen.getByText(/nothing has happened yet/i)).toBeInTheDocument();
   });
 
@@ -117,8 +108,7 @@ describe("ApprovalCard", () => {
 
     await waitFor(() => expect(onDecided).toHaveBeenCalledTimes(1));
     expect(api.approveAction).toHaveBeenCalledTimes(1);
-    // undefined, not a re-serialized copy: a round trip through a JSON
-    // serializer is how a payload gets subtly altered by accident.
+    // undefined, not a re-serialized copy.
     expect(api.approveAction).toHaveBeenCalledWith(action.id, undefined);
   });
 
@@ -146,8 +136,7 @@ describe("ApprovalCard", () => {
     expect(api.approveAction).toHaveBeenCalledTimes(1);
     const [id, payload] = api.approveAction.mock.calls[0];
     expect(id).toBe(action.id);
-    // The edited body is what executes, and every other field is carried over
-    // untouched.
+    // The edited body executes; other fields are untouched.
     expect(payload).toEqual({
       ...(action.proposed_payload as Record<string, unknown>),
       body: "Hi Ines, received - certification is in hand.",
@@ -201,7 +190,7 @@ describe("ApprovalCard", () => {
       expect(screen.getByText(/expired before it was decided/i)).toBeInTheDocument(),
     );
     expect(onDecided).not.toHaveBeenCalled();
-    // Still decidable: the buttons are back, not stuck mid-flight.
+    // Buttons are back, not stuck mid-flight.
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
   });
 
@@ -243,8 +232,7 @@ describe("ApprovalCard", () => {
     });
     render(<ApprovalCard action={action} onDecided={vi.fn()} />);
 
-    // Ugly but complete beats a blank card: a person must still be able to
-    // review a write whose renderer has not shipped.
+    // Unknown actions fall back to raw JSON, not a blank card.
     expect(
       screen.getByText(/a field nobody wrote a renderer for/),
     ).toBeInTheDocument();

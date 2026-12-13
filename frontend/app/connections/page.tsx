@@ -1,11 +1,7 @@
 "use client";
 
-// Connections: per-user source connections. Each source connects with one
-// click where the deployment has the provider's OAuth app (always for Gmail),
-// and Jira and Notion keep a paste-a-token form — validated live against the
-// provider before anything is stored — for deployments without one. With no connections (or
-// the demo toggle on) every question runs against the demo workspace; with any
-// connection, ONLY the connected sources are searched, never demo data.
+// Per-user source connections: one-click OAuth where configured, else a
+// paste-a-token form validated live. Connected sources are searched, never demo data.
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -38,8 +34,7 @@ const sourceLabel: Record<SourceName, string> = {
   gmail: "Gmail",
 };
 
-// Messages for the query params the connect callbacks redirect back with.
-// Jira and Notion add ?source= so the shared ones can name the tool.
+// Messages for the connect callbacks' query params; ?source= names the tool.
 const callbackErrors: Record<string, string | ((label: string) => string)> = {
   connect_expired: (label) =>
     `The ${label} sign-in took too long or was started in another tab. Try again.`,
@@ -58,10 +53,8 @@ const callbackErrors: Record<string, string | ((label: string) => string)> = {
     "Gmail is connected for reading, but permission to send was not granted — so sending stays off. Try again and allow the “send email on your behalf” permission.",
 };
 
-// CallbackBanner renders the ?connected= / ?error= result of a connect flow.
-// The success banner is additionally gated on the live card state, so a
-// disconnect on this same page doesn't leave a banner contradicting the card
-// beside it.
+// CallbackBanner renders a connect flow's result. Success is also gated on live
+// card state so a later disconnect doesn't contradict it.
 function CallbackBanner({ isConnected }: { isConnected: (s: SourceName) => boolean }) {
   const params = useSearchParams();
   const connected = params.get("connected") as SourceName | null;
@@ -95,8 +88,7 @@ function CallbackBanner({ isConnected }: { isConnected: (s: SourceName) => boole
   return null;
 }
 
-// identityLine renders the display facts a connection stored — never
-// credentials; the API does not return them.
+// identityLine renders a connection's stored display facts.
 function identityLine(identity?: Record<string, string>): string {
   if (!identity) return "";
   return [
@@ -110,12 +102,7 @@ function identityLine(identity?: Record<string, string>): string {
     .join(" · ");
 }
 
-// writeConsequence says, in plain words, what enabling writes lets Cortex do as
-// this account.
-//
-// Deliberately concrete and per-source, because the consequence differs and the
-// user is the one who bears it. A generic "allow write access" tells nobody that
-// their Jira account is what will appear as the author of a new ticket.
+// writeConsequence says concretely, per source, what enabling writes lets Cortex do.
 const writeConsequence: Record<SourceName, string> = {
   jira: "Cortex will be able to create issues, change fields, comment, and move issues through the workflow — all as this Jira account, so your name appears as the author.",
   notion:
@@ -124,8 +111,7 @@ const writeConsequence: Record<SourceName, string> = {
     "Cortex will be able to send email from this mailbox. Recipients see it as coming from you.",
 };
 
-// TokenFallback tucks a paste-a-token form behind a disclosure when the
-// one-click button is the way most people should connect.
+// TokenFallback folds the paste-a-token form when one-click connect exists.
 function TokenFallback({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <details className="text-sm">
@@ -186,9 +172,7 @@ function ConnectedRow({
         </Button>
       </div>
 
-      {/* The writes switch is offered only on a working connection: turning it
-          on runs a live permission check, which cannot pass against a credential
-          that has already stopped working. */}
+      {/* Only on a working connection: enabling runs a live permission check. */}
       {status.status === "connected" && (
         <div className="border-t border-border pt-3">
           <div className="flex items-start justify-between gap-3">
@@ -223,7 +207,7 @@ function ConnectedRow({
 }
 
 export default function ConnectionsPage() {
-  // undefined = still loading; null = load failed (loadError says why).
+  // undefined = loading; null = load failed.
   const [info, setInfo] = useState<ConnectionsInfo | null | undefined>(
     undefined,
   );
@@ -310,8 +294,7 @@ export default function ConnectionsPage() {
       try {
         await deleteConnection(source);
       } catch (err) {
-        // Still reload below — the cards should show whatever is true now —
-        // but say why the click appeared to do nothing.
+        // Still reload below, but say why the click seemed to do nothing.
         setDisconnectError(
           err instanceof ApiRequestError
             ? `failed to disconnect ${source}: ${err.message}`
@@ -323,8 +306,7 @@ export default function ConnectionsPage() {
     [load],
   );
 
-  // Per-source writes errors, keyed by source: a refused Jira toggle must not
-  // print its message under the Gmail card.
+  // Writes errors keyed by source, so each shows under its own card.
   const [writesErrors, setWritesErrors] = useState<
     Partial<Record<SourceName, string>>
   >({});
@@ -333,10 +315,7 @@ export default function ConnectionsPage() {
     async (source: SourceName, enabled: boolean) => {
       setWritesErrors((prev) => ({ ...prev, [source]: undefined }));
 
-      // Gmail sending needs a scope only a fresh consent screen can grant, so
-      // enabling it is a navigation to Google rather than a background request.
-      // A person should see the permission named by Google before Cortex can
-      // send mail as them.
+      // Gmail send scope needs Google's consent screen, so navigate there.
       if (source === "gmail" && enabled) {
         window.location.assign(gmailConnectUrl(true));
         return;
@@ -524,9 +503,7 @@ export default function ConnectionsPage() {
                   in.
                 </p>
               )}
-              {/* The demo toggle is offered only where a demo workspace
-                  exists: a deployment without one must not advertise a mode it
-                  cannot enter. */}
+              {/* Only where a demo workspace exists. */}
               {info.demo_available && (
                 <label className="mt-4 flex cursor-pointer items-center gap-3 border-t border-border pt-4">
                   <input

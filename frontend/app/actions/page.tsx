@@ -1,14 +1,7 @@
 "use client";
 
-// The Actions page: every write Cortex has been asked to perform, and what
-// happened to it.
-//
-// Read-only, and that is the design rather than a missing feature. An executed
-// write cannot be undone from here or anywhere else — a sent email is sent — so
-// the recourse for a mistake is knowing exactly what happened, who authorized
-// it, and when. That is what this page is for, which is also why it shows the
-// proposal beside the approved version: the question an auditor asks first is
-// whether a person changed it before saying yes.
+// Read-only audit trail of every write Cortex was asked to perform, showing the
+// proposal beside the approved version.
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -28,13 +21,8 @@ import { ApiRequestError, listActions } from "@/lib/api";
 import { humanizeDate } from "@/lib/humanize";
 import type { ActionStatus, AgentAction } from "@/lib/types";
 
-// decisionLabel names what happened to an action, for the row's decided-at
-// timestamp.
-//
-// Expiry stamps decided_at without anybody having decided anything, so it needs
-// its own word. A failed action is different and stays "Approved": a person did
-// approve it, and the failure is shown separately — the approval is still the
-// true thing about that timestamp.
+// decisionLabel labels the decided-at timestamp. Expiry gets its own word;
+// failed actions stay "Approved" since a person did approve them.
 function decisionLabel(status: ActionStatus): string {
   switch (status) {
     case "rejected":
@@ -58,9 +46,7 @@ export default function ActionsPage() {
         setError(null);
       },
       (err: unknown) => {
-        // An empty list and a failed request must not look the same: "no
-        // actions yet" is a claim about the audit trail, and making it while
-        // the request failed would be affirmatively wrong.
+        // A failed request must not render as "no actions yet".
         setActions([]);
         setError(
           err instanceof ApiRequestError
@@ -151,9 +137,7 @@ export default function ActionsPage() {
                   <ol className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                     <Step label="Proposed" at={action.proposed_at} />
                     {action.decided_at && (
-                      // Not every decided_at is a decision somebody made: expiry
-                      // stamps it too, with no decider. When a person did decide
-                      // it, that person is always the run's owner, so "you".
+                      // Expiry has no decider; otherwise it is always the owner, so "you".
                       <Step label={`${decisionLabel(action.status)}${action.decided_by ? " by you" : ""}`} at={action.decided_at} />
                     )}
                     {action.executed_at && <Step label="Carried out" at={action.executed_at} />}
@@ -199,9 +183,7 @@ export default function ActionsPage() {
                     <p className="mb-3 text-xs text-muted-foreground">What the agent proposed</p>
                     <PayloadFields action={action.action} payload={action.proposed_payload} />
                   </div>
-                  {/* The approved version appears only when it differs. Two
-                      identical payloads side by side would bury the one case
-                      that matters. */}
+                  {/* Approved version shown only when it differs. */}
                   {action.edited && action.final_payload !== undefined && (
                     <div>
                       <p className="mb-3 text-xs text-muted-foreground">What you approved</p>

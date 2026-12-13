@@ -1,16 +1,7 @@
 "use client";
 
-// The payload, rendered field by field.
-//
-// This component is the substance of the approval gate. A person is being asked
-// to authorize something irreversible, so they see the actual request — every
-// recipient, the whole subject line, the full body — not a description of it.
-// Approving a summary is not approving the write, and a UI that only showed a
-// summary would make the gate ceremonial.
-//
-// An unrecognized action falls back to formatted JSON rather than to nothing.
-// A new write tool that shipped without a renderer here must still be reviewable,
-// and raw JSON is ugly but complete; a blank card would be worse than ugly.
+// The payload, rendered field by field in full, never summarized. Unknown
+// actions fall back to formatted JSON.
 
 import type {
   AddCommentPayload,
@@ -52,8 +43,7 @@ export function PayloadFields({
   }
 }
 
-// Field is one labelled value. Long text keeps its line breaks — an email body
-// reflowed into a paragraph is not the email that will be sent.
+// Field is one labelled value; long text keeps its line breaks.
 function Field({
   label,
   value,
@@ -90,8 +80,7 @@ function SendEmailFields({ payload }: { payload: SendEmailPayload }) {
   return (
     <dl className="space-y-2">
       <Field label="From" value={payload.from ?? ""} />
-      {/* Recipients one per line, not comma-joined: a list of six addresses on
-          one wrapped line is exactly where a wrong address hides. */}
+      {/* One recipient per line so a wrong address stands out. */}
       <Field label="To" value={(payload.to ?? []).join("\n")} block />
       <Field label="Cc" value={(payload.cc ?? []).join("\n")} block />
       <Field label="Subject" value={payload.subject ?? ""} />
@@ -122,9 +111,7 @@ function CreateIssueFields({ payload }: { payload: CreateIssuePayload }) {
 function UpdateIssueFields({ payload }: { payload: UpdateIssuePayload }) {
   const fields = payload.fields ?? {};
   const before = payload.before ?? {};
-  // Before and after together, because the request is a change, not a value. A
-  // card that showed only "due date: 2026-10-01" hides the thing worth
-  // reviewing — that it used to say July.
+  // Show before and after: the request is a change, not a value.
   const rows: { label: string; key: string; next: string }[] = [];
   if (fields.summary !== undefined)
     rows.push({ label: "Summary", key: "summary", next: fields.summary });

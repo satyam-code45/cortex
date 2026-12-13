@@ -1,8 +1,7 @@
 "use client";
 
-// Settings: the bring-your-own-key form. The key is validated against the
-// provider with one live call before it is stored (encrypted, server-side);
-// afterwards only the provider and last4 ever come back.
+// Bring-your-own-key form. The key is validated live, stored encrypted, and
+// only provider and last4 ever come back.
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -21,8 +20,7 @@ import {
 } from "@/lib/api";
 import type { LLMKeyInfo } from "@/lib/types";
 
-// KeyRequiredBanner explains why the user landed here when the API client
-// routed a 409 llm_key_required to this page.
+// KeyRequiredBanner explains a redirect here from 409 llm_key_required.
 function KeyRequiredBanner() {
   const params = useSearchParams();
   if (params.get("reason") !== "llm_key_required") return null;
@@ -76,7 +74,7 @@ export default function SettingsPage() {
       setSaved(true);
       refreshAuth(); // has_llm_key just changed; the chat gate reads it.
     } catch (err) {
-      // A 422 carries the provider's own reason (invalid key, "coming soon").
+      // A 422 carries the provider's reason.
       setError(
         err instanceof ApiRequestError ? err.message : "failed to save key",
       );

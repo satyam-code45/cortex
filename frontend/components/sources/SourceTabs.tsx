@@ -1,8 +1,6 @@
 "use client";
 
-// Filter tabs: All · Jira · Notion · Gmail, each with its result count under
-// the current filters (the counts come from the same query as the list, so
-// they never disagree with it).
+// Filter tabs with per-source counts under the current filters.
 
 import type { SourceName } from "@/lib/types";
 import { cn } from "@/lib/utils";

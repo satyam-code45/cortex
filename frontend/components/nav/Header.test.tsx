@@ -4,11 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Header } from "@/components/nav/Header";
 import type { Me } from "@/lib/types";
 
-// The Sources entry is a capability, not decoration: the page browses the
-// indexed corpus, and a deployment without one answers its Refresh with 503.
-// So the nav must not offer it unless the server says an index exists — and
-// must not offer it *provisionally* either, because a tab that appears and then
-// vanishes is worse than one that arrives a moment late.
+// Sources appears only once the server confirms an index, never provisionally.
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/",

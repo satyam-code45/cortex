@@ -1,12 +1,7 @@
 "use client";
 
-// The input box. Disabled while a run is in flight: one investigation at a
-// time keeps the trace panel unambiguous, and the backend queues runs per
-// conversation anyway.
-//
-// Above it, one toggle per source the user's runs can reach, so a question can
-// leave a source out. The last one left on cannot be turned off: a question
-// that may search nothing cannot be answered.
+// The input box, disabled while a run is in flight. Source toggles sit above;
+// the last enabled one can't be turned off.
 
 import { ArrowUp } from "lucide-react";
 import { type FormEvent, useState } from "react";

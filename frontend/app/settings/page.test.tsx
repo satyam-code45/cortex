@@ -1,12 +1,5 @@
-// The key form's states: loading, no key on file, key on
-// file (provider + last4 only), validate-and-save with a 422 surfacing the
-// provider's reason, delete, and the banner shown when the API client routed a
-// 409 llm_key_required here.
-//
-// The API module is mocked (the network contract has its own tests in
-// lib/api.test.ts); ApiRequestError stays real so the page's instanceof checks
-// run. useAuthContext needs no provider: the page renders fine on the
-// context's default value.
+// The LLM key form's states. The API is mocked; ApiRequestError stays real for
+// instanceof checks.
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -105,7 +98,7 @@ describe("SettingsPage key form", () => {
       await screen.findByText("Key validated and saved."),
     ).toBeInTheDocument();
     expect(screen.getByText(/0042/)).toBeInTheDocument();
-    // The password input is cleared: the key is never kept around client-side.
+    // The key is not kept client-side.
     expect(screen.getByLabelText("API key")).toHaveValue("");
   });
 
@@ -124,7 +117,7 @@ describe("SettingsPage key form", () => {
     expect(
       await screen.findByText("Incorrect API key provided: sk-bad."),
     ).toBeInTheDocument();
-    // Still no key on file; the form did not pretend the save happened.
+    // The failed save didn't pretend to succeed.
     expect(screen.queryByText("Key validated and saved.")).toBeNull();
   });
 

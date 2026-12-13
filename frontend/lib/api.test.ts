@@ -1,10 +1,4 @@
-// The API client's cross-cutting auth routing.
-//
-// A 401 anywhere routes to /login (except the signed-out probe the login page
-// itself makes), a 409 llm_key_required anywhere routes to settings, and a
-// 429's retry_after_seconds is surfaced for the refresh countdown. The routing
-// is observed through setAuthRouting, which returns the previous handlers so
-// tests restore them.
+// The API client's cross-cutting auth routing, observed via setAuthRouting.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -25,8 +19,7 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
-// installRouting swaps in observable handlers; restore() puts the previous
-// ones back so no test leaks routing into another.
+// installRouting swaps in observable handlers; restore() puts the old ones back.
 function installRouting() {
   const onUnauthorized = vi.fn();
   const onLLMKeyRequired = vi.fn();
@@ -99,9 +92,7 @@ describe("auth routing", () => {
     }
   });
 
-  // A user with nothing connected is routed to Connections. The
-  // server answers the same shape it uses for a missing LLM key, so the client
-  // routes it the same way — to the page that fixes it, not to an error toast.
+  // No sources connected routes to Connections, like a missing key routes to settings.
   it("routes a 409 no_sources_connected to connections", async () => {
     vi.stubGlobal(
       "fetch",

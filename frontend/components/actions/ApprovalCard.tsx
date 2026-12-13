@@ -1,19 +1,7 @@
 "use client";
 
-// The approval card: the one place a human stands between the agent and a write.
-//
-// Three decisions are offered, and the middle one is the interesting one:
-// approve, approve after editing, or decline with a reason. Editing matters
-// because the common case is not "this is wrong" but "this is nearly right" —
-// the agent found the facts and drafted the wording, and a person adjusts a
-// sentence. Forcing that into reject-and-retry would waste the investigation
-// and, worse, train the person to approve things they would have changed.
-//
-// Only the long-form text is editable. Recipients, issue keys and statuses are
-// shown but fixed: they were validated against the live system when the proposal
-// was made, and a hand-edited recipient list has never been through that check.
-// Something structurally wrong is better declined with a reason, which the agent
-// is told and can act on.
+// The approval card: approve, edit then approve, or decline with a reason.
+// Only long-form text is editable; structural fields were validated at proposal time.
 
 import { useState } from "react";
 
@@ -33,8 +21,7 @@ export function ApprovalCard({
   onDecided,
 }: {
   action: AgentAction;
-  // Called after a decision lands, so the owner can refetch the actions and
-  // reopen the run's event stream.
+  // Called after a decision so the owner can refetch and reopen the stream.
   onDecided: () => void;
 }) {
   const body = bodyField(action.action);
@@ -53,11 +40,7 @@ export function ApprovalCard({
     setBusy("approve");
     setError(null);
     try {
-      // Only send a payload when something actually changed. An unedited
-      // approval sends nothing, so the backend approves the stored proposal
-      // byte for byte — a round trip through a JSON serializer is how a payload
-      // gets subtly altered by accident, and the row records whether a person
-      // edited it.
+      // Send a payload only if edited, so the stored proposal executes byte for byte.
       await approveAction(
         action.id,
         edited && body ? { ...proposed, [body.key]: draft } : undefined,
@@ -109,8 +92,7 @@ export function ApprovalCard({
       </p>
 
       <div className="mt-4">
-        {/* The payload in full. When there is an editable body it is rendered
-            below as a textarea instead, so the same text never appears twice. */}
+        {/* The editable body is shown below as a textarea, not here. */}
         <PayloadFields
           action={action.action}
           payload={body ? { ...proposed, [body.key]: "" } : proposed}
@@ -169,9 +151,7 @@ export function ApprovalCard({
         </div>
       )}
 
-      {/* role="alert" so the validation message ("Say why…") is announced:
-          without it a screen-reader user clicking Confirm decline on an empty
-          reason gets no feedback at all — the button simply appears inert. */}
+      {/* role="alert" so screen readers announce the validation message. */}
       {error && (
         <p
           id={`error-${action.id}`}

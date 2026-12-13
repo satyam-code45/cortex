@@ -1,17 +1,7 @@
 "use client";
 
-// Markdown rendering for assistant answers, with [n] markers as citation
-// chips.
-//
-// Chips have to live inside markdown structure — a marker sits mid-paragraph,
-// inside list items, next to bold text — so the answer cannot be split around
-// them and rendered piecewise. Instead, lib/citations.ts rewrites every
-// resolvable marker to a link on a reserved fragment (`[n](#cite-n)`), and the
-// link renderer here swaps those for CitationChip. Markers that do not resolve
-// are left untouched and render as the literal text the model wrote.
-//
-// All marker recognition lives in lib/citations.ts — the tested module — so
-// this component holds no regex of its own to drift.
+// Markdown for assistant answers. lib/citations.ts rewrites resolvable markers
+// to `#cite-n` links, which the link renderer swaps for CitationChip.
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";

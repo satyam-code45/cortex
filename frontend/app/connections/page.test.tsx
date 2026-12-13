@@ -1,10 +1,4 @@
-// The connections page states: demo mode with
-// nothing connected, connected cards showing identity, an errored connection
-// offering reconnect, the demo-workspace toggle, and paste-form validation
-// errors surfacing inline (the 422 carries the provider's own reason).
-//
-// The API module is mocked (the network contract is tested in Go);
-// ApiRequestError stays real so the page's instanceof checks run.
+// Connections page states. The API is mocked; ApiRequestError stays real for instanceof checks.
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -41,9 +35,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
-// demoInfo is a fresh user on a deployment that offers a demo workspace:
-// nothing connected, so nothing is searched until they connect a source or opt
-// into the demo.
+// demoInfo: a fresh user on a deployment with a demo workspace.
 const demoInfo = (): ConnectionsInfo => ({
   mode: "none",
   demo_available: true,
@@ -138,16 +130,12 @@ describe("ConnectionsPage states", () => {
     api.getConnections.mockResolvedValue(demoInfo());
     render(<ConnectionsPage />);
 
-    // A fresh account searches nothing until it connects a source. It used to
-    // land in demo mode, which quietly made the deployment owner's real Jira
-    // and mailbox the default identity of every new account.
+    // A fresh account must not default to the demo (the owner's real data).
     expect(
       await screen.findByText(/No sources connected yet/),
     ).toBeInTheDocument();
-    // The demo is offered, not inherited — and only because this fixture's
-    // deployment has one.
+    // The demo is offered, not inherited.
     expect(screen.getByLabelText(/Use demo workspace/)).toBeInTheDocument();
-    // The three cards.
     expect(screen.getByRole("heading", { name: "Jira" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Notion" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Gmail" })).toBeInTheDocument();
@@ -155,7 +143,6 @@ describe("ConnectionsPage states", () => {
     expect(
       screen.getByRole("button", { name: "Connect Gmail" }),
     ).toBeInTheDocument();
-    // The help link points at Atlassian's token page.
     expect(screen.getByRole("link", { name: /id.atlassian.com/ })).toHaveAttribute(
       "href",
       expect.stringContaining("id.atlassian.com"),
@@ -184,9 +171,7 @@ describe("ConnectionsPage states", () => {
     await waitFor(() =>
       expect(api.deleteConnection).toHaveBeenCalledWith("jira"),
     );
-    // Disconnecting the last source returns the account to having nothing
-    // connected — not to the demo workspace, which is now only ever entered on
-    // purpose.
+    // Disconnecting the last source must not fall back to the demo.
     expect(
       await screen.findByText(/No sources connected yet/),
     ).toBeInTheDocument();
@@ -203,13 +188,11 @@ describe("ConnectionsPage states", () => {
     expect(
       screen.getByRole("button", { name: "Reconnect Gmail" }),
     ).toBeInTheDocument();
-    // An errored connection still counts as a connection: the page stays in
-    // user mode, never a silent demo swap.
+    // An errored connection still counts: no silent demo swap.
     expect(screen.getByText(/your connected sources/)).toBeInTheDocument();
   });
 
-  // A deployment with no demo workspace must not advertise a mode it
-  // cannot enter. The card is the only way in, so its absence is the control.
+  // No demo workspace, no demo card.
   it("offers no demo card when the deployment has no demo workspace", async () => {
     api.getConnections.mockResolvedValue({
       ...demoInfo(),
@@ -222,16 +205,13 @@ describe("ConnectionsPage states", () => {
       await screen.findByText(/No sources connected yet/),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText(/Use demo workspace/)).toBeNull();
-    // ...and the copy does not dangle a demo that does not exist.
     expect(screen.queryByText(/try the demo workspace/i)).toBeNull();
-    // The three connect cards are still the whole point of the page.
     expect(screen.getByRole("heading", { name: "Jira" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Notion" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Gmail" })).toBeInTheDocument();
   });
 
-  // The same user on a deployment that DOES have one is offered it, and told
-  // whose data it is: read-only, and the project owner's.
+  // With a demo workspace it is offered and labelled as the owner's read-only data.
   it("offers the demo card, named and read-only, when the deployment has one", async () => {
     api.getConnections.mockResolvedValue({
       ...demoInfo(),
@@ -244,13 +224,10 @@ describe("ConnectionsPage states", () => {
     expect(
       await screen.findByLabelText(/Use demo workspace/),
     ).not.toBeChecked();
-    // The card says plainly what the demo is: read-only, and only the sources
-    // the deployment actually offers.
     expect(screen.getByText(/read-only: jira, notion/)).toBeInTheDocument();
   });
 
-  // A user who connected a source on a demo-less deployment is not offered the
-  // toggle either: the card is gated on the deployment, not on the user.
+  // The toggle is gated on the deployment, not the user.
   it("offers no demo card to a connected user when there is no demo workspace", async () => {
     api.getConnections.mockResolvedValue({
       ...jiraConnectedInfo(),
@@ -335,7 +312,6 @@ describe("ConnectionsPage paste forms", () => {
         "Basic auth with password is not allowed on this instance.",
       ),
     ).toBeInTheDocument();
-    // Nothing pretends to be connected.
     expect(screen.queryByText("Connected")).toBeNull();
   });
 
@@ -396,9 +372,7 @@ describe("ConnectionsPage paste forms", () => {
 describe("ConnectionsPage Gmail callback banner", () => {
   it("shows the success banner after ?connected=gmail", async () => {
     searchParams.value = "connected=gmail";
-    // After a successful callback the API reports gmail connected — the
-    // banner is gated on that live state, so a disconnect on the same page
-    // cannot leave a stale "connected" banner contradicting the card.
+    // The banner is gated on live state, so it can't contradict the card.
     api.getConnections.mockResolvedValue(gmailConnectedInfo());
     render(<ConnectionsPage />);
     expect(await screen.findByText("Gmail connected.")).toBeInTheDocument();
@@ -422,8 +396,7 @@ describe("ConnectionsPage Gmail callback banner", () => {
   });
 });
 
-// oneClickInfo is a fresh user on a deployment with the Atlassian and Notion
-// OAuth apps configured.
+// oneClickInfo: Atlassian and Notion OAuth apps configured.
 const oneClickInfo = (): ConnectionsInfo => ({
   ...demoInfo(),
   one_click: { jira: true, notion: true, gmail: true },
@@ -439,8 +412,7 @@ describe("ConnectionsPage one-click Jira and Notion", () => {
     const notion = screen.getByRole("button", { name: "Connect Notion" });
     expect(jira).toBeInTheDocument();
     expect(notion).toBeInTheDocument();
-    // The paste forms are still there for anyone who wants them, but folded:
-    // the fields are not visible until the disclosure is opened.
+    // Paste forms are folded behind a disclosure.
     expect(screen.getByText("Use an API token instead")).toBeInTheDocument();
     expect(screen.getByText("Use an integration token instead")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("https://your-site.atlassian.net")).not.toBeVisible();

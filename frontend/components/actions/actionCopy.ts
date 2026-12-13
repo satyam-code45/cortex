@@ -1,12 +1,5 @@
-// Turning an action payload into words a person can judge.
-//
-// The whole approval gate rests on one thing: that the person clicking approve
-// understood what would happen. So nothing here summarizes a payload in place of
-// showing it — the fields are always rendered in full alongside this copy. What
-// these helpers produce is the consequence sentence, which is the part a summary
-// genuinely helps with: "sends an email from you@example.com to 3 people" is
-// something you can check at a glance, in a way that a rendered field list is
-// not.
+// Copy for approval cards. This never replaces the payload, which is always
+// rendered in full; it adds a glanceable consequence sentence.
 
 import type {
   ActionSource,
@@ -57,11 +50,8 @@ export function actionLabel(action: string): string {
   }
 }
 
-// consequence is the sentence above the approve button.
-//
-// It names the irreversible part, in the second person, with the real numbers
-// in it. "Approve action" tells a person nothing; "This will send an email from
-// you@example.com to 3 recipients" is a thing they can agree or disagree with.
+// consequence is the sentence above the approve button: the irreversible part,
+// in the second person, with real numbers.
 export function consequence(action: string, payload: unknown): string {
   switch (action) {
     case "gmail.send": {
@@ -128,14 +118,8 @@ export function changedFields(payload: UpdateIssuePayload): string[] {
   return names.length > 0 ? names : ["nothing"];
 }
 
-// bodyField names the payload key holding the long-form text a person is most
-// likely to want to edit before approving, and null when there is none.
-//
-// Only one field per action is editable, deliberately. Editing a recipient list
-// or an issue key in a textarea is how a careful review turns into a
-// malformed payload; the wording is the part a human actually improves, and
-// anything structural is better rejected with a reason so the agent proposes it
-// properly.
+// bodyField names the one editable long-form text key, or null. Structural
+// fields stay fixed; reject with a reason instead.
 export function bodyField(action: string): { key: string; label: string } | null {
   switch (action) {
     case "gmail.send":
@@ -189,8 +173,7 @@ export function statusVariant(
   }
 }
 
-// resultLink pulls a URL out of an executed action's result, so the audit view
-// can link to the thing that was created.
+// resultLink pulls a URL out of an executed action's result.
 export function resultLink(action: AgentAction): string | null {
   const url = action.result?.detail?.["url"];
   return typeof url === "string" && url.startsWith("http") ? url : null;

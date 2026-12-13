@@ -1,8 +1,6 @@
 "use client";
 
-// AppShell owns the session for the whole app: one /api/auth/me probe, shared
-// down through context so pages don't re-fetch identity on every navigation.
-// It lives in the root layout, which stays a server component.
+// AppShell owns the session: one /api/auth/me probe shared through context.
 
 import { createContext, useContext, useEffect, useState } from "react";
 
@@ -24,16 +22,8 @@ export function useAuthContext(): AuthState {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
 
-  // Whether this deployment has an indexed corpus decides whether the Sources
-  // nav entry is shown. That is the capability the page needs — not whether a
-  // demo workspace exists, which is a weaker condition: a demo configured
-  // without the server's OpenAI key has no index, and a Sources tab there leads
-  // to an empty list whose Refresh answers 503.
-  //
-  // undefined until the probe lands, and the entry is added only on a positive
-  // answer. Defaulting to true instead would show the tab on every load of a
-  // deployment that has no index and then take it away — and a tab vanishing
-  // under the cursor is worse than one that arrives a moment late.
+  // Whether there is an indexed corpus (gates the Sources nav entry). undefined
+  // until probed, so the tab never appears and then vanishes.
   const [indexingAvailable, setIndexingAvailable] = useState<boolean | undefined>(undefined);
   useEffect(() => {
     if (!auth.me) return;
@@ -43,8 +33,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (!cancelled) setIndexingAvailable(info.indexing_available);
       })
       .catch(() => {
-        // Leave it unknown: a failed probe is not evidence either way, and the
-        // nav stays as it is rather than flickering on a transient error.
+        // Leave it unknown on failure rather than flicker.
       });
     return () => {
       cancelled = true;

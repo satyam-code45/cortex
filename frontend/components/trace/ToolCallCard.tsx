@@ -20,9 +20,7 @@ export interface ToolCallView {
   cacheHit?: boolean;
 }
 
-// compactArgs renders tool arguments on one line, capped: the trace panel is a
-// feed, not an inspector, and the full arguments stay available in the trace
-// API for anyone digging.
+// compactArgs renders tool arguments on one capped line.
 function compactArgs(args: unknown): string {
   let text: string;
   try {

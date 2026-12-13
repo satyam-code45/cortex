@@ -1,9 +1,6 @@
 "use client";
 
-// The empty chat screen's "where you stand": the API key step while it is
-// missing, then one row per tool saying whether it is connected, with the
-// button that connects it right there. Right after signing in this is the
-// whole onboarding; later it is a glance at what Cortex can see.
+// Empty chat screen setup: the API key step, then a connect row per tool.
 
 import Link from "next/link";
 import { Check, KeyRound } from "lucide-react";
@@ -24,8 +21,7 @@ function who(identity?: Record<string, string>): string {
   return v.replace(/^https?:\/\//, "");
 }
 
-// A one-click button goes straight to the provider; without one (Jira or
-// Notion on a deployment with no OAuth app) the token form lives on Connections.
+// Without a one-click OAuth app, the token form lives on Connections.
 function connectHref(source: SourceName, info: ConnectionsInfo): string {
   if (source === "gmail") return gmailConnectUrl();
   return info.one_click?.[source] ? oauthConnectUrl(source) : "/connections";

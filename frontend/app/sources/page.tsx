@@ -1,8 +1,6 @@
 "use client";
 
-// Sources: every indexed Jira issue, Notion page and Gmail message in one
-// list. It reads our documents table (15-minute-fresh local copy), never the
-// live APIs — the honest "last refreshed" stamp is the trade's other half.
+// Every indexed document, read from the local copy (not live APIs).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -17,8 +15,7 @@ import { Input } from "@/components/ui/input";
 import { ApiRequestError, listDocuments, refreshDocuments } from "@/lib/api";
 import type { DocumentsResponse, SourceName } from "@/lib/types";
 
-// searchDebounceMs delays the query until typing pauses; every keystroke as a
-// request would mostly cancel itself.
+// searchDebounceMs delays the query until typing pauses.
 const searchDebounceMs = 300;
 
 export default function SourcesPage() {
@@ -32,8 +29,7 @@ export default function SourcesPage() {
   const [cooldownSeconds, setCooldownSeconds] = useState<number | null>(null);
   const [refreshNote, setRefreshNote] = useState<string | null>(null);
 
-  // The latest request wins: a slow response for a stale query must not
-  // overwrite the current one's results.
+  // Latest request wins over slow stale responses.
   const requestSeq = useRef(0);
   const load = useCallback((src: SourceName | null, q: string) => {
     const seq = ++requestSeq.current;

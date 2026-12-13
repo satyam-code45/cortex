@@ -1,8 +1,6 @@
 "use client";
 
-// A citation marker rendered as a clickable chip. The popover shows where the
-// claim came from — source icon, title, snippet — and links out to the real
-// Jira issue / Notion page / Gmail message.
+// A citation chip whose popover shows the source and links out to it.
 
 import { ArrowUpRight, BookOpen, FileText, Mail, SquareKanban } from "lucide-react";
 
@@ -33,10 +31,8 @@ export function CitationChip({
   evidence: TraceEvidence;
 }) {
   const Icon = sourceIcons[evidence.source] ?? BookOpen;
-  // This anchor is the one link that bypasses react-markdown's URL sanitizer,
-  // and the URL ultimately comes from tool evidence — attacker-adjacent data.
-  // Today every source builds it server-side, but nothing on the path checks
-  // the scheme, so a stored javascript: URL would become one-click XSS here.
+  // Bypasses react-markdown's sanitizer and the URL comes from tool evidence,
+  // so check the scheme here to block javascript: XSS.
   const safeURL =
     evidence.url && /^https?:\/\//i.test(evidence.url) ? evidence.url : null;
 

@@ -1,9 +1,7 @@
 "use client";
 
-// useAuth loads the signed-in identity once per mount. A 401 is not handled
-// here: /api/auth/me is exempt from the client's global 401 routing (it is the
-// probe the login page itself makes), so this hook does its own redirect —
-// every page that uses it requires a session.
+// useAuth loads the signed-in identity once per mount. /api/auth/me is exempt
+// from global 401 routing, so this hook redirects itself.
 
 import { isPublicPath } from "./publicPaths";
 import { useCallback, useEffect, useState } from "react";
@@ -12,11 +10,10 @@ import { ApiRequestError, getMe } from "./api";
 import type { Me } from "./types";
 
 export interface AuthState {
-  // null while loading or when signed out (the redirect is already underway).
+  // null while loading or signed out.
   me: Me | null;
   loading: boolean;
-  // refresh re-fetches after something identity-adjacent changes (a key was
-  // added or deleted, say — has_llm_key gates the chat input).
+  // refresh re-fetches, e.g. after the LLM key changes.
   refresh: () => void;
 }
 

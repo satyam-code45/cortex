@@ -1,6 +1,4 @@
-// The refresh countdown renders from the server's
-// retry_after_seconds. The server owns the cooldown; the component
-// only displays and ticks the figure it was handed — it never computes one.
+// The countdown ticks the server's retry_after_seconds; it never computes its own.
 
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";

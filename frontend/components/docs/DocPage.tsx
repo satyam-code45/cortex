@@ -1,7 +1,4 @@
-// The shell for the public reading pages (guide, privacy, terms): the landing
-// header, a narrow column of prose, an optional table of contents, and a
-// footer that links the three together. Server-rendered; nothing here needs a
-// session.
+// Shell for the public reading pages (guide, privacy, terms). No session needed.
 
 import Link from "next/link";
 

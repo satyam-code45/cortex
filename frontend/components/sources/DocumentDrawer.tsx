@@ -1,8 +1,6 @@
 "use client";
 
-// The detail drawer: full content of one document plus the "Open in …" link
-// back to the live source. A fixed right-side panel rather than a modal — the
-// listing stays visible and clickable behind it.
+// Document detail drawer: a side panel, not a modal, so the list stays usable.
 
 import { useEffect, useState } from "react";
 
@@ -27,9 +25,7 @@ export function DocumentDrawer({
   documentId: string;
   onClose: () => void;
 }) {
-  // State keyed by the document it belongs to and reset during render when
-  // the key changes (the React "adjust state when props change" pattern), so
-  // the effect never writes state synchronously.
+  // Keyed by document and reset during render, not in an effect.
   const [state, setState] = useState<{
     id: string;
     doc: DocumentDetail | null;
