@@ -1,7 +1,5 @@
-// Package repohygiene checks properties of the repository tree itself rather
-// than of any Go package: the public tree must not reference the private
-// planning workspace it was built from, and the public-facing artifacts
-// (license, README anchors, demo script) must be present.
+// Package repohygiene checks the repository tree itself: no references to the
+// private planning workspace, and the public artifacts are present.
 package repohygiene
 
 import (
@@ -13,29 +11,16 @@ import (
 	"testing"
 )
 
-// privatePatterns are the extended regexes that must never match a file.
-//
-// Each pattern string is split mid-word so that this file, once tracked, can
-// never match its own patterns — the check stays self-enforcing without having
-// to exempt itself, and an exempt file in a test whose whole point is "nothing
-// is exempt" would be a hole.
-//
-// The day-number pattern is deliberately broader than the leak it hunts: it
-// also fires on ordinary prose that happens to number a day, in a future doc or
-// seeded fixture. That trade is intentional — a false positive costs one
-// reworded sentence, a missed leak ships the private plan — so the failure
-// message says what to do about it. (This very comment tripped it while being
-// written, which is the check working.)
+// privatePatterns are extended regexes that must never match a file. Each is
+// split mid-word so this file never matches itself. The day-number pattern is
+// deliberately broad: a false positive costs a reworded sentence.
 var privatePatterns = []struct {
 	name    string
 	pattern string
 }{
 	{
 		name: "internal requirement and test ids",
-		// The suffix class allows a letter, not just a digit: the ids that
-		// actually leaked were review findings numbered per day with a letter
-		// (a bug id, a follow-up test id), and a digit-only class walked past
-		// every one of them.
+		// Suffix allows a letter: leaked ids carried letter suffixes.
 		pattern: "RE" + "Q-[0-9]+\\.[0-9A-Za-z]|TE" + "ST-[0-9]+\\.[0-9A-Za-z]" +
 			"|BU" + "G-[0-9]+\\.[0-9A-Za-z]|EV" + "AL-[0-9]+\\.[0-9A-Za-z]",
 	},
@@ -57,16 +42,9 @@ var privatePatterns = []struct {
 	},
 }
 
-// TestWorkingTreeHasNoPrivatePlanningReferences enforces the privacy scrub as
-// an invariant: nothing that can reach a commit carries an identifier pointing
-// at the local-only planning workspace.
-//
-// --untracked matters more than it looks. Without it git grep searches only
-// files already in the index, so a file added by the very change under review
-// is invisible and the check passes vacuously for exactly the content most
-// likely to leak. With it, files that are merely new are searched too, while
-// ignored files — the planning workspace itself, .env, the cached OAuth token —
-// stay excluded, because --untracked honours .gitignore and .git/info/exclude.
+// TestWorkingTreeHasNoPrivatePlanningReferences checks nothing committable
+// points at the planning workspace. --untracked covers new files while still
+// honouring .gitignore.
 func TestWorkingTreeHasNoPrivatePlanningReferences(t *testing.T) {
 	root := repoRoot(t)
 
@@ -93,15 +71,8 @@ func TestWorkingTreeHasNoPrivatePlanningReferences(t *testing.T) {
 	}
 }
 
-// TestPublicRepoArtifactsExist pins the durable structural facts of the public
-// repo: an MIT license, a README carrying the architecture diagram and the
-// trace-panel image slot, and the demo script.
-//
-// Scope worth being explicit about: the README row asserts the image is
-// REFERENCED, not that the image file exists. Capturing docs/trace-panel.png
-// needs a running app and a human at a screen, so it cannot be a precondition
-// of the test suite — while it is missing the README renders a broken image on
-// GitHub, and only a human can close that.
+// TestPublicRepoArtifactsExist checks the license, README anchors and demo
+// script, and that the README references its screenshot.
 func TestPublicRepoArtifactsExist(t *testing.T) {
 	root := repoRoot(t)
 
@@ -110,7 +81,7 @@ func TestPublicRepoArtifactsExist(t *testing.T) {
 		mustContain []string
 	}{
 		{path: "LICENSE", mustContain: []string{"MIT License"}},
-		{path: "README.md", mustContain: []string{"```mermaid", "docs/trace-panel.png"}},
+		{path: "README.md", mustContain: []string{"```mermaid", "docs/screenshot.jpg"}},
 		{path: filepath.Join("docs", "demo.md"), mustContain: nil},
 	}
 
@@ -132,13 +103,8 @@ func TestPublicRepoArtifactsExist(t *testing.T) {
 	}
 }
 
-// repoRoot locates this repository's root, skipping when the test runs outside
-// a git worktree (for example from an exported source archive).
-//
-// The root is resolved from this package's own directory and cross-checked
-// against a file only this repository has: if cortex is ever vendored inside an
-// enclosing repository, `git rev-parse` would otherwise report the outer tree
-// and the grep would fail naming foreign files.
+// repoRoot locates the repo root, skipping outside a git worktree. It is
+// cross-checked against a marker file in case cortex is vendored in another repo.
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {

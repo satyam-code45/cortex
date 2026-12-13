@@ -31,16 +31,6 @@ Three questions of increasing difficulty against the seeded corpus (fictional co
 
 **Encore, if asked "what if it doesn't know?":** ask *"What budget has been allocated to Project Atlas for Q3 2026?"* — the corpus contains no budget figures, and the agent says so instead of inventing a number.
 
-## Recording checklist (2–3 min screen capture)
-
-1. Start on `/login`, sign in with Google. (~10s)
-2. Flash `/sources` — the indexed corpus with counts per source. (~10s)
-3. Question 1 on `/` — let the trace panel run, read out the answer. (~40s)
-4. Question 3 — the main event. Narrate the source pivots as they stream; end on the citations. (~60–80s)
-5. Click a citation, show the evidence. Click the earlier answer, show the replayed trace. (~20s)
-
-Save the capture as the primary pitch artifact; take the trace-panel screenshot for the README (`docs/trace-panel.png`) from question 3's live run.
-
 ## Fresh-clone checklist
 
 Executed literally on a clean checkout, following only the README. Target: working browser demo in under 15 minutes with credentials in hand.
