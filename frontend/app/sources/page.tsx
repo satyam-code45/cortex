@@ -90,7 +90,7 @@ export default function SourcesPage() {
           description={
             total === null
               ? "Everything Cortex has indexed from your workspace."
-              : `${total} ${total === 1 ? "document" : "documents"} indexed from Jira, Notion and Gmail. The agent searches these alongside its live tools.`
+              : `${total} ${total === 1 ? "document" : "documents"} from the demo workspace's Jira, Notion and Gmail. Tools you connect are read live, not listed here.`
           }
           actions={
             <RefreshButton
