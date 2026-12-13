@@ -11,26 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, created_at, name, avatar_url, google_sub, use_demo_workspace FROM users WHERE email = $1
-`
-
-// The Claude Code runner acts for one account, named by email in its config.
-func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByEmail, email)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.CreatedAt,
-		&i.Name,
-		&i.AvatarUrl,
-		&i.GoogleSub,
-		&i.UseDemoWorkspace,
-	)
-	return i, err
-}
-
 const getUserPasswordByEmail = `-- name: GetUserPasswordByEmail :one
 SELECT u.id, p.hash AS password_hash
 FROM users u LEFT JOIN user_passwords p ON p.user_id = u.id
@@ -81,8 +61,7 @@ type UpsertGoogleUserParams struct {
 	AvatarUrl *string `json:"avatar_url"`
 }
 
-// Conflict on email, not google_sub: a pre-existing row (the dev user, say)
-// gains its Google identity on first login instead of duplicating the account.
+// Conflict on email so an existing account gains its Google identity, not a duplicate.
 func (q *Queries) UpsertGoogleUser(ctx context.Context, arg UpsertGoogleUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, upsertGoogleUser,
 		arg.Email,
@@ -110,7 +89,7 @@ ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
 RETURNING id, email, created_at, name, avatar_url, google_sub, use_demo_workspace
 `
 
-// Idempotent by email: returns the existing row when the user already exists.
+// Idempotent by email.
 func (q *Queries) UpsertUser(ctx context.Context, email string) (User, error) {
 	row := q.db.QueryRow(ctx, upsertUser, email)
 	var i User

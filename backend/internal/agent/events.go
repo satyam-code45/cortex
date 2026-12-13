@@ -13,42 +13,22 @@ import (
 	"cortex/internal/store"
 )
 
-// The run_events transcript.
-//
-// run_events is an append-only log with a gap-free `seq` per run, and it is the
-// system's only durable record of *how* an answer was reached. Two later
-// features are built directly on it, which is why its completeness is a hard
-// requirement rather than a nice-to-have:
-//
-//   - The trace panel streams these rows to the browser as they land.
-//   - Pause/resume and human-in-the-loop approval gates reconstruct the
-//     model's message transcript from them and continue the loop from there.
-//
-// The second is the demanding one. It means every event that contributed to the
-// conversation the model saw has to carry enough to rebuild that turn exactly:
-// full tool arguments, the observation text as the model received it, and the
-// assistant's own tool-call requests. ReconstructTranscript below is that
-// rebuild, and it is production code — not a test helper — because resuming a
-// run is the same operation as replaying one.
+// run_events is an append-only log with a gap-free seq per run. The trace panel
+// streams it, and pause/resume rebuilds the model's transcript from it, so every
+// event the model saw must carry enough to replay that turn exactly.
 const (
-	// EventRunStarted opens a run. Payload carries the query, the system prompt,
-	// and the conversation history the loop began from.
+	// EventRunStarted opens a run with the query, system prompt and history.
 	EventRunStarted = "run_started"
-	// EventLLMCall records one generation: the request shape and the response,
-	// including any tool calls the model asked for.
+	// EventLLMCall records one generation, including any tool calls requested.
 	EventLLMCall = "llm_call"
 	// EventToolCallStarted records a tool invocation with its full arguments.
 	EventToolCallStarted = "tool_call_started"
 	// EventToolCallFinished records the observation handed back to the model.
 	EventToolCallFinished = "tool_call_finished"
-	// EventContextCompaction records the context guard rewriting old tool
-	// observations into summaries. The payload carries the FULL replacement
-	// text per tool_call_id, so replay is a verbatim substitution — nothing
-	// is re-derived, and the fencing format can evolve without breaking the
-	// replay of old runs.
+	// EventContextCompaction records old observations rewritten into summaries.
+	// It stores the full replacement text so replay is a verbatim substitution.
 	EventContextCompaction = "context_compaction"
-	// EventCitations records the outcome of the citation pass: which markers
-	// survived, what they point at, and how many the validator dropped.
+	// EventCitations records the citation pass: surviving markers and drop count.
 	EventCitations = "citations"
 	// EventAnswer records the final answer text.
 	EventAnswer = "answer"
@@ -57,64 +37,41 @@ const (
 	// EventRunFailed closes a failed run.
 	EventRunFailed = "run_failed"
 
-	// EventActionProposed records a write the agent wants performed, with the
-	// complete payload it proposed. Observability, not conversation: the
-	// observation the model actually saw is in the accompanying
-	// tool_call_finished event, and it is that text a replay feeds back.
+	// EventActionProposed records a proposed write with its full payload. Not
+	// replayed: the model's view of it is the tool_call_finished observation.
 	EventActionProposed = "action_proposed"
-	// EventRunPaused records the loop stopping to wait for a human. It closes
-	// the event stream — nothing further will happen on this run until somebody
-	// decides — so the browser keeps the approval cards on screen and reopens
-	// the stream after it posts a decision.
+	// EventRunPaused records the loop waiting for a human. It closes the event
+	// stream; the browser reopens it after posting a decision.
 	EventRunPaused = "run_paused"
-	// EventActionDecided records a human's approve or reject, with who decided
-	// and when. This is the audit half of the gate: the row carries the same
-	// facts, and the event puts them in the run's own timeline.
+	// EventActionDecided records a human's approve or reject, with who and when.
 	EventActionDecided = "action_decided"
-	// EventActionExecuted records a write that landed, with what the upstream
-	// system returned.
+	// EventActionExecuted records a write that landed and the upstream result.
 	EventActionExecuted = "action_executed"
-	// EventActionFailed records a write that was attempted and failed. Distinct
-	// from a rejection: somebody approved this one, and it did not happen.
+	// EventActionFailed records an approved write that failed.
 	EventActionFailed = "action_failed"
-	// EventRunResumed records the loop picking back up after every proposal was
-	// decided, and carries the decisions being fed back to the model.
+	// EventRunResumed records the loop restarting after all proposals were decided.
 	EventRunResumed = "run_resumed"
-	// EventDelegateProgress records one step of a Claude Code delegation while
-	// it executes. Its own type so replay and trace totals never mistake those
-	// steps for the agent's own tool calls.
-	EventDelegateProgress = "delegate_progress"
 )
 
 // LLM call purposes recorded on llm_calls.purpose and in llm_call events.
 const (
 	// PurposeAgentLoop is a normal reasoning turn inside the loop.
 	PurposeAgentLoop = "agent_loop"
-	// PurposeToolOutputSummary is the utility-model call that compresses an
-	// oversized tool result.
+	// PurposeToolOutputSummary compresses an oversized tool result.
 	PurposeToolOutputSummary = "tool_output_summary"
-	// PurposeContextCompaction is the utility-model call that summarizes one
-	// old observation when the transcript nears the context token budget.
+	// PurposeContextCompaction summarizes one old observation near the token budget.
 	PurposeContextCompaction = "context_compaction_summary"
 	// PurposeFinalAnswer is the forced answer after the iteration cap is hit.
 	PurposeFinalAnswer = "final_answer"
 
-	// PurposeResume is the first call after a run was paused for a human
-	// decision on a proposed write.
-	//
-	// It has its own value because it must not be mistaken for a completeness
-	// check. Both open with an injected turn, so inferring the purpose from
-	// "is there something injected" labelled every resumed run's first call a
-	// completeness check — which made the trace wrong and, worse, made
-	// replayProgress believe the check had already happened, so a run that
-	// paused twice would accept its first draft unreviewed.
+	// PurposeResume is the first call after a pause for a human decision. It is
+	// distinct from PurposeCompletenessCheck (both open with an injected turn) so
+	// replayProgress does not think the completeness check already ran.
 	PurposeResume = "resume"
-	// PurposeCompletenessCheck is the one call per run that re-reads the model's
-	// own draft answer against the question before it is accepted.
+	// PurposeCompletenessCheck re-reads the draft answer against the question once per run.
 	PurposeCompletenessCheck = "completeness_check"
 
-	// PurposeAnswerCitations is the structured call that attaches evidence
-	// markers to the accepted answer.
+	// PurposeAnswerCitations attaches evidence markers to the accepted answer.
 	PurposeAnswerCitations = "answer_citations"
 )
 
@@ -130,11 +87,8 @@ type runStartedPayload struct {
 	History        []eventMessage `json:"history"`
 }
 
-// sourcesPayload records which workspace the run's tools reached — the demo
-// workspace or the owner's connected sources — so a trace is honest about
-// what it searched. Events written before per-user connections existed
-// unmarshal it to the zero value, which readers treat as "recorded before
-// sources were tracked".
+// sourcesPayload records which workspace the run searched (demo or the owner's
+// connected sources). Older events decode to the zero value, meaning "not recorded".
 type sourcesPayload struct {
 	Mode      string   `json:"mode"`
 	Connected []string `json:"connected"`
@@ -155,13 +109,8 @@ type llmCallPayload struct {
 	Purpose   string `json:"purpose"`
 	Model     string `json:"model"`
 	Iteration int    `json:"iteration"`
-	// InjectedMessages are turns the loop itself added to the transcript
-	// immediately before this call, rather than turns produced by the model or by
-	// a tool. Today that is the forced-answer instruction at the iteration cap.
-	//
-	// They have to be recorded or the transcript cannot be rebuilt: a replay of a
-	// capped run would omit the very instruction that produced its answer, and
-	// a resume would continue from a conversation that never happened.
+	// InjectedMessages are turns the loop itself added just before this call
+	// (e.g. the forced-answer instruction). Required to rebuild the transcript.
 	InjectedMessages []eventMessage  `json:"injected_messages,omitempty"`
 	MessageCount     int             `json:"message_count"`
 	Text             string          `json:"text"`
@@ -177,24 +126,19 @@ type toolCallStartedPayload struct {
 	ToolCallID string          `json:"tool_call_id"`
 	Tool       string          `json:"tool"`
 	Arguments  json.RawMessage `json:"arguments"`
-	// CanonicalArguments is the dedupe key, kept so a replay can tell a cache
-	// hit from a fresh execution without recomputing it.
+	// CanonicalArguments is the dedupe key.
 	CanonicalArguments string `json:"canonical_arguments"`
 }
 
 // toolCallFinishedPayload is the payload of EventToolCallFinished.
-//
-// Observation is the exact text appended to the model's transcript — after any
-// truncation. That is what makes a replay faithful: resuming from the
-// pre-truncation content would feed the model a conversation it never had.
+// Observation is the exact post-truncation text the model saw.
 type toolCallFinishedPayload struct {
 	Iteration  int    `json:"iteration"`
 	ToolCallID string `json:"tool_call_id"`
 	Tool       string `json:"tool"`
 
 	Observation string `json:"observation"`
-	// RawContentLength is the pre-truncation size, so a trace can show what was
-	// dropped even though the transcript carries the shortened form.
+	// RawContentLength is the pre-truncation size.
 	RawContentLength int  `json:"raw_content_length"`
 	Truncated        bool `json:"truncated"`
 	Summarized       bool `json:"summarized"`
@@ -213,28 +157,22 @@ type contextCompactionPayload struct {
 	TokensBefore int `json:"tokens_before"`
 	TokensAfter  int `json:"tokens_after"`
 	Budget       int `json:"budget"`
-	// Compactions is ordered oldest-first, matching the order the live loop
-	// applied them.
+	// Compactions is oldest-first, the order the live loop applied them.
 	Compactions []compactionEntry `json:"compactions"`
 }
 
 // compactionEntry is one observation rewritten by the context guard.
 type compactionEntry struct {
 	ToolCallID string `json:"tool_call_id"`
-	// Content is the complete replacement observation, byte-identical to what
-	// now sits in the live transcript — fence and compaction marker included.
+	// Content is the full replacement, byte-identical to the live transcript.
 	Content string `json:"content"`
-	// OriginalChars is the size of the observation that was replaced, so a
-	// trace can show what compaction cost without storing the original twice
-	// (it is already in this run's tool_call_finished event).
+	// OriginalChars is the replaced observation's size (the original is in tool_call_finished).
 	OriginalChars int `json:"original_chars"`
 }
 
 // citationsPayload is the payload of EventCitations.
-//
-// Skipped is recorded rather than inferred from an empty Citations list: "the
-// run gathered no evidence" and "the citation call timed out" look identical
-// from the outside, and only one of them is a problem.
+// Skipped is explicit because "no evidence" and "citation call failed" both
+// yield an empty Citations list.
 type citationsPayload struct {
 	Citations []eventCitation `json:"citations"`
 	Dropped   int             `json:"dropped"`
@@ -274,12 +212,8 @@ type runFailedPayload struct {
 }
 
 // actionProposedPayload is the payload of EventActionProposed.
-//
-// Payload is the proposal verbatim. The approval UI renders it field by field
-// from here rather than from a summary, because a human approving a paraphrase
-// of an email has not approved the email — and because this event is the audit
-// record of what the agent asked for, which must survive any later edit to the
-// row's final payload.
+// Payload is the proposal verbatim: the approval UI renders it, and it is the
+// audit record of what the agent asked for, surviving later edits to the row.
 type actionProposedPayload struct {
 	Iteration  int             `json:"iteration"`
 	ActionID   uuid.UUID       `json:"action_id"`
@@ -294,11 +228,9 @@ type actionProposedPayload struct {
 // runPausedPayload is the payload of EventRunPaused.
 type runPausedPayload struct {
 	Iteration int `json:"iteration"`
-	// Waiting lists the actions the run is blocked on, so a client that joined
-	// the stream late knows what to render without a second request.
+	// Waiting lets a late-joining client render pending actions without a second request.
 	Waiting []pausedAction `json:"waiting"`
-	// IterationsUsed and the token totals are carried so a paused run's cost is
-	// legible before it resumes.
+	// Usage so far, so a paused run's cost is visible before it resumes.
 	IterationsUsed int `json:"iterations_used"`
 	InputTokens    int `json:"input_tokens"`
 	OutputTokens   int `json:"output_tokens"`
@@ -318,20 +250,11 @@ type actionDecidedPayload struct {
 	Action   string    `json:"action"`
 	Status   string    `json:"status"`
 	Reason   string    `json:"reason,omitempty"`
-	// DecidedBy is the deciding user's id, and DecidedAt when. Both are on the
-	// row too; they are duplicated here because the trace panel renders from
-	// events alone, and a timeline that shows a pause with no visible decision is
-	// missing the part a reader most wants.
-	//
-	// Only the action's own owner can decide it — the endpoints enforce that in
-	// SQL — so the id always resolves to the run's owner, and the UI can say
-	// "you" rather than rendering a UUID at somebody.
+	// DecidedBy/DecidedAt duplicate the row so the trace renders from events
+	// alone. Only the run's owner can decide, so the UI can show "you".
 	DecidedBy *uuid.UUID `json:"decided_by,omitempty"`
 	DecidedAt time.Time  `json:"decided_at"`
-	// Edited reports whether the approved payload differs from the proposed
-	// one. It is the single fact an auditor most wants at a glance, and
-	// computing it here means the UI never has to diff two JSON blobs to
-	// answer it.
+	// Edited reports whether the approved payload differs from the proposed one.
 	Edited bool `json:"edited"`
 }
 
@@ -351,11 +274,8 @@ type actionFailedPayload struct {
 }
 
 // runResumedPayload is the payload of EventRunResumed.
-//
-// Decisions is what the model is about to be told, recorded before the call that
-// tells it. The text itself is replayed from the following llm_call's injected
-// messages — this event is the human-readable "why did the loop start again",
-// which the trace panel shows and a replay ignores.
+// For the trace only; replay takes the decision text from the next llm_call's
+// injected messages.
 type runResumedPayload struct {
 	Iteration int              `json:"iteration"`
 	Decisions []resumeDecision `json:"decisions"`
@@ -376,16 +296,8 @@ type eventMessage struct {
 }
 
 // eventToolCall is a model tool-call request as stored in an event payload.
-//
-// Arguments is always valid JSON so the payload can be stored as jsonb and
-// queried with jsonb operators. Models do emit malformed arguments — a truncated
-// stream yields something like `{"q":` — and embedding that raw would make
-// json.Marshal of the whole payload fail, which used to take the entire run down
-// over one recoverable bad call.
-//
-// ArgumentsRaw preserves what the model literally emitted whenever it could not
-// be stored as JSON. Without it a replay would feed the model a call it never
-// made, and the transcript would stop being a faithful record of the run.
+// Arguments is always valid JSON so the payload marshals as jsonb even when the
+// model emits malformed arguments; ArgumentsRaw keeps the literal text for replay.
 type eventToolCall struct {
 	ID           string          `json:"id"`
 	Name         string          `json:"name"`
@@ -401,9 +313,7 @@ func toEventToolCall(tc llm.ToolCall) eventToolCall {
 		Name:      tc.Name,
 		Arguments: normalizeArgs(tc.Arguments),
 	}
-	// Only keep the raw form when there is something to keep. Whitespace is not
-	// valid JSON but is also not information, and storing " " would make
-	// arguments() replay " " where normalizeArgs already gives a usable {}.
+	// Whitespace-only is invalid JSON but carries nothing; normalizeArgs gives {}.
 	if strings.TrimSpace(string(tc.Arguments)) != "" && !json.Valid(tc.Arguments) {
 		out.ArgumentsRaw = string(tc.Arguments)
 	}
@@ -420,11 +330,8 @@ func (c eventToolCall) arguments() json.RawMessage {
 }
 
 // eventEvidence is an evidence item as stored in an event payload.
-//
-// Evidence lives in two places on purpose, and both are load-bearing: the
-// evidence table is what citations join against, while this copy inside the
-// tool_result payload is what makes a run replayable from run_events alone.
-// Dropping it would silently break transcript reconstruction.
+// Deliberately duplicated from the evidence table so a run replays from
+// run_events alone.
 type eventEvidence struct {
 	Source     string `json:"source"`
 	ExternalID string `json:"external_id"`
@@ -434,19 +341,9 @@ type eventEvidence struct {
 	Timestamp  string `json:"timestamp,omitempty"`
 }
 
-// appendEvent writes the next run_events row.
-//
-// The sequence number is computed inside the INSERT (see
-// db/queries/run_events.sql) rather than tracked in Go, so a resumed or retried
-// run continues the transcript instead of colliding with the unique
-// (agent_run_id, seq) constraint.
-//
-// To be precise about why this is safe, since it is easy to state wrongly: a
-// transaction does NOT make coalesce(max(seq),0)+1 atomic at READ COMMITTED —
-// two concurrent inserts for the same run would both compute N+1. What makes it
-// safe is the unique constraint, which turns that race into a loud error rather
-// than a silent gap, combined with StartAgentRun's claim ensuring only one worker
-// is driving a given run at a time.
+// appendEvent writes the next run_events row. seq is computed in the INSERT so
+// resumed runs continue it. max(seq)+1 is not atomic at READ COMMITTED; the run
+// lock plus the unique (agent_run_id, seq) constraint make a race fail loudly.
 func appendEvent(ctx context.Context, q store.Querier, runID uuid.UUID, eventType string, payload any) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -468,16 +365,8 @@ func appendEvent(ctx context.Context, q store.Querier, runID uuid.UUID, eventTyp
 }
 
 // ReconstructTranscript rebuilds the message transcript a run showed the model,
-// from its run_events rows alone.
-//
-// This is the property that makes pause/resume additive rather than a rewrite:
-// a paused run has no in-process state, so continuing it means rebuilding the
-// conversation from the log. The same function proves the log is complete —
-// if the rebuilt transcript matches the one the loop actually used, nothing
-// material went unrecorded.
-//
-// events must be ordered by seq. The system prompt is returned separately
-// because llm.Request carries it out of band rather than as a message.
+// from its run_events rows alone; resume depends on it. events must be ordered
+// by seq. The system prompt is returned separately, as llm.Request carries it.
 func ReconstructTranscript(events []store.RunEvent) (system string, messages []llm.Message, err error) {
 	for _, event := range events {
 		switch event.Type {
@@ -486,16 +375,8 @@ func ReconstructTranscript(events []store.RunEvent) (system string, messages []l
 			if err := json.Unmarshal(event.Payload, &payload); err != nil {
 				return "", nil, fmt.Errorf("decode %s payload (seq %d): %w", event.Type, event.Seq, err)
 			}
-			// A run can legitimately be claimed more than once: StartAgentRun
-			// matches 'pending' OR 'running' so that a River job retried after a
-			// worker was killed mid-investigation can pick the run back up. Each
-			// attempt appends its own run_started, and the loop starts over from
-			// the conversation history.
-			//
-			// So a new run_started supersedes everything before it. Without this
-			// reset a resumed run would rebuild as
-			// history+attempt1+history+attempt2 — a conversation the model never
-			// saw — and a resume would continue from it.
+			// A retried job re-claims the run and appends a fresh run_started,
+			// restarting from history, so each one supersedes everything before it.
 			system = payload.SystemPrompt
 			messages = messages[:0]
 			for _, m := range payload.History {
@@ -507,15 +388,11 @@ func ReconstructTranscript(events []store.RunEvent) (system string, messages []l
 			if err := json.Unmarshal(event.Payload, &payload); err != nil {
 				return "", nil, fmt.Errorf("decode %s payload (seq %d): %w", event.Type, event.Seq, err)
 			}
-			// Loop-injected turns come first: they were appended to the live
-			// transcript before this call was made.
+			// Injected turns preceded this call.
 			for _, m := range payload.InjectedMessages {
 				messages = append(messages, llm.Message{Role: llm.Role(m.Role), Content: m.Content})
 			}
-			// Beyond that, only tool-requesting turns become part of the
-			// transcript. A text-only response is the run's final answer: it is
-			// the model's last word rather than a turn the loop fed back in, so
-			// replaying it would append a message the loop never sent.
+			// A text-only response is the final answer, never fed back into the loop.
 			if len(payload.ToolCalls) == 0 {
 				continue
 			}
@@ -545,12 +422,8 @@ func ReconstructTranscript(events []store.RunEvent) (system string, messages []l
 			if err := json.Unmarshal(event.Payload, &payload); err != nil {
 				return "", nil, fmt.Errorf("decode %s payload (seq %d): %w", event.Type, event.Seq, err)
 			}
-			// Verbatim substitution by ToolCallID. The tool message always
-			// exists by now: it was appended by an earlier tool_call_finished
-			// event, and events are processed in seq order. A missing one
-			// means a corrupted log, which must fail loudly — silently
-			// skipping would hand a resumed run a transcript the model never
-			// saw.
+			// Verbatim substitution by ToolCallID. A missing tool message means a
+			// corrupted log, so fail rather than resume from a wrong transcript.
 			for _, entry := range payload.Compactions {
 				found := false
 				for i := range messages {
@@ -568,20 +441,9 @@ func ReconstructTranscript(events []store.RunEvent) (system string, messages []l
 			}
 
 		default:
-			// run_started/llm_call/tool_call_finished/context_compaction are
-			// the only events that contribute to the transcript.
-			// tool_call_started, citations, answer, run_finished and
-			// run_failed are observability, not conversation.
-			//
-			// The approval events are observability too, which is worth being
-			// explicit about because it looks like an omission. A proposal
-			// reaches the model as an ordinary tool observation, so
-			// tool_call_finished already replays it; a human's decision reaches
-			// it as an injected turn on the next llm_call, so that event already
-			// replays it. action_proposed, run_paused, action_decided,
-			// action_executed, action_failed and run_resumed are the audit and
-			// timeline record of the same facts. Replaying them here would
-			// duplicate every one of them into the transcript.
+			// Everything else is observability. Approval events are too: proposals
+			// replay via tool_call_finished and decisions via the next llm_call's
+			// injected messages.
 		}
 	}
 	return system, messages, nil

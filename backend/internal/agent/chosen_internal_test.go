@@ -34,7 +34,7 @@ func stubRegistry(t *testing.T, names ...string) *tools.Registry {
 }
 
 func TestRestrictSources(t *testing.T) {
-	demo := []string{"gmail_search", "jira_search_issues", "jira_create_issue", "notion_search", "search_knowledge_base", "delegate_to_claude_code"}
+	demo := []string{"gmail_search", "jira_search_issues", "jira_create_issue", "notion_search", "search_knowledge_base"}
 	tests := []struct {
 		name      string
 		chosen    []string
@@ -48,27 +48,26 @@ func TestRestrictSources(t *testing.T) {
 		{
 			name:      "one source drops the others and the knowledge base",
 			chosen:    []string{"jira"},
-			wantTools: []string{"delegate_to_claude_code", "jira_create_issue", "jira_search_issues"},
+			wantTools: []string{"jira_create_issue", "jira_search_issues"},
 			wantKept:  []string{"jira"},
 		},
 		{
 			name:      "two sources",
 			chosen:    []string{"gmail", "notion"},
-			wantTools: []string{"delegate_to_claude_code", "gmail_search", "notion_search"},
+			wantTools: []string{"gmail_search", "notion_search"},
 			wantKept:  []string{"gmail", "notion"},
 		},
 		{
-			name:      "a source the workspace lacks leaves nothing to search",
-			chosen:    []string{"gmail"},
-			wantTools: []string{"delegate_to_claude_code"},
-			wantErr:   ErrNoChosenSources,
+			name:    "a source the workspace lacks leaves nothing to search",
+			chosen:  []string{"gmail"},
+			wantErr: ErrNoChosenSources,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			names := demo
 			if errors.Is(tc.wantErr, ErrNoChosenSources) {
-				names = []string{"jira_search_issues", "delegate_to_claude_code"}
+				names = []string{"jira_search_issues"}
 			}
 			reg := stubRegistry(t, names...)
 			src := Sources{Mode: ModeDemo}

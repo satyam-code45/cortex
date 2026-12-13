@@ -18,26 +18,15 @@ import (
 	"cortex/internal/tools"
 )
 
-// ExecuteWriteWorker performs one approved write.
-//
-// This is the only code in the system that can cause a side effect in Jira,
-// Notion or a mailbox on the agent's behalf, and it runs nowhere near the agent
-// loop. Everything it does is downstream of a human having read a payload and
-// approved it.
-//
-// The exactly-once property comes from one line: the compare-and-set that moves
-// the row from 'approved' to 'executing' happens BEFORE the upstream call. River
-// retries jobs — that is what makes it reliable — so a retry must find the row
-// already claimed and send nothing. Claiming after the call, or not claiming at
-// all, would make every retry a second email.
+// ExecuteWriteWorker performs one approved write. It is the only code that
+// causes upstream side effects. Exactly-once: the row moves 'approved' to
+// 'executing' (CAS) before the upstream call, so a River retry sends nothing.
 type ExecuteWriteWorker struct {
 	river.WorkerDefaults[ExecuteWriteArgs]
 
 	db store.Beginner
-	// writersForUser builds the executors for one user from their own
-	// connections. A per-user factory rather than a shared registry because a
-	// Writer holds that user's credentials: the write goes out as them, from
-	// their mailbox, under their Jira account.
+	// writersForUser builds the executors from the user's own connections, so the
+	// write goes out with their credentials.
 	writersForUser func(ctx context.Context, userID uuid.UUID) (*actions.Registry, error)
 	queue          *Queue
 	logger         *slog.Logger
@@ -62,51 +51,32 @@ func NewExecuteWriteWorker(
 	return &ExecuteWriteWorker{db: db, writersForUser: writersForUser, queue: queue, logger: logger}, nil
 }
 
-// Work performs the job's action.
-//
-// It returns an error only when the outcome could not be RECORDED. An upstream
-// failure is not a job failure: it is written to the row as 'failed', reported to
-// the agent on resume, and shown in the audit view. Retrying it would risk
-// sending something twice to fix a problem that a person needs to see.
+// Work performs the job's action. It errors only when the outcome could not be
+// recorded; upstream failures are saved as 'failed', never retried.
 func (w *ExecuteWriteWorker) Work(ctx context.Context, job *river.Job[ExecuteWriteArgs]) error {
+	actionID := job.Args.ActionID
 	w.logger.Info("write execution job started",
-		"action_id", job.Args.ActionID, "job_id", job.ID, "attempt", job.Attempt)
-	return w.Perform(ctx, job.Args.ActionID, job.Attempt)
-}
+		"action_id", actionID, "job_id", job.ID, "attempt", job.Attempt)
 
-// Perform is Work without River: the Claude Code runner polls for its actions
-// instead of working a queue, and calls this directly. attempt > 1 means an
-// earlier attempt may have died mid-write.
-func (w *ExecuteWriteWorker) Perform(ctx context.Context, actionID uuid.UUID, attempt int) error {
-
-	// The owner and the writer are resolved BEFORE the row is claimed, and the
-	// order is the whole point. Claiming first means a transient credential
-	// failure — a saturated pool, a momentary decryption fault — leaves the row
-	// in 'executing' with nothing sent; the River retry then finds
-	// status='executing' with attempt > 1, which is the signature of a crash
-	// mid-send, and settles the action as "interrupted, whether it took effect
-	// is unknown". That spends an approval and files a misleading audit record
-	// for a write that provably never left. Resolving first means such a
-	// failure happens while the row is still 'approved', so the retry re-claims
-	// cleanly and the approval survives.
+	// Resolve owner and writers before claiming: a transient credential failure
+	// then leaves the row 'approved' for a clean retry, instead of 'executing',
+	// which a retry would treat as an interrupted send.
 	owner, err := w.actionOwner(ctx, actionID)
 	if err != nil {
 		return err
 	}
 	if owner == nil {
-		// Nothing to perform: the action is gone, already done, or was never
-		// approved. Nothing is sent, which is the entire point.
+		// Gone, already done, or never approved.
 		return nil
 	}
 
 	registry, err := w.writersForUser(ctx, *owner)
 	if err != nil {
-		// Nothing has been claimed yet, so this costs the approval nothing: the
-		// row is still 'approved' and the retry starts over.
+		// Nothing claimed yet; the retry starts over.
 		return fmt.Errorf("build writers for user %s: %w", *owner, err)
 	}
 
-	claimed, err := w.claim(ctx, actionID, attempt)
+	claimed, err := w.claim(ctx, actionID, job.Attempt)
 	if err != nil {
 		return err
 	}
@@ -123,24 +93,15 @@ func (w *ExecuteWriteWorker) Perform(ctx context.Context, actionID uuid.UUID, at
 
 	payload := claimed.FinalPayload
 	if len(payload) == 0 {
-		// Approval stores the final payload, so this is belt and braces. The
-		// proposal is the only other thing anybody ever saw, so it is the only
-		// safe fallback.
+		// Approval stores the final payload; fall back to the proposal.
 		payload = claimed.ProposedPayload
 	}
 
-	var outcome tools.WriteOutcome
-	var execErr error
-	if pw, ok := writer.(tools.ProgressWriter); ok {
-		outcome, execErr = pw.ExecuteWithProgress(ctx, payload, w.progressSink(ctx, claimed))
-	} else {
-		outcome, execErr = writer.Execute(ctx, payload)
-	}
+	outcome, execErr := writer.Execute(ctx, payload)
 	if execErr != nil {
 		w.logger.Error("write execution failed",
 			"action_id", actionID, "action", claimed.Action, "error", execErr)
-		// A writer may describe a failure too (a delegation's cost, session,
-		// outcome); keep that alongside the error.
+		// A writer may describe a failure too; keep that alongside the error.
 		if outcome.Detail == nil {
 			return w.settle(ctx, claimed, nil, execErr)
 		}
@@ -151,25 +112,8 @@ func (w *ExecuteWriteWorker) Perform(ctx context.Context, actionID uuid.UUID, at
 	return w.settle(ctx, claimed, &outcome, nil)
 }
 
-// progressSink appends each step as a delegate_progress event. A step that
-// cannot be recorded is logged and dropped: losing a trace line must never
-// fail a write that is already under way.
-func (w *ExecuteWriteWorker) progressSink(ctx context.Context, row *store.AgentAction) func(tools.Step) {
-	return func(step tools.Step) {
-		err := w.inTx(ctx, func(_ pgx.Tx, q store.Querier) error {
-			return agent.RecordDelegateProgress(ctx, q, row.AgentRunID, row.ID, row.Action, step)
-		})
-		if err != nil {
-			w.logger.Warn("dropped a progress step", "action_id", row.ID, "error", err)
-		}
-	}
-}
-
-// actionOwner reads the action's owner without claiming the row.
-//
-// Split out so the writer registry — the expensive, failure-prone part — can be
-// built before the claim. Returns nil when there is nothing worth claiming, so
-// the caller can stop before touching any credential.
+// actionOwner reads the action's owner without claiming the row, so writers
+// can be built first. Nil means nothing worth claiming.
 func (w *ExecuteWriteWorker) actionOwner(ctx context.Context, actionID uuid.UUID) (*uuid.UUID, error) {
 	var owner *uuid.UUID
 	err := w.inTx(ctx, func(_ pgx.Tx, q store.Querier) error {
@@ -182,10 +126,8 @@ func (w *ExecuteWriteWorker) actionOwner(ctx context.Context, actionID uuid.UUID
 		if err != nil {
 			return fmt.Errorf("load action %s: %w", actionID, err)
 		}
-		// Only 'approved' can be claimed, and an 'executing' row still needs
-		// claim's interrupted-attempt accounting. Anything else is already
-		// handled. claim remains the authority: this is a cheap pre-filter that
-		// avoids building credentials for nothing, not the guard.
+		// Cheap pre-filter; claim is the real guard. 'executing' still needs claim's
+		// interrupted-attempt handling.
 		if row.Status != actions.StatusApproved && row.Status != actions.StatusExecuting {
 			w.logger.Info("write execution job skipped, action is not awaiting execution",
 				"action_id", actionID, "status", row.Status)
@@ -216,8 +158,7 @@ func (w *ExecuteWriteWorker) claim(ctx context.Context, actionID uuid.UUID, atte
 			return fmt.Errorf("claim action %s: %w", actionID, err)
 		}
 
-		// Nothing was 'approved'. Find out what state it is actually in, because
-		// one of them needs handling.
+		// Not 'approved': check which state, since one needs handling.
 		existing, err := q.GetAgentAction(ctx, actionID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			w.logger.Warn("write execution job for an action that no longer exists", "action_id", actionID)
@@ -228,11 +169,8 @@ func (w *ExecuteWriteWorker) claim(ctx context.Context, actionID uuid.UUID, atte
 		}
 
 		if existing.Status == actions.StatusExecuting && attempt > 1 {
-			// A previous attempt claimed this row and then died — the retry is
-			// the evidence. Whether the write reached the upstream system is
-			// genuinely unknown, so it is never re-sent; it is marked failed
-			// with that stated plainly, which is the honest thing to tell both
-			// the agent and the person who approved it.
+			// A previous attempt claimed the row and died. Whether it reached upstream is
+			// unknown, so never re-send: mark failed and say so.
 			w.logger.Error("write execution was interrupted mid-attempt; not retrying the send",
 				"action_id", actionID, "action", existing.Action, "attempt", attempt)
 			return w.recordInterrupted(ctx, tx, q, existing)
@@ -275,22 +213,16 @@ func (w *ExecuteWriteWorker) recordInterrupted(
 	return w.resumeIfSettled(ctx, tx, q, failed.AgentRunID)
 }
 
-// settle records the outcome of an attempted write and unblocks its run.
-//
-// One transaction for the row, the event and the resume decision, because they
-// are three views of a single fact. A row marked executed whose event was lost
-// would leave a gap in the run's timeline; a run resumed before the row was
-// updated would be told the wrong outcome.
+// settle records the outcome of an attempted write and unblocks its run, in one
+// transaction for the row, the event and the resume decision.
 func (w *ExecuteWriteWorker) settle(
 	ctx context.Context,
 	row *store.AgentAction,
 	outcome *tools.WriteOutcome,
 	execErr error,
 ) error {
-	// Detached from the job context: the upstream call may already have
-	// happened, and failing to record that because a worker is shutting down
-	// would leave a sent email looking unsent — the one bookkeeping error that
-	// could cause a person to send it again.
+	// Detached from the job context: a send that happened must be recorded even
+	// during shutdown, or someone may send it again.
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
 
@@ -345,14 +277,8 @@ func (w *ExecuteWriteWorker) settle(
 	})
 }
 
-// resumeIfSettled enqueues a resume once nothing on the run is outstanding.
-//
-// Checked here rather than at the start of the resume job, and the difference
-// matters. A run that proposed two writes gets a decision on each; enqueueing a
-// resume after the first would queue a job whose only job is to discover it has
-// nothing to do — and, worse, River's per-run job uniqueness could then dedupe
-// away the resume that actually mattered. Asking "is everything finished?" before
-// enqueueing means at most one resume is ever queued per pause.
+// resumeIfSettled enqueues a resume once nothing on the run is outstanding, so
+// at most one resume is queued per pause.
 func (w *ExecuteWriteWorker) resumeIfSettled(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -360,22 +286,18 @@ func (w *ExecuteWriteWorker) resumeIfSettled(
 	runID uuid.UUID,
 ) error {
 	if w.queue == nil {
-		// Only reachable through a wiring mistake: jobs.New back-injects the
-		// queue. Logged rather than ignored, because the symptom otherwise is a
-		// run that pauses and never answers, with nothing to explain why.
+		// Wiring mistake only (jobs.New injects the queue); the symptom is a run that
+		// never answers.
 		w.logger.Error("cannot enqueue a resume: the worker has no queue",
 			"run_id", runID)
 		return nil
 	}
-	// Serialized per run before counting. Two actions on one run settling at the
-	// same time would otherwise each see the other as outstanding and neither
-	// would enqueue a resume, stranding the run in 'awaiting_approval'.
+	// Serialize per run, or two concurrent settlements each see the other as
+	// outstanding and neither resumes.
 	if _, err := q.LockAgentRunForSettlement(ctx, runID); err != nil {
 		return fmt.Errorf("lock run %s for settlement: %w", runID, err)
 	}
-	// Counted through q, which is this transaction: the row just settled above is
-	// not visible to anybody else yet, and it must be included or the count would
-	// say the run is still waiting on the thing that just finished.
+	// Counted in this transaction so the row just settled is included.
 	unsettled, err := q.CountUnsettledActionsByRun(ctx, runID)
 	if err != nil {
 		return fmt.Errorf("count unsettled actions for run %s: %w", runID, err)
@@ -383,22 +305,16 @@ func (w *ExecuteWriteWorker) resumeIfSettled(
 	if unsettled > 0 {
 		return nil
 	}
-	// Enqueued through the same transaction, so the job cannot start before the
-	// settlement it is based on is visible to it.
+	// Same transaction, so the job can't start before the settlement is visible.
 	if err := w.queue.EnqueueResumeRun(ctx, tx, runID); err != nil {
 		return fmt.Errorf("enqueue resume of run %s: %w", runID, err)
 	}
 	return nil
 }
 
-// inTx runs fn in a transaction, handing it both the pgx.Tx and the
-// transaction-scoped queries.
-//
-// store.WithTx would do, except that a transactional job enqueue needs the
-// pgx.Tx itself — River writes the job row into it — and WithTx deliberately
-// exposes only the Querier. Same rollback contract: the deferred Rollback uses
-// an uncancellable context, because pgx destroys the connection outright when it
-// cannot send the ROLLBACK.
+// inTx runs fn in a transaction, passing both the pgx.Tx (for River's InsertTx)
+// and the scoped queries. Rollback uses an uncancellable context: pgx drops the
+// connection if it can't send ROLLBACK.
 func (w *ExecuteWriteWorker) inTx(ctx context.Context, fn func(tx pgx.Tx, q store.Querier) error) error {
 	tx, err := w.db.Begin(ctx)
 	if err != nil {
@@ -415,11 +331,8 @@ func (w *ExecuteWriteWorker) inTx(ctx context.Context, fn func(tx pgx.Tx, q stor
 	return nil
 }
 
-// resultRecord is the shape stored in agent_actions.result.
-//
-// Summary is kept beside the raw detail so the audit view and the agent's resume
-// message read the same sentence, and neither has to reconstruct it from a
-// message id.
+// resultRecord is the shape stored in agent_actions.result. Summary is shared
+// by the audit view and the agent's resume message.
 type resultRecord struct {
 	Summary string         `json:"summary"`
 	Detail  map[string]any `json:"detail,omitempty"`
@@ -428,5 +341,4 @@ type resultRecord struct {
 // settleTimeout bounds recording an outcome, on a context detached from the job.
 const settleTimeout = 10 * time.Second
 
-// strPtr is the pointer-to-string the generated nullable params take.
 func strPtr(s string) *string { return &s }

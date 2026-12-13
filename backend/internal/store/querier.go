@@ -11,319 +11,161 @@ import (
 )
 
 type Querier interface {
-	// pending -> approved, storing the payload that will actually execute.
-	//
-	// The user_id predicate is the ownership guard. The handler also reads the row
-	// for the caller first, so this is belt and braces today — but the guarantee
-	// "one person cannot decide another person's write" belongs in the statement
-	// that performs the decision, not only in the handler that happens to call it.
-	// A future caller that forgets the pre-read is then a no-op, not a breach.
-	//
-	// The status guard is the concurrency control: two simultaneous approvals both
-	// read a pending row, both issue this UPDATE, and exactly one matches. The
-	// loser gets no rows, which the handler reports as "already decided" instead of
-	// enqueueing a second execution.
-	//
-	// The TTL guard sits in the same predicate rather than in a prior SELECT for the
-	// same reason: checked separately, a row could expire between the check and the
-	// write. $4 is the cutoff timestamp — passed in rather than computed from an
-	// interval here so the configured TTL stays in one place and tests can pin it.
+	// pending -> approved, storing the payload that will execute.
+	// Ownership guard in the WHERE.
+	// Status guard: concurrent approvals, only one matches.
+	// TTL in the same predicate to avoid a check-then-write race; $4 is the cutoff.
 	ApproveAgentAction(ctx context.Context, arg ApproveAgentActionParams) (AgentAction, error)
-	// approved -> executing. This is the compare-and-set that makes execution
-	// exactly-once: the execution job claims the row before it touches the upstream
-	// API, so a retry of that job — or a duplicate enqueue — finds the row no longer
-	// 'approved', matches nothing, and returns without sending anything.
+	// approved -> executing. Compare-and-set claim before calling upstream, so a
+	// retried or duplicate job matches nothing and sends nothing.
 	BeginExecutingAgentAction(ctx context.Context, id uuid.UUID) (AgentAction, error)
 	CompleteAgentRun(ctx context.Context, arg CompleteAgentRunParams) (AgentRun, error)
-	// Single use: the row is gone whether or not the caller then succeeds. Every
-	// other link for the address goes too, so an older email cannot be used later.
+	// Single use; also deletes every other link for the address.
 	ConsumePasswordLink(ctx context.Context, tokenHash []byte) (string, error)
-	// Used to tell "the index is empty" apart from "this query matched nothing",
-	// which are different answers for the agent: the first means stop searching the
-	// knowledge base, the second means rephrase.
+	// Lets the agent tell an empty index from a query that matched nothing.
 	CountDocuments(ctx context.Context) (int64, error)
 	CountDocumentsBySource(ctx context.Context, source string) (int64, error)
-	// Per-source tab counts under the same filters as ListDocuments, so the tabs
-	// and the list never disagree.
+	// Same filters as ListDocuments so tab counts match the list.
 	CountDocumentsFiltered(ctx context.Context, arg CountDocumentsFilteredParams) ([]CountDocumentsFilteredRow, error)
-	// The per-user hourly write limit. Counted on rows that reached (or are
-	// reaching) the upstream system — 'executing' is included deliberately, so a
-	// burst of in-flight writes cannot slip past a count that only sees finished
-	// ones.
-	//
-	// The window is anchored on when the write went OUT, not on when it was
-	// proposed. A proposal may sit pending for the whole ACTION_TTL (24h by
-	// default), so counting by proposed_at would leave the ceiling bypassable:
-	// approve a day's worth of aged proposals and every one of them executes within
-	// a minute while counting as zero against the hour. What the limit exists to
-	// bound is how much mail actually leaves the account, so that is what it counts.
-	//
-	// An 'executing' row has no executed_at yet and falls back to decided_at:
-	// approval is the moment execution is set in motion, which keeps in-flight
-	// writes inside the window without letting a row stuck mid-execution hold the
-	// ceiling down forever.
-	//
-	// sqlc.arg(since) is a timestamp rather than a hardcoded interval so tests can
-	// pin the window, matching the run limit's query.
+	// Hourly write limit, windowed on when the write went out (not proposed_at, which
+	// would let aged approvals bypass it). In-flight rows fall back to decided_at.
 	CountExecutedActionsSince(ctx context.Context, arg CountExecutedActionsSinceParams) (int64, error)
-	// Actions a person has approved that have not settled yet. A paused run with
-	// one of these is still producing events (a delegation's progress), so its
-	// event stream stays open.
+	// Approved but unsettled actions keep a paused run's event stream open.
 	CountInFlightActionsByRun(ctx context.Context, agentRunID uuid.UUID) (int64, error)
-	// How many of the run's actions have not reached a terminal state.
-	//
-	// 'approved' and 'executing' count alongside 'pending', and that is the whole
-	// point of the query. A run resumes only when every proposal is genuinely
-	// finished — counting only 'pending' would let a run resume the instant the last
-	// decision was made, while an approved email was still being sent, and the agent
-	// would report "approved, outcome unknown" instead of "sent, here is the message
-	// id". Waiting the extra second buys a truthful answer.
+	// Includes approved/executing so a run resumes only after writes finish and can
+	// report the real outcome.
 	CountUnsettledActionsByRun(ctx context.Context, agentRunID uuid.UUID) (int64, error)
-	// Per-user rate limit: the shared cost of a run is Satyam's upstream
-	// API quotas even when the LLM spend is the user's. $2 is a timestamp rather
-	// than a hardcoded interval so tests can pin the window.
+	// Per-user rate limit: upstream API quotas are shared even when LLM spend isn't.
 	CountUserRunsSince(ctx context.Context, arg CountUserRunsSinceParams) (int64, error)
 	CreateConversation(ctx context.Context, arg CreateConversationParams) (Conversation, error)
 	CreatePasswordLink(ctx context.Context, arg CreatePasswordLinkParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	DeleteChunksByDocument(ctx context.Context, documentID uuid.UUID) error
-	DeleteCodeRunner(ctx context.Context, arg DeleteCodeRunnerParams) error
 	DeleteExpiredPasswordLinks(ctx context.Context) (int64, error)
-	// Opportunistic housekeeping, called on login; there is no background sweeper.
+	// Called on login; there is no background sweeper.
 	DeleteExpiredSessions(ctx context.Context) (int64, error)
 	DeleteSessionByTokenHash(ctx context.Context, tokenHash []byte) (int64, error)
 	DeleteUserConnection(ctx context.Context, arg DeleteUserConnectionParams) (int64, error)
 	DeleteUserLLMKey(ctx context.Context, userID uuid.UUID) (int64, error)
-	// A password change signs every device out, including whoever knew the old one.
+	// Password change signs out every device.
 	DeleteUserSessions(ctx context.Context, userID uuid.UUID) (int64, error)
-	// pending -> expired. An expired proposal can never execute.
+	// pending -> expired.
 	ExpireAgentAction(ctx context.Context, id uuid.UUID) (AgentAction, error)
-	// executing -> failed. Terminal: the row is not returned to 'approved' for
-	// another attempt, because a failed write may or may not have landed upstream
-	// and re-sending on a guess is the one outcome worse than reporting the failure.
-	// result is usually NULL; a delegation that fails still records its details.
+	// executing -> failed. Terminal: the write may have landed upstream, so never retry.
 	FailAgentAction(ctx context.Context, arg FailAgentActionParams) (AgentAction, error)
 	FailAgentRun(ctx context.Context, arg FailAgentRunParams) (AgentRun, error)
-	// executing -> failed, for a write whose worker died mid-attempt.
-	//
-	// Distinct from FailAgentAction only in intent, and worth its own name: this one
-	// records that the outcome is UNKNOWN rather than that the call returned an
-	// error. The write may well have landed upstream, so it must never be retried,
-	// and the person who approved it needs to be told exactly that.
+	// executing -> failed when the worker died mid-write: outcome unknown, never retry.
 	FailInterruptedAgentAction(ctx context.Context, arg FailInterruptedAgentActionParams) (AgentAction, error)
-	// executing -> executed, recording what the upstream system returned.
+	// executing -> executed.
 	FinishAgentAction(ctx context.Context, arg FinishAgentActionParams) (AgentAction, error)
-	// By id alone, for the execution job: it runs on behalf of the row's own owner
-	// rather than a request, so there is no caller identity to check it against.
-	// Every endpoint a user can reach uses GetAgentActionForUser instead.
+	// No owner check: for the execution job only. User endpoints use GetAgentActionForUser.
 	GetAgentAction(ctx context.Context, id uuid.UUID) (AgentAction, error)
 	GetAgentActionByIdempotencyKey(ctx context.Context, idempotencyKey string) (AgentAction, error)
-	// Ownership is enforced in the query, not in Go: the approve and reject
-	// endpoints take a caller-supplied UUID, and this predicate is what stops one
-	// user approving another's pending email.
+	// Ownership check lives in the predicate; the id comes from the caller.
 	GetAgentActionForUser(ctx context.Context, arg GetAgentActionForUserParams) (AgentAction, error)
 	GetAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, error)
-	// Ownership is enforced in the query, not in Go: GET /api/runs/{id} takes a
-	// caller-supplied UUID, and joining through conversations is what stops it
-	// being an IDOR the moment a second user exists.
+	// Ownership via the conversation join; the id comes from the caller.
 	GetAgentRunForUser(ctx context.Context, arg GetAgentRunForUserParams) (AgentRun, error)
-	// Runs don't carry a user_id; ownership lives on the conversation. The worker
-	// resolves the owner to build the run's LLM provider from their stored key.
+	// Runs have no user_id; the worker needs the owner to load their LLM key.
 	GetAgentRunOwner(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	// The sources chosen for the run's question; NULL means all of them.
+	// NULL means all sources.
 	GetAgentRunSources(ctx context.Context, id uuid.UUID) ([]string, error)
-	// Scoped by user_id on purpose: keeping the ownership predicate in the query
-	// means a future handler cannot forget the Go-side check and open an IDOR.
+	// Ownership predicate in the query, not left to the handler.
 	GetConversation(ctx context.Context, arg GetConversationParams) (Conversation, error)
 	GetDocumentByID(ctx context.Context, id uuid.UUID) (Document, error)
 	GetDocumentBySourceExternalID(ctx context.Context, arg GetDocumentBySourceExternalIDParams) (Document, error)
-	// The freshest runner seen since $2. Several runners per user are not
-	// supported; if two exist the most recent one wins.
-	GetOnlineCodeRunnerForUser(ctx context.Context, arg GetOnlineCodeRunnerForUserParams) (CodeRunner, error)
-	// The middleware's single lookup: session validity and the user in one query.
-	// Expiry is enforced here, not in Go, so a revoked-or-expired session and an
-	// unknown token are indistinguishable to the caller (both are no-rows).
+	// Expiry enforced here so expired and unknown tokens both return no rows.
 	GetSessionUserByTokenHash(ctx context.Context, tokenHash []byte) (GetSessionUserByTokenHashRow, error)
-	// The Claude Code runner acts for one account, named by email in its config.
-	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserConnection(ctx context.Context, arg GetUserConnectionParams) (UserConnection, error)
 	GetUserDemoWorkspace(ctx context.Context, id uuid.UUID) (bool, error)
 	GetUserLLMKey(ctx context.Context, userID uuid.UUID) (UserLlmKey, error)
 	GetUserPasswordByEmail(ctx context.Context, email string) (GetUserPasswordByEmailRow, error)
-	// Records a proposal. ON CONFLICT DO NOTHING on the idempotency key rather than
-	// an upsert: a colliding insert means this exact action was already proposed for
-	// this run — an agent-run job retried after a crash mid-loop re-proposes
-	// identically — and the existing row, which may already have been decided, must
-	// win. No rows returned is the caller's signal to fetch and reuse it.
+	// DO NOTHING, not upsert: a retried run re-proposes identically and the existing
+	// (possibly decided) row must win. No rows returned means fetch and reuse it.
 	InsertAgentAction(ctx context.Context, arg InsertAgentActionParams) (AgentAction, error)
 	InsertAgentRun(ctx context.Context, arg InsertAgentRunParams) (AgentRun, error)
 	InsertCitation(ctx context.Context, arg InsertCitationParams) (Citation, error)
-	// The embedding arrives as pgvector's text form and is cast in SQL. Passing it
-	// as text keeps pgx out of the business of knowing the vector type's OID (which
-	// is dynamic, since vector comes from an extension) at the cost of one cast per
-	// row on a path that is already dominated by the embedding API call.
+	// Embedding passed as text and cast in SQL, so pgx needn't know the extension's dynamic OID.
 	InsertDocumentChunk(ctx context.Context, arg InsertDocumentChunkParams) error
 	InsertEvalRun(ctx context.Context, arg InsertEvalRunParams) (EvalRun, error)
-	// Per-run evidence numbering plus per-run dedupe in one statement.
-	//
-	// The conflict clause is a deliberate no-op update rather than DO NOTHING: the
-	// caller needs the existing row's seq back so a second tool call that surfaces
-	// the same document reuses its citation number, and DO NOTHING returns no row at
-	// all. Assigning tool_call_id to itself keeps "the call that first surfaced this"
-	// intact.
+	// Per-run numbering and dedupe. No-op update instead of DO NOTHING so the
+	// existing row (and its seq) is returned for reuse.
 	InsertEvidence(ctx context.Context, arg InsertEvidenceParams) (Evidence, error)
 	InsertLLMCall(ctx context.Context, arg InsertLLMCallParams) (LlmCall, error)
-	// agent_run_id is null for user messages; the orchestrator sets it on the
-	// assistant answer so the frontend can reach the run's trace from the message.
+	// agent_run_id is set only on assistant answers, linking them to the trace.
 	InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error)
-	// The sequence is computed inside the statement rather than tracked by the
-	// caller: a resumed or retried run has no in-process memory of how far the
-	// transcript already got, and guessing would collide with the
-	// unique (agent_run_id, seq) constraint and abort the whole transaction.
+	// seq computed here: a resumed or retried run doesn't know how far the transcript got.
 	InsertRunEvent(ctx context.Context, arg InsertRunEventParams) (RunEvent, error)
-	// seq is computed inside the statement, exactly as InsertRunEvent does: a run
-	// retried after a worker crash has no in-process memory of how many tool calls
-	// it already recorded, and guessing would collide with the unique
-	// (agent_run_id, seq) constraint.
+	// seq computed here, as in InsertRunEvent: a retried run doesn't know its count.
 	InsertToolCall(ctx context.Context, arg InsertToolCallParams) (ToolCall, error)
-	// Each of the user's conversations with a run still in progress, newest run
-	// first, so a page reopening one can reattach to the question still being
-	// worked on instead of showing a question with no answer. Only recent runs
-	// count: a run whose worker died mid-way would otherwise read as "still
-	// investigating" forever.
+	// In-progress runs per conversation, newest first, so the UI can reattach.
+	// Recent only, so a run with a dead worker doesn't look live forever.
 	// ponytail: 30-minute cut-off; a reaper that fails orphaned runs would make it exact.
 	ListActiveRunsByUser(ctx context.Context, userID uuid.UUID) ([]ListActiveRunsByUserRow, error)
-	// The Claude Code runner's work list: its owner's delegations in one status,
-	// oldest first. The claim that follows is still the concurrency guard.
-	ListAgentActionIDsForUserByActionAndStatus(ctx context.Context, arg ListAgentActionIDsForUserByActionAndStatusParams) ([]uuid.UUID, error)
 	ListAgentActionsByRun(ctx context.Context, agentRunID uuid.UUID) ([]AgentAction, error)
-	// The audit view: every action across every run, newest first.
 	ListAgentActionsForUser(ctx context.Context, arg ListAgentActionsForUserParams) ([]AgentAction, error)
-	// Joined with evidence because a citation is only meaningful alongside what it
-	// points at: the trace endpoint renders the marker, the claim, and the source's
-	// title and URL together.
-	// Ordered by the marker's number, not by evidence.seq: the markers are what a
-	// reader follows through the answer ([1], [2], [3]), while evidence.seq is
-	// discovery order and does not match. A plain text sort would put [10] before
-	// [2], hence the cast.
+	// Numeric marker order ([2] before [10]), not evidence.seq discovery order.
 	ListCitationsByRun(ctx context.Context, agentRunID uuid.UUID) ([]ListCitationsByRunRow, error)
 	ListConversationsByUser(ctx context.Context, userID uuid.UUID) ([]Conversation, error)
-	// The Sources view listing. Both filters are optional (NULL disables them);
-	// ILIKE over title/content is deliberate — 121 docs need no FTS index, and the
-	// snippet windowing happens in Go where it can be rune-safe.
+	// NULL disables a filter. ILIKE is enough at this corpus size; snippets are cut in Go.
 	ListDocuments(ctx context.Context, arg ListDocumentsParams) ([]ListDocumentsRow, error)
 	ListEvalRuns(ctx context.Context) ([]EvalRun, error)
 	ListEvidenceByRun(ctx context.Context, agentRunID uuid.UUID) ([]Evidence, error)
-	// The expiry sweep's input: pending rows past the TTL cutoff ($1).
+	// Pending rows past the TTL cutoff ($1).
 	ListExpiredPendingActions(ctx context.Context, arg ListExpiredPendingActionsParams) ([]AgentAction, error)
 	ListMessagesByConversation(ctx context.Context, conversationID uuid.UUID) ([]Message, error)
-	// The liveness backstop: runs paused for a decision that has already been made.
-	//
-	// A run reaches this state only through a bug — the lock above is what prevents
-	// it — but "the investigation never answers and nothing in the system can find
-	// it" is a bad enough outcome to warrant a cheap sweep that cannot be reasoned
-	// wrong. Ordered by id so a batch locks runs in a deterministic order.
+	// Backstop: paused runs with nothing left to decide. Ordered by id for
+	// deterministic lock order.
 	ListResumableStalledRuns(ctx context.Context, limit int32) ([]uuid.UUID, error)
-	// Ordered by seq, not created_at: two events written inside one transaction can
-	// share a timestamp, and the transcript's order is the thing being replayed.
+	// By seq: events in one transaction can share a timestamp.
 	ListRunEventsByRun(ctx context.Context, agentRunID uuid.UUID) ([]RunEvent, error)
-	// The SSE stream's incremental read: everything the client has not seen yet.
-	// seq > $2 with $2 = 0 is the full transcript, so first attach and resume are
-	// the same query.
+	// SSE incremental read; $2 = 0 returns the full transcript.
 	ListRunEventsByRunAfterSeq(ctx context.Context, arg ListRunEventsByRunAfterSeqParams) ([]RunEvent, error)
 	ListToolCallsByRun(ctx context.Context, agentRunID uuid.UUID) ([]ToolCall, error)
 	ListUserConnections(ctx context.Context, userID uuid.UUID) ([]UserConnection, error)
-	// Serializes the settle-and-resume decision for one run.
-	//
-	// Every path that settles an action asks, in the same transaction, "is anything
-	// on this run still outstanding?" and enqueues the resume only when the answer
-	// is no. Under READ COMMITTED that question is unsafe when two actions on one
-	// run are settled concurrently: each transaction sees its own settlement plus
-	// the OTHER row in its pre-commit state, so both count one outstanding action
-	// and neither enqueues a resume. The run then sits in 'awaiting_approval'
-	// forever — the expiry sweep only looks at 'pending' rows, so nothing would
-	// ever find it again.
-	//
-	// Taking this lock as the first statement of each settling transaction makes
-	// those transactions run one at a time per run, so the second one sees the
-	// first's committed settlement and enqueues exactly one resume. It locks the
-	// run row rather than using an advisory lock so the lock is released by COMMIT
-	// with no separate unlock to leak.
+	// Serializes settle-and-resume per run. Under READ COMMITTED two concurrent
+	// settlements each see the other as outstanding and neither enqueues a resume.
+	// A row lock (not advisory) is released by COMMIT, so nothing can leak.
 	LockAgentRunForSettlement(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	// Serializes appends to one run until the caller's transaction ends. A
-	// delegation appends progress for minutes while approvals and sibling writes
-	// append too; without this two inserts can compute the same max(seq)+1.
+	// Serializes appends per run until the transaction ends; otherwise concurrent
+	// inserts can compute the same max(seq)+1.
 	LockRunEvents(ctx context.Context, agentRunID uuid.UUID) error
-	// The resend cooldown: has this address been mailed a link since $2?
+	// Resend cooldown: was a link mailed to this address since $2?
 	PasswordLinkSentSince(ctx context.Context, arg PasswordLinkSentSinceParams) (bool, error)
-	// running -> awaiting_approval. The status guard keeps the transition honest for
-	// a run that raced to a terminal state; no rows means there is nothing to pause.
-	//
-	// finished_at stays NULL: the run is not finished, it is waiting. Token totals
-	// are stored so a paused run's cost is visible before it resumes, and because a
-	// resume rebuilds them from the event log rather than from memory.
+	// running -> awaiting_approval. finished_at stays NULL; tokens are stored so the
+	// cost is visible while paused.
 	PauseAgentRun(ctx context.Context, arg PauseAgentRunParams) (AgentRun, error)
-	// pending -> rejected. Terminal for the action; the run continues and the agent
-	// is told the reason.
+	// pending -> rejected. The run continues and the agent is told the reason.
 	RejectAgentAction(ctx context.Context, arg RejectAgentActionParams) (AgentAction, error)
-	// awaiting_approval -> running, claiming a paused run for the resume job.
-	//
-	// 'running' is admitted alongside 'awaiting_approval' for the same reason
-	// StartAgentRun admits it: a resume job retried after its worker was killed
-	// mid-loop must be able to pick the run back up. Anything terminal matches
-	// nothing, so a run that already answered cannot be resumed into a second life.
+	// awaiting_approval -> running. Admits 'running' so a retried resume job can
+	// reclaim; terminal runs match nothing.
 	ResumeAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, error)
-	// The join is the point: the vector index finds the chunk, and the
-	// relational half supplies the title, URL and metadata that make it citable.
-	// Doing both in one query is only possible because the vectors live in the same
-	// Postgres as everything else.
-	//
-	// <=> is cosine DISTANCE (0 = identical), so similarity is 1 - distance and the
-	// ordering is ascending. The operator must match the index's vector_cosine_ops
-	// or the planner silently ignores the index.
+	// <=> is cosine distance, so similarity = 1 - distance, ordered ascending.
+	// The operator must match the index's vector_cosine_ops or the index is ignored.
 	SearchDocumentChunks(ctx context.Context, arg SearchDocumentChunksParams) ([]SearchDocumentChunksRow, error)
 	SetUserConnectionError(ctx context.Context, arg SetUserConnectionErrorParams) error
-	// Enabling or disabling writes for one source. execrows, not exec: zero rows
-	// means the connection does not exist, which the handler answers with a 404
-	// rather than a silent success.
+	// Zero rows means no such connection (404).
 	SetUserConnectionWrites(ctx context.Context, arg SetUserConnectionWritesParams) (int64, error)
 	SetUserDemoWorkspace(ctx context.Context, arg SetUserDemoWorkspaceParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
-	// Last content change per source (updated_at only moves when content_hash
-	// changes) — distinct from "last refreshed", which comes from River job rows.
+	// Last content change per source; "last refreshed" comes from River jobs instead.
 	SourceLastIndexed(ctx context.Context) ([]SourceLastIndexedRow, error)
-	// Claims a queued run. The status guard makes the transition idempotent for a
-	// River job that is retried after a worker crash (still 'running'), while
-	// refusing to restart a run that already reached a terminal state — returning
-	// no rows is the signal to skip.
+	// Admits 'running' so a retried job can reclaim; terminal runs return no rows (skip).
 	StartAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, error)
-	// Replaces a credential only if it is still the one the caller read: a
-	// compare-and-swap on the ciphertext. Used when a provider rotates a refresh
-	// token mid-run. Zero rows means the connection was replaced, disconnected or
-	// already rotated by another run in the meantime, and the caller's copy must
-	// not overwrite it. Status, identity and updated_at are deliberately left
-	// alone: nothing the user would see has changed.
+	// Compare-and-swap on the ciphertext for refresh-token rotation. Zero rows means
+	// someone else changed it first; don't overwrite.
 	SwapUserConnectionCredentials(ctx context.Context, arg SwapUserConnectionCredentialsParams) (int64, error)
 	TouchConversation(ctx context.Context, id uuid.UUID) error
 	TouchSession(ctx context.Context, id uuid.UUID) error
-	// One runner per account. Session-scoped, so it is held for as long as the
-	// runner's connection lives and released by Postgres if the process dies —
-	// which is what makes the startup sweep of 'executing' rows safe.
-	TryLockCodeRunner(ctx context.Context, userID uuid.UUID) (bool, error)
-	UpsertCodeRunnerHeartbeat(ctx context.Context, arg UpsertCodeRunnerHeartbeatParams) (CodeRunner, error)
-	// Called only for documents whose content_hash actually changed (the indexer
-	// short-circuits before this on an unchanged hash), so the update branch always
-	// has work to do.
+	// Only called when content_hash changed; the indexer skips unchanged docs.
 	UpsertDocument(ctx context.Context, arg UpsertDocumentParams) (Document, error)
-	// Conflict on email, not google_sub: a pre-existing row (the dev user, say)
-	// gains its Google identity on first login instead of duplicating the account.
+	// Conflict on email so an existing account gains its Google identity, not a duplicate.
 	UpsertGoogleUser(ctx context.Context, arg UpsertGoogleUserParams) (User, error)
-	// Idempotent by email: returns the existing row when the user already exists.
+	// Idempotent by email.
 	UpsertUser(ctx context.Context, email string) (User, error)
-	// One connection per (user, source): reconnecting replaces the credential and
-	// clears any error state in the same write.
+	// Reconnecting replaces the credential and clears any error state.
 	UpsertUserConnection(ctx context.Context, arg UpsertUserConnectionParams) (UserConnection, error)
-	// One key per user: replacing the key or switching provider is the same write.
+	// One key per user; replacing or switching provider is the same write.
 	UpsertUserLLMKey(ctx context.Context, arg UpsertUserLLMKeyParams) (UserLlmKey, error)
 }
 
