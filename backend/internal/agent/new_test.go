@@ -14,23 +14,10 @@ import (
 	"cortex/internal/tools"
 )
 
-// New's guard is per concern, not per field.
-//
-// Provider and Registry are only the FALLBACKS used when the matching per-user
-// factory is absent, so what the constructor must insist on is one of each
-// pair, not both members of it. Requiring the fallback unconditionally made two
-// supported deployments unconstructable:
-//
-//   - a BYOK server has no server-wide OpenAI key to build a Provider from
-//     (every run spends its owner's key), and
-//   - a server with no demo workspace has no server-wide Registry to build
-//     (every run's tools come from its owner's connections).
-//
-// What must still be rejected is the case where a concern has neither a
-// fallback nor a factory: that orchestrator would panic on its first run.
+// New requires one of each fallback/factory pair, not both: a BYOK server has no
+// server Provider and a server without a demo workspace has no server Registry.
 
-// constructorDB is an agent.DB that is never used: these tests only construct
-// an Orchestrator, so reaching the database at all is the failure.
+// constructorDB is never used: reaching the database at all is the failure.
 type constructorDB struct{ t *testing.T }
 
 func (d constructorDB) Begin(context.Context) (pgx.Tx, error) {
@@ -38,8 +25,6 @@ func (d constructorDB) Begin(context.Context) (pgx.Tx, error) {
 	return nil, errors.New("constructorDB: Begin is not supported")
 }
 
-// emptyRegistry is a registry with no tools — enough to be non-nil, which is
-// all the constructor looks at.
 func emptyRegistry(t *testing.T) *tools.Registry {
 	t.Helper()
 	r, err := tools.NewRegistry()
@@ -70,30 +55,25 @@ func TestNewAcceptsAFactoryInPlaceOfEachFallback(t *testing.T) {
 		wantErrContains string
 	}{
 		{
-			// cmd/eval: one server key, one demo registry, no per-user
-			// anything. Unchanged.
+			// cmd/eval: server key and demo registry, no per-user factories.
 			name:     "both fallbacks and no factories is still accepted",
 			provider: provider,
 			registry: registry,
 		},
 		{
-			// A BYOK server: every run's provider is built from its owner's
-			// stored key, so there is no server-wide provider to hand over.
+			// BYOK: no server-wide provider.
 			name:            "a nil Provider is accepted when ProviderForUser is set",
 			registry:        registry,
 			providerForUser: providerFactory,
 		},
 		{
-			// A deployment with no demo workspace: there is no server-wide
-			// registry to build, because every run's tools come from its
-			// owner's connections.
+			// No demo workspace: no server-wide registry.
 			name:            "a nil Registry is accepted when RegistryForUser is set",
 			provider:        provider,
 			registryForUser: registryFactory,
 		},
 		{
-			// The day-11 deployment: BYOK *and* no demo workspace. This is the
-			// combination the old guard made impossible to construct.
+			// BYOK and no demo workspace together.
 			name:            "both nil fallbacks are accepted when both factories are set",
 			providerForUser: providerFactory,
 			registryForUser: registryFactory,
@@ -145,8 +125,7 @@ func TestNewAcceptsAFactoryInPlaceOfEachFallback(t *testing.T) {
 	}
 }
 
-// DB and Model stay unconditionally required: neither has a per-user variant to
-// stand in for it.
+// DB and Model have no per-user variant, so they are always required.
 func TestNewStillRequiresDBAndModel(t *testing.T) {
 	registry := emptyRegistry(t)
 	provider := newFakeProvider(t)

@@ -11,34 +11,17 @@ import (
 	"cortex/internal/tools/httpx"
 )
 
-// Page authoring.
+// Page authoring, the inverse of blocks.go. Used by the seeder and by the job
+// that executes approved writes; models never reach it directly.
 //
-// Two callers: the seeder, which writes the demo fixtures, and the execution job
-// that performs a page write a human approved. Nothing a model can invoke
-// reaches this file directly — the agent's write tools propose, and a person
-// decides.
-//
-// This is the inverse of blocks.go, and it lives in the same package on purpose:
-// the fixtures are written as markdown, uploaded as Notion blocks, and read back
-// as markdown by notion_get_page, so the round trip is only trustworthy if both
-// halves are tested together.
-//
-// The markdown accepted here is a deliberate subset — headings, bullets,
-// numbered items, to-dos, quotes, code fences, dividers, paragraphs, and inline
-// bold/code/links. A fixture that reaches for anything else silently loses it,
-// so the subset is kept small enough to hold in your head.
-//
-// The round trip is lossy in three known ways, all of which today's fixtures
-// avoid: BlocksToMarkdown emits *italic* and ~~strikethrough~~, which
-// splitInline does not parse back, and it indents children two spaces, which
-// MarkdownToBlocks strips. Nesting a fixture bullet therefore flattens it. If a
-// fixture ever needs those, teach this parser first.
+// Supported markdown: headings, bullets, numbered items, to-dos, quotes, code
+// fences, dividers, paragraphs, inline bold/code/links. Italic, strikethrough
+// and nesting do not round-trip.
 
 const (
 	// maxBlocksPerAppend is Notion's limit on children per request.
 	maxBlocksPerAppend = 100
-	// maxRichTextRunes is Notion's limit on one text span. Longer paragraphs
-	// are split across spans rather than rejected.
+	// maxRichTextRunes is Notion's limit on one text span; longer text is split.
 	maxRichTextRunes = 2000
 )
 
@@ -116,13 +99,8 @@ func (c *Client) appendBlocks(ctx context.Context, blockID string, blocks []bloc
 	return nil
 }
 
-// ReplacePageContent trashes a page's existing blocks and writes the markdown
-// in their place, leaving the page id and URL — and therefore any link to it —
-// intact.
-//
-// Re-running the seeder after editing a fixture has to converge on the fixture,
-// not append a second copy of it. Trashing rather than deleting matches what
-// Notion's own UI does, so a mis-seed is recoverable from the workspace trash.
+// ReplacePageContent trashes a page's blocks and writes the markdown in their
+// place, keeping the page id and URL. Trashed blocks are recoverable.
 func (c *Client) ReplacePageContent(ctx context.Context, pageID, markdown string) error {
 	id, err := normalizeID(pageID)
 	if err != nil {
@@ -134,9 +112,7 @@ func (c *Client) ReplacePageContent(ctx context.Context, pageID, markdown string
 		return err
 	}
 	if truncated {
-		// Half-replacing is the one outcome worse than not replacing: the page
-		// would end up neither the old content nor the fixture, and a re-run
-		// would not converge either.
+		// Refuse rather than half-replace a page.
 		return fmt.Errorf("notion: page %s has more than %d top-level blocks, so replacing its "+
 			"contents would leave it half-old and half-new; clear it by hand first", id, maxBlocksPerPage)
 	}
@@ -180,17 +156,15 @@ func (c *Client) PageTitle(ctx context.Context, pageID string) (string, error) {
 	return p.title(), nil
 }
 
-// Bot describes the integration a token authenticates as. WorkspaceName may
-// be empty — Notion only reports it for workspace-owned integrations.
+// Bot describes the integration a token authenticates as. WorkspaceName is
+// empty unless the integration is workspace-owned.
 type Bot struct {
 	Name          string
 	WorkspaceName string
 }
 
-// CurrentBot returns the integration the token authenticates as, via
-// GET /v1/users/me. It doubles as the live credential check for the
-// paste-a-key connection flow: a bad token surfaces here as an
-// APIError before anything is stored.
+// CurrentBot returns the integration the token authenticates as (GET
+// /v1/users/me). It is also the credential check before a token is stored.
 func (c *Client) CurrentBot(ctx context.Context) (Bot, error) {
 	var me struct {
 		Name string `json:"name"`
@@ -208,13 +182,11 @@ func (c *Client) CurrentBot(ctx context.Context) (Bot, error) {
 type SharedPage struct {
 	ID    string
 	Title string
-	// ParentPageID is the page this one sits under, empty when it is not
-	// parented by another page.
+	// ParentPageID is empty when the parent is not a page.
 	ParentPageID string
 }
 
-// SharedPages returns every page the integration can see, newest first. The
-// seeder uses it to default the parent page when none is configured.
+// SharedPages returns every page the integration can see, newest first.
 func (c *Client) SharedPages(ctx context.Context, limit int) ([]SharedPage, error) {
 	pages, err := c.searchPages(ctx, "", limit)
 	if err != nil {
@@ -231,14 +203,8 @@ func (c *Client) SharedPages(ctx context.Context, limit int) ([]SharedPage, erro
 	return out, nil
 }
 
-// RootSharedPages returns the shared pages that are not themselves children of
-// another shared page.
-//
-// This is what keeps auto-discovery working after the first seed. Sharing a
-// page with an integration also exposes everything under it, so once the
-// fixtures exist, "the pages this integration can see" is the parent plus five
-// children — and picking between them by hand every time would be a poor trade
-// for a command whose whole point is being re-runnable.
+// RootSharedPages returns the shared pages that are not children of another
+// shared page. Sharing a page also exposes its children, so this finds the parent.
 func RootSharedPages(pages []SharedPage) []SharedPage {
 	shared := make(map[string]bool, len(pages))
 	for _, p := range pages {
@@ -253,8 +219,7 @@ func RootSharedPages(pages []SharedPage) []SharedPage {
 	return roots
 }
 
-// normalizedParentID returns a page's parent page id in the dashed form the API
-// reports elsewhere, so the two can be compared.
+// normalizedParentID returns a page's parent id in dashed form, for comparison.
 func normalizedParentID(p page) string {
 	if p.Parent.Type != "page_id" || p.Parent.PageID == "" {
 		return ""
@@ -275,8 +240,7 @@ func (c *Client) deleteBlock(ctx context.Context, blockID string) error {
 	return c.http.Do(ctx, httpx.Request{Method: http.MethodDelete, Path: "/v1/blocks/" + url.PathEscape(id)}, nil)
 }
 
-// BlockCount reports how many Notion blocks a markdown body will produce. The
-// seeder's plan output uses it; the blocks themselves are an internal shape.
+// BlockCount reports how many Notion blocks a markdown body will produce.
 func BlockCount(markdown string) int { return len(markdownToBlocks(markdown)) }
 
 // markdownToBlocks converts the supported markdown subset into Notion blocks.
@@ -358,8 +322,7 @@ func numberedItem(content string) (string, bool) {
 	return content[dot+2:], true
 }
 
-// textBlock builds a block of the given type carrying rich text, plus any extra
-// type-level fields (a to-do's checked flag).
+// textBlock builds a rich-text block plus extra type-level fields (e.g. checked).
 func textBlock(blockType, text string, extra map[string]any) blockPayload {
 	payload := map[string]any{"rich_text": textSpans(text)}
 	for k, v := range extra {
@@ -384,11 +347,8 @@ func codeBlock(code, language string) blockPayload {
 	}
 }
 
-// textSpans converts inline markdown into Notion rich-text spans.
-//
-// Only **bold**, `code`, and [text](url) are recognized — the three the
-// fixtures use. Anything else passes through as literal characters, which is
-// the honest failure mode: the text still arrives, it just is not styled.
+// textSpans converts inline markdown into Notion rich-text spans. Only
+// **bold**, `code` and [text](url) are styled; anything else stays literal.
 func textSpans(text string) []richTextPayload {
 	var spans []richTextPayload
 	for _, chunk := range splitInline(text) {
@@ -405,8 +365,7 @@ func textSpans(text string) []richTextPayload {
 		}
 	}
 	if len(spans) == 0 {
-		// Notion accepts an empty array, but a block with no spans renders as a
-		// blank line, which is what an empty input means anyway.
+		// An empty array renders as a blank line.
 		return []richTextPayload{}
 	}
 	return spans
@@ -496,17 +455,8 @@ func chunkRunes(text string, size int) []string {
 }
 
 // AppendToPage appends markdown to the end of an existing page and reports how
-// many blocks it added.
-//
-// The exported counterpart to appendBlocks, and the difference is what it does
-// with markdown rather than with blocks: an approved payload is markdown a human
-// read, so the conversion happens here where a caller cannot pass blocks that
-// nobody saw.
-//
-// Append rather than replace, deliberately. ReplacePageContent next door exists
-// for the seeder, which must converge on a fixture; a write proposed by the agent
-// must never destroy text somebody else wrote, so there is no
-// replace-a-page capability on the agent path at all.
+// many blocks it added. It takes markdown, not blocks, so only what a human
+// approved gets written.
 func (c *Client) AppendToPage(ctx context.Context, pageID, markdown string) (int, error) {
 	id, err := normalizeID(pageID)
 	if err != nil {
@@ -522,19 +472,9 @@ func (c *Client) AppendToPage(ctx context.Context, pageID, markdown string) (int
 	return len(blocks), nil
 }
 
-// WriteCapabilityError rewrites Notion's permission refusal into an instruction.
-//
-// Notion has no endpoint that reports what an integration is allowed to do:
-// /v1/users/me returns its name and workspace and nothing about its
-// capabilities. So a missing "Insert content" capability cannot be caught when a
-// user enables writes — it can only surface here, on the first real attempt, and
-// what Notion says at that point is "restricted_resource", which tells nobody
-// what to go and change.
-//
-// The remedy is a checkbox in Notion's own integration settings, so the error
-// says that. It reaches a human through the action row and the audit view,
-// behind the approval gate, which is the one place this failure mode is
-// harmless.
+// WriteCapabilityError rewrites Notion's "restricted_resource" refusal into an
+// instruction. Notion exposes no capability check, so a missing "Insert content"
+// capability only shows up on the first write.
 func WriteCapabilityError(err error) error {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {

@@ -14,13 +14,8 @@ import (
 	"cortex/internal/jobs"
 )
 
-// The expiry sweep.
-//
-// Expiry is enforced twice because either half alone is insufficient. The
-// approve query refusing a stale row is what stops the write; this sweep is what
-// stops the RUN waiting forever on a decision nobody is ever going to make. A
-// question asked yesterday should get an answer, even if the write it proposed
-// was never approved.
+// The expiry sweep: approval refuses stale rows, and this sweep makes sure the
+// run still gets an answer.
 
 func runExpirySweep(t *testing.T, worker *jobs.ExpireActionsWorker) {
 	t.Helper()
@@ -44,8 +39,7 @@ func TestExpirySweepRetiresUndecidedProposalsAndLeavesFreshOnesAlone(t *testing.
 		`{"project_key":"ATLAS","summary":"Track certification"}`, now.Add(-ttl-time.Hour))
 	fresh := insertAction(t, pool, fixture.userID, fixture.runID, "jira.add_comment",
 		`{"key":"ATLAS-101","body":"Looking into it"}`, now.Add(-time.Hour))
-	// A stale row that was already decided must not be touched: the person got
-	// there first, which is the good outcome.
+	// An already decided stale row must not be touched.
 	decided := insertAction(t, pool, fixture.userID, fixture.runID, "notion.create_page",
 		`{"parent_page_id":"3c34fab12b9b80d68cfbc64d5b8cebe0","title":"Notes","markdown":"x"}`,
 		now.Add(-ttl-time.Hour))
@@ -67,8 +61,6 @@ func TestExpirySweepRetiresUndecidedProposalsAndLeavesFreshOnesAlone(t *testing.
 		t.Errorf("an already-decided row was changed to %q by the sweep", got)
 	}
 
-	// The run's timeline says what happened, so the agent can be told when it
-	// resumes rather than the proposal silently vanishing.
 	if !contains(runEventTypes(t, pool, fixture.runID), "action_failed") {
 		t.Error("the expired proposal produced no event in the run's timeline")
 	}

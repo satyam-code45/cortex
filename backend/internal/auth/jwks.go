@@ -18,20 +18,15 @@ import (
 const GoogleJWKSURL = "https://www.googleapis.com/oauth2/v3/certs"
 
 const (
-	// jwksTTL is how long a fetched key set is trusted before refetching.
-	// Google rotates keys on the order of days; an hour keeps the window for
-	// serving a stale set small without hammering the endpoint.
+	// jwksTTL is how long a fetched key set is trusted.
 	jwksTTL = time.Hour
-	// jwksRefetchCooldown bounds how often an unknown kid can force a refetch.
-	// Without it, a stream of forged tokens with made-up kids would turn every
-	// failed login into an outbound request to Google.
+	// jwksRefetchCooldown limits refetches on unknown kids, so forged tokens
+	// can't turn every failed login into a request to Google.
 	jwksRefetchCooldown = time.Minute
 )
 
-// JWKSCache fetches and caches an RSA JWK set.
-//
-// It refetches when the TTL lapses and, subject to a cooldown, when asked for
-// a kid it does not hold — that is what key rotation looks like from here.
+// JWKSCache fetches and caches an RSA JWK set, refetching on TTL expiry or
+// (after a cooldown) on an unknown kid.
 type JWKSCache struct {
 	url  string
 	http *http.Client
@@ -42,8 +37,8 @@ type JWKSCache struct {
 	fetched time.Time
 }
 
-// NewJWKSCache builds a cache over the JWK set at url. httpClient nil means
-// a default client with a timeout; tests pass an httptest server's client.
+// NewJWKSCache builds a cache over the JWK set at url. nil httpClient uses a
+// default client with a timeout.
 func NewJWKSCache(url string, httpClient *http.Client) *JWKSCache {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}
@@ -51,8 +46,7 @@ func NewJWKSCache(url string, httpClient *http.Client) *JWKSCache {
 	return &JWKSCache{url: url, http: httpClient, ttl: jwksTTL}
 }
 
-// Key returns the RSA public key with the given kid, fetching or refetching
-// the set as needed.
+// Key returns the RSA public key with the given kid, refetching as needed.
 func (c *JWKSCache) Key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -61,9 +55,7 @@ func (c *JWKSCache) Key(ctx context.Context, kid string) (*rsa.PublicKey, error)
 	if key, ok := c.keys[kid]; ok && !stale {
 		return key, nil
 	}
-	// Unknown kid or stale set: refetch, but never more often than the
-	// cooldown — a fresh fetch that still lacks the kid means the token is
-	// forged or ancient, not that Google rotated twice in a minute.
+	// Refetch at most once per cooldown; a fresh set still missing the kid means a forged token.
 	if stale || time.Since(c.fetched) >= jwksRefetchCooldown {
 		if err := c.fetchLocked(ctx); err != nil {
 			return nil, err

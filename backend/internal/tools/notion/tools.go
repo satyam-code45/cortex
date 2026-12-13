@@ -11,36 +11,26 @@ import (
 	"cortex/internal/tools"
 )
 
-// The two read-only Notion tools.
-//
-// Read-only is the same deliberate boundary the Jira tools draw: the agent gets
-// search and retrieval, never page creation or edits. The seeder writes, but it
-// is a CLI the operator runs — not something the model can reach.
+// The two read-only Notion tools: search and page retrieval.
 
 const (
-	// sourceNotion labels evidence produced by this package.
+	// sourceNotion labels evidence from this package.
 	sourceNotion = "notion"
 
-	// defaultSearchResults is used when the model omits max_results.
+	// defaultSearchResults applies when max_results is omitted.
 	defaultSearchResults = 10
-	// maxSearchResults caps one search. Notion titles are long and the URLs
-	// longer, so the ceiling is about prompt budget rather than what Notion
-	// will serve.
+	// maxSearchResults caps one search for prompt budget.
 	maxSearchResults = 25
 
-	// blockPageSize is how many blocks are requested per API page. 100 is
-	// Notion's maximum.
+	// blockPageSize is Notion's maximum page size.
 	blockPageSize = 100
 
-	// maxBlockDepth is how far into a page's block tree notion_get_page
-	// descends. Depth 1 is the page's own children; depth 2 is their children,
-	// which is where the content of nested bullets and toggles lives. Going
-	// deeper multiplies request count for text that is almost always incidental.
+	// maxBlockDepth is how deep notion_get_page descends. Depth 2 covers nested
+	// bullets and toggles; deeper multiplies requests for little text.
 	maxBlockDepth = 2
 
-	// maxBlocksPerPage bounds one page fetch. A runaway page — a meeting-notes
-	// document someone has appended to for a year — would otherwise cost
-	// hundreds of requests and blow the prompt budget in one observation.
+	// maxBlocksPerPage bounds one page fetch so a huge page can't blow the
+	// request count and prompt budget.
 	maxBlocksPerPage = 400
 )
 
@@ -108,11 +98,8 @@ func (t *searchTool) Execute(ctx context.Context, args json.RawMessage) (tools.R
 	}
 
 	if len(pages) == 0 {
-		// Same hazard as an empty Jira search, with an extra twist that is
-		// specific to Notion and bites hard: search matches titles, not body
-		// text, and an integration only ever sees pages explicitly shared with
-		// it. So "no results" is a statement about titles and sharing, not
-		// about whether the workspace records the fact.
+		// Search matches titles only and sees only shared pages, so "no
+		// results" doesn't mean the workspace lacks the fact.
 		return tools.Result{
 			Content: fmt.Sprintf("No Notion pages matched %q.\n\n"+
 				"Note: Notion search matches page TITLES, not the text inside pages, and it only "+
@@ -156,14 +143,9 @@ func (c *Client) searchPages(ctx context.Context, query string, limit int) ([]pa
 	for len(collected) < limit {
 		body := map[string]any{
 			"page_size": min(limit-len(collected), 100),
-			// Pages only. The 2025-09-03 vocabulary replaced "database" with
-			// "data_source"; Cortex reads neither, and asking for pages keeps
-			// data-source rows out of results that would otherwise look like
-			// pages with no readable body.
+			// Pages only; keeps data-source rows (empty-bodied) out of results.
 			"filter": map[string]string{"property": "object", "value": "page"},
-			// Most-recently-edited first, so a truncated result set is the
-			// currently-relevant end of the workspace rather than an arbitrary
-			// slice of it.
+			// Newest first, so a truncated result keeps the relevant end.
 			"sort": map[string]string{"direction": "descending", "timestamp": "last_edited_time"},
 		}
 		if query != "" {
@@ -178,8 +160,7 @@ func (c *Client) searchPages(ctx context.Context, query string, limit int) ([]pa
 			return nil, err
 		}
 		for _, p := range resp.Results {
-			// A trashed page is still returned by search; reading it would
-			// present deleted content as current.
+			// Search still returns trashed pages.
 			if p.InTrash {
 				continue
 			}
@@ -275,18 +256,15 @@ func (t *getPageTool) Execute(ctx context.Context, args json.RawMessage) (tools.
 	}, nil
 }
 
-// fetchBlocks reads a block's children, recursing to maxBlockDepth.
-//
-// It reports whether the fetch hit maxBlocksPerPage, because a silently
-// truncated page is the worst possible failure here: the model would read half
-// a plan and conclude the other half does not exist.
+// fetchBlocks reads a block's children, recursing to maxBlockDepth. It reports
+// truncation at maxBlocksPerPage so the model never mistakes half a page for all of it.
 func (c *Client) fetchBlocks(ctx context.Context, blockID string, depth int) ([]block, bool, error) {
 	budget := maxBlocksPerPage
 	return c.fetchBlocksBudgeted(ctx, blockID, depth, &budget)
 }
 
-// fetchBlocksBudgeted is fetchBlocks with a budget shared across the recursion,
-// so the cap counts every block on the page rather than every block per level.
+// fetchBlocksBudgeted shares one budget across the recursion so the cap is
+// per page, not per level.
 func (c *Client) fetchBlocksBudgeted(ctx context.Context, blockID string, depth int, budget *int) ([]block, bool, error) {
 	var (
 		collected []block

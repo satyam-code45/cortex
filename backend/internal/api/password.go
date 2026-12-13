@@ -17,18 +17,13 @@ import (
 	"cortex/internal/store"
 )
 
-// Email and password sign-in.
-//
-// There is no separate sign-up: a new account and a forgotten password are the
-// same request, "mail me a link to set my password". The link is what proves
-// the person owns the address, so a password is never attached to an address
-// nobody has opened mail for.
+// Email and password sign-in. There is no separate sign-up: both new accounts and
+// resets go through a mailed link, which proves ownership of the address.
 
 const (
 	// passwordLinkTTL is how long a mailed link works.
 	passwordLinkTTL = time.Hour
-	// passwordLinkCooldown is the least time between two links to one address,
-	// so the endpoint cannot be used to flood someone's inbox.
+	// passwordLinkCooldown is the least time between two links to one address.
 	passwordLinkCooldown = time.Minute
 )
 
@@ -48,8 +43,7 @@ type passwordSetRequest struct {
 
 // decodeAuthJSON reads a small JSON body, answering the error itself.
 func (s *Server) decodeAuthJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	// The JSON requirement forces a CORS preflight, the CSRF guard here as on
-	// every mutating endpoint.
+	// Requiring JSON forces a CORS preflight (CSRF guard).
 	if !hasJSONContentType(r) {
 		writeError(w, s.deps.Logger, http.StatusUnsupportedMediaType, "content-type must be application/json")
 		return false
@@ -98,9 +92,7 @@ func (s *Server) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	row, err := q.GetUserPasswordByEmail(r.Context(), email)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) || (err == nil && row.PasswordHash == nil):
-		// One answer for "no such account", "no password yet" and "wrong
-		// password", in the same time, so the form does not reveal who has
-		// an account.
+		// Same answer and timing for no account, no password and wrong password.
 		auth.CheckNoPassword(req.Password)
 		writeError(w, logger, http.StatusUnauthorized, "wrong email or password")
 		return
@@ -121,9 +113,8 @@ func (s *Server) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handlePasswordLink mails a single-use link to set a password: for a new
-// account and for a forgotten password alike. The answer is the same whether
-// or not the address has an account.
+// handlePasswordLink mails a single-use set-password link. The answer is the
+// same whether or not the address has an account.
 func (s *Server) handlePasswordLink(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	var req passwordLinkRequest
@@ -139,8 +130,7 @@ func (s *Server) handlePasswordLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, logger, http.StatusForbidden, "not_allowed")
 		return
 	}
-	// Without a mail server the link can only be logged, which is fine on a
-	// laptop and a leak anywhere else.
+	// Without a mail server the link is only logged: fine locally, a leak elsewhere.
 	if s.deps.SendMail == nil && s.deps.PublicHostname != "" {
 		writeError(w, logger, http.StatusServiceUnavailable, "email sign-in is not set up on this server — sign in with Google")
 		return
@@ -157,8 +147,7 @@ func (s *Server) handlePasswordLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if recent {
-		// The earlier email is on its way; answering as if sent keeps the
-		// cooldown from revealing anything.
+		// Answer as if sent so the cooldown reveals nothing.
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -198,8 +187,8 @@ func (s *Server) handlePasswordLink(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handlePasswordSet spends a mailed link: it sets the password, creating the
-// account on first use, signs out every other session and signs this one in.
+// handlePasswordSet spends a mailed link: sets the password (creating the account
+// if needed), revokes other sessions and signs this one in.
 func (s *Server) handlePasswordSet(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	var req passwordSetRequest
@@ -214,8 +203,7 @@ func (s *Server) handlePasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, logger, http.StatusBadRequest, "this link is incomplete — ask for a new one")
 		return
 	}
-	// Hashed before the link is spent, so a failure here does not cost the
-	// person their link.
+	// Hash before spending the link so a hashing failure doesn't burn it.
 	hashed, err := auth.HashPassword(req.Password)
 	if err != nil {
 		logger.Error("auth: hash password", "error", err)
@@ -239,8 +227,8 @@ func (s *Server) handlePasswordSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ponytail: three statements without a transaction; a failure between them
-	// leaves the link spent, and the person asks for another.
+	// ponytail: no transaction; a failure between statements leaves the link spent,
+	// and the person asks for another.
 	user, err := q.UpsertUser(r.Context(), email)
 	if err == nil {
 		err = q.SetUserPassword(r.Context(), store.SetUserPasswordParams{UserID: user.ID, Hash: hashed})

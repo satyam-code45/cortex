@@ -9,23 +9,8 @@ import (
 	"cortex/internal/tools/jira"
 )
 
-// The indexing crawl.
-//
-// An unbounded-JQL bug is why this file exists. The crawl shipped with
-// `indexJQL = "ORDER BY updated DESC"` — a sort with no restriction — which
-// Atlassian rejects outright:
-//
-//	HTTP 400: Unbounded JQL queries are not allowed here.
-//	          Please add a search restriction to your query.
-//
-// Every Jira index job failed all five attempts and nothing was ever indexed.
-// It reached production green because no test ever executed the crawl: a code
-// review flagged "no tests for the Jira and Gmail crawl pagination loops" and
-// deferred it, and this is precisely the bug that lived in the gap.
-//
-// The important property is therefore not "the JQL is exactly this string" but
-// "the JQL carries a restriction, not just a sort" — a query the API would
-// refuse must fail here rather than at 2am against live Jira.
+// The indexing crawl. Atlassian rejects a sort-only JQL as unbounded, so the
+// key property is that the crawl's JQL carries a restriction.
 
 const (
 	projectSearchPath = "/rest/api/3/project/search"
@@ -40,8 +25,7 @@ func projectsBody(keys ...string) string {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		// The id is a JSON number on the wire, and the client decodes with
-		// UseNumber — a quoted id fails to unmarshal.
+		// The id is a JSON number on the wire; a quoted id fails to unmarshal.
 		fmt.Fprintf(&b, `{"id":%d,"key":%q,"name":%q}`, 10000+i, key, key+" project")
 	}
 	b.WriteString(`],"isLast":true}`)
@@ -70,13 +54,11 @@ func TestIndexCrawlSendsABoundedJQL(t *testing.T) {
 		name string
 		// configured is the project scope passed to NewSource.
 		configured []string
-		// discovered is what /project/search returns; only reached when
-		// configured is empty.
+		// discovered is what /project/search returns, used when configured is empty.
 		discovered []string
 		wantIn     []string
 		wantNotIn  []string
-		// wantProjectLookup asserts whether the crawl had to ask the site which
-		// projects exist.
+		// wantProjectLookup asserts whether the crawl asked the site for projects.
 		wantProjectLookup bool
 	}{
 		{
@@ -86,18 +68,14 @@ func TestIndexCrawlSendsABoundedJQL(t *testing.T) {
 			wantProjectLookup: false,
 		},
 		{
-			// The default. Full access is the product decision — Cortex reads
-			// real data — so an unconfigured crawl still reaches everything the
-			// account can see, it just names those projects explicitly.
+			// Default: unconfigured crawls every visible project, named explicitly.
 			name:              "an unscoped crawl discovers every visible project",
 			discovered:        []string{"ATLAS", "BEACON", "COMET", "KAN"},
 			wantIn:            []string{"project IN (ATLAS, BEACON, COMET, KAN)"},
 			wantProjectLookup: true,
 		},
 		{
-			// Scoping is how an unrelated project is kept out of the vector
-			// store: the site's pre-existing sample project is visible, and the
-			// crawl must not reach it once a scope is set.
+			// A scope keeps unrelated projects out of the vector store.
 			name:              "a scope excludes a visible project",
 			configured:        []string{"ATLAS", "BEACON", "COMET"},
 			discovered:        []string{"ATLAS", "BEACON", "COMET", "KAN"},
@@ -126,7 +104,7 @@ func TestIndexCrawlSendsABoundedJQL(t *testing.T) {
 
 			jql := crawlJQL(t, f, jira.NewSource(f.client(), 10, tt.configured, discardLogger()))
 
-			// The regression itself: a bare sort is what Atlassian rejects.
+			// A bare sort is what Atlassian rejects.
 			if strings.HasPrefix(strings.TrimSpace(jql), "ORDER BY") {
 				t.Errorf("jql is an unbounded query that Atlassian rejects: %q", jql)
 			}
@@ -155,8 +133,7 @@ func TestIndexCrawlSendsABoundedJQL(t *testing.T) {
 	}
 }
 
-// A crawl that cannot name a single project must say so, not fall back to the
-// unbounded query the API refuses.
+// A crawl with no valid project must error, not send an unbounded query.
 func TestIndexCrawlFailsWhenNoProjectIsIndexable(t *testing.T) {
 	t.Parallel()
 
@@ -190,8 +167,7 @@ func TestIndexCrawlFailsWhenNoProjectIsIndexable(t *testing.T) {
 	}
 }
 
-// The crawl's pagination loop: follow nextPageToken, stop on its absence, and
-// never exceed the document cap.
+// Pagination: follow nextPageToken, stop on its absence, never exceed the cap.
 func TestIndexCrawlPagination(t *testing.T) {
 	t.Parallel()
 
@@ -222,8 +198,7 @@ func TestIndexCrawlPagination(t *testing.T) {
 		t.Errorf("second request nextPageToken = %q, want the cursor from page 1", token)
 	}
 
-	// The wider field set is the reason searchIssues is not reused: an indexed
-	// issue is read for meaning, and the description is the point.
+	// The wider field set includes the description.
 	if fields := searches[0].query.Get("fields"); !strings.Contains(fields, "description") {
 		t.Errorf("fields = %q, want the description included", fields)
 	}
@@ -241,8 +216,7 @@ func TestIndexCrawlPagination(t *testing.T) {
 	}
 }
 
-// The document cap bounds the crawl, and it bounds the *requests* too — a cap of
-// 2 must not fetch a second page it will discard.
+// The document cap bounds requests too: a cap of 2 must not fetch a second page.
 func TestIndexCrawlStopsAtTheDocumentCap(t *testing.T) {
 	t.Parallel()
 
@@ -268,15 +242,13 @@ func TestIndexCrawlStopsAtTheDocumentCap(t *testing.T) {
 	}
 }
 
-// One unreadable comment thread must not cost the whole crawl: the issue is
-// still worth indexing, and the next run picks the thread up.
+// One unreadable comment thread must not fail the crawl.
 func TestIndexCrawlSurvivesAnUnreadableCommentThread(t *testing.T) {
 	t.Parallel()
 
 	f := newFakeJira(t, map[string]*route{
 		searchJQLPath: fixtureRoute("search_jql_page1.json"),
-		// Two responses: a 500 is transient, so the client retries it once and a
-		// single scripted response would exhaust the route.
+		// Two responses: the client retries the transient 500 once.
 		"/rest/api/3/issue/ATLAS-101/comment": sequenceRoute(
 			response{status: 500, body: `{"errorMessages":["boom"]}`},
 			response{status: 500, body: `{"errorMessages":["boom"]}`},

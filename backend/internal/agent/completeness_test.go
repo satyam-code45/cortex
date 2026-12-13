@@ -11,16 +11,11 @@ import (
 	"cortex/internal/tools"
 )
 
-// resultTool is a tool that always succeeds with one line of content and one
-// piece of evidence.
 func resultTool(name, content string) *fakeTool {
 	return &fakeTool{
 		name: name,
-		// The shared default schema requires a "q" field, and the validator
-		// rejects undeclared properties, so the arguments these tests script
-		// would be turned into error observations and the tool would never run.
-		// Declaring both argument names keeps the focus on whether the hop
-		// happens rather than on argument validation.
+		// The validator rejects undeclared properties, so declare both argument names
+		// the tests script.
 		schema: json.RawMessage(
 			`{"type":"object","properties":{"jql":{"type":"string"},"query":{"type":"string"}}}`),
 		run: func(_ int, _ json.RawMessage) (tools.Result, error) {
@@ -36,17 +31,10 @@ func resultTool(name, content string) *fakeTool {
 	}
 }
 
-// The completeness check: before the first answer of a run is accepted, the
-// model is asked to re-read it against the question.
-//
-// This exists because prose did not work. Two rounds of increasingly explicit
-// system-prompt instruction still produced live runs that read a document
-// saying the notice arrived by email, said so in the answer, and never opened
-// the mailbox — the third hop landed in one run out of three, twice measured.
-// So the behaviour is enforced by the loop, and these tests hold it there.
+// The completeness check asks the model to re-read its first answer against the
+// question; prompt instructions alone did not make it follow leads.
 
-// A draft answer is not the run's answer: the model gets one chance to notice a
-// gap, and what it says the second time is what the user gets.
+// The draft is not the answer: the post-check reply is what the user gets.
 func TestCompletenessCheckCanReplaceTheAnswer(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "why did the launch slip?")
@@ -58,9 +46,9 @@ func TestCompletenessCheckCanReplaceTheAnswer(t *testing.T) {
 		providerStep{kind: toolsCall, toolCalls: []llm.ToolCall{
 			toolCall("call_1", "jira_search_issues", `{"jql":"project = ATLAS"}`),
 		}},
-		// The draft stops at the lead instead of following it.
+		// The draft stops at the lead.
 		providerStep{kind: toolsCall, text: "ATLAS-1 is blocked on the provider; the notice came by email."},
-		// Handed the check, it goes and reads the email.
+		// Handed the check, it reads the email.
 		providerStep{
 			kind: toolsCall,
 			assert: func(t *testing.T, call recordedCall) {
@@ -101,9 +89,7 @@ func TestCompletenessCheckCanReplaceTheAnswer(t *testing.T) {
 	}
 }
 
-// The check must fire once. It is a guard against an answer that skipped a
-// lead, not a negotiation: re-checking every answer would let a stubborn model
-// burn the whole iteration budget re-drafting.
+// The check fires once, so a stubborn model cannot burn the iteration budget re-drafting.
 func TestCompletenessCheckRunsOnlyOnce(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "what is blocked?")
@@ -115,8 +101,7 @@ func TestCompletenessCheckRunsOnlyOnce(t *testing.T) {
 			toolCall("call_1", "jira_search_issues", `{"jql":"project = ATLAS"}`),
 		}},
 		providerStep{kind: toolsCall, text: "first draft"},
-		// After the check it answers again; that answer is final even though it
-		// is still thin.
+		// The post-check answer is final even though still thin.
 		providerStep{kind: toolsCall, text: "second draft"},
 	)
 
@@ -125,8 +110,7 @@ func TestCompletenessCheckRunsOnlyOnce(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// Three loop calls plus the citation pass. A fifth would mean a second
-	// completeness check, i.e. an unbounded guard.
+	// Three loop calls plus the citation pass; a fifth would mean a second check.
 	if got := provider.callCount(); got != 4 {
 		t.Errorf("provider calls = %d, want 4 (two drafts, one check, one citation pass)", got)
 	}
@@ -146,9 +130,7 @@ func TestCompletenessCheckRunsOnlyOnce(t *testing.T) {
 	}
 }
 
-// Both injected turns have to reach run_events. The draft is what the check is
-// reviewing, so a replay missing it resumes from a conversation that never
-// happened — the run_events reconstruction invariant.
+// Both injected turns must reach run_events, or replay resumes from a conversation that never happened.
 func TestCompletenessCheckTurnsAreReconstructable(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "why did it slip?")

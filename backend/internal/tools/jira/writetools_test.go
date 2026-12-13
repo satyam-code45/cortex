@@ -12,18 +12,8 @@ import (
 	"cortex/internal/tools/jira"
 )
 
-// The Jira write tools.
-//
-// The property every test here asserts, one way or another: calling a write
-// tool changes nothing on the site. The tools read — an issue type has to exist
-// on the target project, a transition has to be available from where the issue
-// sits — and then hand back the finished request as a proposal. The fake site
-// refuses every non-GET and records it, so "performed no side effect" is an
-// assertion about the wire rather than about the code's intentions.
-//
-// The mutating half is exercised separately, through the Writers, which is what
-// the execution job calls after a human approves — and it is handed the FINAL
-// payload, which may differ from what the agent proposed.
+// The Jira write tools. Proposing must change nothing: the fake site refuses
+// and records every non-GET. Writers are tested separately with the approved payload.
 
 const (
 	pathProjectAtlas = "/rest/api/3/project/ATLAS"
@@ -38,10 +28,7 @@ const (
 		`{"id":"31","name":"Done","to":{"name":"Done"}}]}`
 )
 
-// writeRoutes is the read surface the write tools use at proposal time. Each
-// path is scripted generously enough for the tool that needs it: creating an
-// issue reads the project twice (once to confirm it exists, once for its issue
-// types).
+// writeRoutes is the read surface the write tools use at proposal time.
 func writeRoutes() map[string]*route {
 	return map[string]*route{
 		pathProjectAtlas: sequenceRoute(
@@ -101,12 +88,9 @@ func decodeProposal(t *testing.T, raw json.RawMessage) map[string]any {
 	return out
 }
 
-// ---------------------------------------------------------------------------
 // proposing
-// ---------------------------------------------------------------------------
 
-// Every Jira write tool returns a proposal naming its capability,
-// tells the model plainly that nothing has happened, and mutates nothing.
+// Every write tool returns a proposal, says nothing has happened, and mutates nothing.
 func TestJiraWriteToolsProposeWithoutChangingAnything(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -190,9 +174,7 @@ func TestJiraWriteToolsProposeWithoutChangingAnything(t *testing.T) {
 	}
 }
 
-// The proposal is complete and final: a display-only field resolved at proposal
-// time is what lets the approval card name the project, issue or status in words
-// rather than as an opaque key.
+// Display-only fields are resolved at proposal time so the approval card reads well.
 func TestJiraProposalsCarryTheContextTheCardRenders(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -234,8 +216,7 @@ func TestJiraProposalsCarryTheContextTheCardRenders(t *testing.T) {
 	}
 }
 
-// An update proposal records what it is replacing, read at proposal time. A card
-// that showed only "due date: 2026-10-01" hides the thing worth reviewing.
+// An update proposal records the current values it replaces.
 func TestAnUpdateProposalRecordsTheCurrentValues(t *testing.T) {
 	f := newFakeJira(t, writeRoutes())
 	_, tool := writeTool(t, f, "jira_update_issue")
@@ -263,13 +244,10 @@ func TestAnUpdateProposalRecordsTheCurrentValues(t *testing.T) {
 	assertNoMutations(t, f)
 }
 
-// ---------------------------------------------------------------------------
 // validation at proposal time
-// ---------------------------------------------------------------------------
 
-// The tool validates against the live project, and a validation
-// failure comes back as a correctable argument error naming what is valid —
-// never as a 400 after somebody has approved the issue.
+// Validation failures come back as correctable argument errors naming what is
+// valid, not as a 400 after approval.
 func TestJiraWriteToolsRefuseAnInvalidRequest(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -343,8 +321,7 @@ func TestJiraWriteToolsRefuseAnInvalidRequest(t *testing.T) {
 	}
 }
 
-// A project or issue that does not exist is an argument error too, not an
-// outage: the key will be just as wrong the second time.
+// A missing project or issue is an argument error, not an outage.
 func TestJiraWriteToolsRefuseAnUnknownTarget(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -388,12 +365,9 @@ func TestJiraWriteToolsRefuseAnUnknownTarget(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // the executors
-// ---------------------------------------------------------------------------
 
-// The writer performs the payload it is handed — the human-approved
-// one — not whatever the agent originally proposed.
+// The writer performs the human-approved payload, not the original proposal.
 func TestJiraWritersPerformTheApprovedPayload(t *testing.T) {
 	f := newFakeJira(t, map[string]*route{
 		pathIssueCreate: bodyRoute(http.StatusCreated, `{"id":"10999","key":"ATLAS-501"}`),
@@ -424,9 +398,7 @@ func TestJiraWritersPerformTheApprovedPayload(t *testing.T) {
 	}
 }
 
-// Each write tool has exactly one executor, and the two sets name the same
-// capabilities: an approved action with no writer is an approval nothing can
-// carry out.
+// Each write tool has exactly one executor.
 func TestEveryJiraWriteToolHasAnExecutor(t *testing.T) {
 	f := newFakeJira(t, nil)
 	client := f.client()
@@ -436,8 +408,7 @@ func TestEveryJiraWriteToolHasAnExecutor(t *testing.T) {
 		if _, ok := tool.(tools.Proposing); !ok {
 			t.Errorf("%s is not marked as proposing", tool.Name())
 		}
-		// The action name a tool proposes is discoverable only by calling it,
-		// so the mapping is asserted from the writer side and by count here.
+		// A tool's action name is only discoverable by calling it, so check counts here.
 		toolActions[tool.Name()] = true
 	}
 	writerActions := map[string]bool{}
@@ -456,7 +427,7 @@ func TestEveryJiraWriteToolHasAnExecutor(t *testing.T) {
 	if len(toolActions) != len(want) {
 		t.Errorf("write tools = %v, want %d of them", toolActions, len(want))
 	}
-	// Non-goal, asserted so it stays one: nothing here deletes.
+	// Nothing here deletes.
 	for name := range toolActions {
 		if strings.Contains(name, "delete") {
 			t.Errorf("%s exists; deleting is not in this system's vocabulary", name)

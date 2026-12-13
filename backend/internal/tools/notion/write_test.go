@@ -8,14 +8,6 @@ import (
 	"testing"
 )
 
-// The write direction: markdown → Notion blocks.
-//
-// This is the code that produces every committed Notion fixture, and therefore
-// the middle hop of the whole multi-hop story. A regression in splitInline or
-// MarkdownToBlocks would not fail any other test — it would just quietly ship a
-// plan page with the vendor's name rendered as literal asterisks, and the
-// acceptance question would start failing for reasons nothing points at.
-
 // TestMarkdownToBlocks covers each line form the subset accepts.
 func TestMarkdownToBlocks(t *testing.T) {
 	t.Parallel()
@@ -105,8 +97,7 @@ func TestMarkdownToBlocks(t *testing.T) {
 	}
 }
 
-// TestMarkdownToBlocksCodeFence checks that a fence becomes one code block
-// carrying every line, rather than one block per line.
+// A fence becomes one code block, not one block per line.
 func TestMarkdownToBlocksCodeFence(t *testing.T) {
 	t.Parallel()
 
@@ -128,8 +119,7 @@ func TestMarkdownToBlocksCodeFence(t *testing.T) {
 	}
 }
 
-// TestSplitInline covers the three inline forms the subset parses, and the
-// malformed cases that must degrade to literal text rather than swallow it.
+// Malformed inline markup must degrade to literal text, not be swallowed.
 func TestSplitInline(t *testing.T) {
 	t.Parallel()
 
@@ -200,14 +190,8 @@ func TestSplitInline(t *testing.T) {
 	}
 }
 
-// TestFixtureBodiesRoundTrip runs every committed fixture body through the
-// writer and back through the reader.
-//
-// This is the assertion the package comment promises. It reads the real
-// seeder/fixtures/notion.json rather than an inline sample, so that editing a
-// fixture into a construct the writer does not support — a table, a nested
-// bullet — fails here instead of silently producing a page that is missing the
-// line the acceptance question depends on.
+// TestFixtureBodiesRoundTrip runs the real seeder fixtures through the writer
+// and back, so an unsupported construct in a fixture fails here.
 func TestFixtureBodiesRoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -236,9 +220,7 @@ func TestFixtureBodiesRoundTrip(t *testing.T) {
 
 			got := BlocksToMarkdown(decodeAsNotionWould(t, markdownToBlocks(page.Body)))
 
-			// The writer drops blank lines (they are spacing, not content), so
-			// the comparison is line-for-line over the non-blank lines. Every
-			// one of them must survive, with its marker intact.
+			// The writer drops blank lines; every other line must survive intact.
 			wantLines := nonBlankLines(page.Body)
 			gotLines := nonBlankLines(got)
 			if len(gotLines) != len(wantLines) {
@@ -254,12 +236,8 @@ func TestFixtureBodiesRoundTrip(t *testing.T) {
 	}
 }
 
-// decodeAsNotionWould turns write payloads into the read shape.
-//
-// Notion computes plain_text server-side from text.content, and lifts a link
-// target to href; without that step a round trip through our own JSON would
-// compare the writer against nothing. Doing it here keeps the test honest about
-// which half it is exercising.
+// decodeAsNotionWould turns write payloads into the read shape, filling
+// plain_text and href as Notion does server-side.
 func decodeAsNotionWould(t *testing.T, payloads []blockPayload) []block {
 	t.Helper()
 

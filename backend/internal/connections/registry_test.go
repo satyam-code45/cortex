@@ -19,26 +19,20 @@ import (
 	"cortex/internal/connections"
 )
 
-// Per-run tool construction, plus the Gmail-OAuth clause
-// about a Gmail refresh failure: status=error and gmail absent from the user's
-// registry, never replaced by demo data. All provider traffic goes to httptest
-// fakes; the fake Jira records the Basic auth it received, which is how the
-// tests prove a user's tool set was built from THEIR stored credentials.
+// Per-run tool construction. The fake Jira records Basic auth, proving a
+// user's tools were built from their own stored credentials.
 
-// jiraToolNames is the complete Jira tool set a connected site provides.
 var jiraToolNames = []string{
 	"jira_get_comments", "jira_get_issue", "jira_get_issue_history",
 	"jira_list_projects", "jira_search_issues",
 }
 
-// notionToolNames is the complete Notion tool set.
 var notionToolNames = []string{"notion_get_page", "notion_search"}
 
-// gmailToolNames is the complete Gmail tool set.
 var gmailToolNames = []string{"gmail_get_message", "gmail_search"}
 
-// fakeJiraSite is an httptest Jira that records the Basic auth of every
-// request to /rest/api/3/project/search and answers with one project.
+// fakeJiraSite is an httptest Jira that records the Basic auth of each project
+// search request.
 type fakeJiraSite struct {
 	server *httptest.Server
 
@@ -72,8 +66,8 @@ func (f *fakeJiraSite) authSeen() []string {
 	return slices.Clone(f.users)
 }
 
-// fakeGoogleToken is an httptest Google token endpoint whose behaviour each
-// test scripts: a granted refresh, a permanent invalid_grant, or a 500.
+// fakeGoogleToken is a scripted Google token endpoint: granted, invalid_grant
+// or 500.
 type fakeGoogleToken struct {
 	server *httptest.Server
 
@@ -109,7 +103,6 @@ func (f *fakeGoogleToken) respond(status int, body string) {
 	f.status, f.body = status, body
 }
 
-// newBuilder wires a RegistryBuilder whose Google endpoint is the fake.
 func newBuilder(t *testing.T, pool *pgxpool.Pool, google *fakeGoogleToken) (*connections.RegistryBuilder, *connections.Service) {
 	t.Helper()
 	svc := newTestService(t, pool)
@@ -155,9 +148,7 @@ func TestForUserWithZeroConnectionsGetsTheFullDemoRegistry(t *testing.T) {
 	builder, svc := newBuilder(t, pool, nil)
 	userID := insertUser(t, pool)
 
-	// Demo mode is entered on purpose. Zero connections alone used to mean
-	// demo, which handed every new account the deployment owner's real data by
-	// default; now the user asks for it.
+	// Demo mode is opt-in.
 	if err := svc.SetUseDemo(context.Background(), userID, true); err != nil {
 		t.Fatalf("SetUseDemo: %v", err)
 	}
@@ -196,8 +187,7 @@ func TestForUserJiraOnlyBuildsOnlyJiraToolsFromTheirCredentials(t *testing.T) {
 		t.Errorf("sources.Connected = %v, want [jira]", sources.Connected)
 	}
 
-	// ONLY the Jira tool set: no demo clients, no other sources, and no
-	// knowledge-base tool (the corpus IS the demo workspace).
+	// ONLY the Jira tools: no demo, no other sources, no knowledge base.
 	if got := registry.Names(); !slices.Equal(got, jiraToolNames) {
 		t.Errorf("registry names = %v, want exactly the jira tool set %v", got, jiraToolNames)
 	}
@@ -207,8 +197,6 @@ func TestForUserJiraOnlyBuildsOnlyJiraToolsFromTheirCredentials(t *testing.T) {
 		}
 	}
 
-	// The tools were built from THEIR decrypted credentials: executing one
-	// hits their own site with their own basic auth.
 	tool, ok := registry.Get("jira_list_projects")
 	if !ok {
 		t.Fatal("jira_list_projects missing from the user registry")
@@ -257,9 +245,8 @@ func TestForUserDemoToggleRestoresTheFullDemoSet(t *testing.T) {
 	}
 }
 
-// The registry half of the Gmail flow: a permanently failing refresh marks the gmail
-// connection status=error and drops it from THIS user's registry — the run
-// keeps their other sources and never gets demo data instead.
+// A permanently failing Gmail refresh marks the connection errored and drops
+// it; the run keeps other sources and never gets demo data.
 func TestGmailRefreshFailureMarksErrorAndDropsGmailNotReplacedByDemo(t *testing.T) {
 	const refreshToken = "grt-revoked-refresh-token-9999"
 
@@ -287,8 +274,6 @@ func TestGmailRefreshFailureMarksErrorAndDropsGmailNotReplacedByDemo(t *testing.
 		t.Errorf("registry names = %v, want only the jira set %v — gmail absent, no demo substitutes", got, jiraToolNames)
 	}
 
-	// The connection is marked so the UI can offer "reconnect", with a safe
-	// message that never carries the token.
 	var status, lastError string
 	if err := pool.QueryRow(context.Background(),
 		`SELECT status, coalesce(last_error, '') FROM user_connections WHERE user_id = $1 AND source = 'gmail'`,
@@ -306,9 +291,7 @@ func TestGmailRefreshFailureMarksErrorAndDropsGmailNotReplacedByDemo(t *testing.
 	}
 }
 
-// When every connection is errored the builder reports ErrNoUsableSources with
-// an honest empty registry and user-mode sources — the run fails rather than
-// silently answering from the demo workspace.
+// All connections errored: ErrNoUsableSources, no demo fallback.
 func TestForUserWithOnlyErroredConnectionsFailsWithoutDemoFallback(t *testing.T) {
 	pool := testPool(t)
 	google := newFakeGoogleToken(t)
@@ -333,8 +316,7 @@ func TestForUserWithOnlyErroredConnectionsFailsWithoutDemoFallback(t *testing.T)
 	}
 }
 
-// A transient Google failure (5xx) must not mark the connection: River retries
-// the run, and the user must not see "reconnect" over a hiccup.
+// A transient Google 5xx must not mark the connection; River retries.
 func TestGmailTransientRefreshFailureIsRetriedNotMarked(t *testing.T) {
 	pool := testPool(t)
 	google := newFakeGoogleToken(t)
@@ -361,7 +343,6 @@ func TestGmailTransientRefreshFailureIsRetriedNotMarked(t *testing.T) {
 	}
 }
 
-// User B's registry is built from user B's connections alone.
 func TestForUserNeverSeesAnotherUsersConnections(t *testing.T) {
 	pool := testPool(t)
 	jiraSite := newFakeJiraSite(t)
@@ -376,7 +357,6 @@ func TestForUserNeverSeesAnotherUsersConnections(t *testing.T) {
 		t.Fatalf("save notion for B: %v", err)
 	}
 
-	// B gets ONLY their notion tools — not A's jira.
 	registryB, sourcesB, err := builder.ForUser(context.Background(), userB)
 	if err != nil {
 		t.Fatalf("ForUser(B): %v", err)
@@ -388,13 +368,11 @@ func TestForUserNeverSeesAnotherUsersConnections(t *testing.T) {
 		t.Errorf("B's registry = %v, want only the notion set %v (never A's jira)", got, notionToolNames)
 	}
 
-	// C has connected nothing and has not asked for the demo, so C has nothing
-	// to search — and in particular does not inherit A's or B's sources.
+	// C connected nothing and did not ask for the demo: no inherited sources.
 	if _, _, err := builder.ForUser(context.Background(), userC); !errors.Is(err, connections.ErrNoSourcesConnected) {
 		t.Errorf("ForUser(C) error = %v, want ErrNoSourcesConnected", err)
 	}
 
-	// A's registry really is A's.
 	registryA, sourcesA, err := builder.ForUser(context.Background(), userA)
 	if err != nil {
 		t.Fatalf("ForUser(A): %v", err)
@@ -407,8 +385,6 @@ func TestForUserNeverSeesAnotherUsersConnections(t *testing.T) {
 	}
 }
 
-// A user with gmail connected and a working refresh gets the gmail tool set —
-// built from their stored refresh token via the eager credential check.
 func TestForUserGmailOnlyBuildsGmailToolsAfterASuccessfulRefresh(t *testing.T) {
 	const refreshToken = "grt-alive-refresh-token"
 

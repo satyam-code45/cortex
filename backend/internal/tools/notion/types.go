@@ -11,17 +11,11 @@ import (
 	"cortex/internal/tools"
 )
 
-// Notion REST response shapes, narrowed to the fields Cortex reads.
-//
-// As in the Jira package, these structs are the compaction boundary: a field
-// that is not declared here never reaches the model.
+// Notion REST response shapes, narrowed to the fields Cortex reads. An
+// undeclared field never reaches the model.
 
-// richText is one span of Notion rich text.
-//
-// PlainText is the flattened content Notion computes for us, which is why the
-// nested text/mention/equation variants do not need modelling: a mention of a
-// person or a date still arrives with its rendered text, so a plan that says
-// "owner: @Priya Raman" reads correctly without understanding mentions.
+// richText is one span of Notion rich text. PlainText already renders
+// mentions and equations, so those variants are not modelled.
 type richText struct {
 	Type        string `json:"type"`
 	PlainText   string `json:"plain_text"`
@@ -41,7 +35,7 @@ type textContent struct {
 	Checked bool `json:"checked"`
 	// Language is set on code blocks.
 	Language string `json:"language"`
-	// Title is set on child_page blocks, which carry no rich text.
+	// Title is set on child_page blocks.
 	Title string `json:"title"`
 }
 
@@ -59,14 +53,12 @@ type block struct {
 	Children []block `json:"-"`
 }
 
-// blockListResponse is the body of GET /v1/blocks/{id}/children.
 type blockListResponse struct {
 	Results    []block `json:"results"`
 	NextCursor string  `json:"next_cursor"`
 	HasMore    bool    `json:"has_more"`
 }
 
-// page is a Notion page object.
 type page struct {
 	Object         string                  `json:"object"`
 	ID             string                  `json:"id"`
@@ -81,10 +73,8 @@ type page struct {
 	} `json:"parent"`
 }
 
-// pageProperty is one property of a page. A page parented by another page has
-// only a title; a row of a Notion database has many, and for a row they are
-// usually the whole record — a people list or a tracker keeps everything in
-// properties and leaves the body empty. So the common types are read too.
+// pageProperty is one property of a page. Database rows often keep the whole
+// record in properties, so the common types are read.
 type pageProperty struct {
 	Type        string     `json:"type"`
 	Title       []richText `json:"title"`
@@ -200,18 +190,14 @@ func (p *page) propertiesMarkdown() string {
 	return b.String()
 }
 
-// searchResponse is the body of POST /v1/search.
 type searchResponse struct {
 	Results    []page `json:"results"`
 	NextCursor string `json:"next_cursor"`
 	HasMore    bool   `json:"has_more"`
 }
 
-// title returns the page's title, or a fallback when it has none.
-//
-// An untitled page is real — Notion creates one whenever someone hits the "new
-// page" button — and rendering it as an empty string would produce a citation
-// with no label.
+// title returns the page's title, or "(untitled)" so citations always have a
+// label.
 func (p *page) title() string {
 	for _, prop := range p.Properties {
 		if prop.Type != "title" {
@@ -233,27 +219,17 @@ func flattenPlain(spans []richText) string {
 	return strings.TrimSpace(b.String())
 }
 
-// idPattern matches a Notion object id: a UUID with or without dashes.
-//
-// Ids are interpolated into request paths, so they are validated rather than
-// merely escaped. A strict check also gives the model a precise correction when
-// it passes a page *title* where an id belongs, which is the mistake it
-// actually makes.
+// idPattern matches a Notion object id: a UUID with or without dashes. Ids go
+// into request paths, so they are validated, not just escaped.
 var idPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// normalizeID validates a page or block id and renders it in dashed form.
-//
-// Notion accepts both spellings and returns the dashed one, so normalizing here
-// means the dedupe key in the agent loop sees one id rather than two forms of
-// the same one.
+// normalizeID validates a page or block id and renders it in dashed form, so
+// the agent loop's dedupe key sees one spelling.
 func normalizeID(id string) (string, error) {
 	trimmed := strings.TrimSpace(id)
 
-	// A pasted Notion URL ends in the id, so accept that rather than making the
-	// model reverse-engineer it. Order matters: take the last path segment
-	// first, then strip a title slug only when what follows the final dash is
-	// actually a 32-hex id. Trimming at the last dash unconditionally would
-	// reduce a perfectly good dashed UUID to its final group and then reject it.
+	// Accept a pasted Notion URL. Strip a title slug only when the part after
+	// the last dash is a 32-hex id, or a dashed UUID would lose all but its last group.
 	if idx := strings.LastIndex(trimmed, "/"); idx >= 0 {
 		trimmed = trimmed[idx+1:]
 	}
@@ -267,7 +243,7 @@ func normalizeID(id string) (string, error) {
 	}
 
 	if !idPattern.MatchString(trimmed) {
-		// Wrapped so the loop does not retry: an invalid id stays invalid.
+		// ErrInvalidArgument stops the loop retrying.
 		return "", fmt.Errorf("%q is not a valid Notion page id; expected a UUID like "+
 			"3c34fab1-2b9b-80d6-8cfb-c64d5b8cebe0, which notion_search returns for every result: %w",
 			id, tools.ErrInvalidArgument)
@@ -278,12 +254,8 @@ func normalizeID(id string) (string, error) {
 		compact[0:8], compact[8:12], compact[12:16], compact[16:20], compact[20:32]), nil
 }
 
-// parseNotionTime parses an ISO-8601 timestamp, returning nil when it is absent
-// or unparseable.
-//
-// Nil rather than the zero time, for the same reason as Jira: Evidence.Timestamp
-// is rendered in citations, and a missing timestamp should read as unknown
-// rather than as the year 1.
+// parseNotionTime parses an ISO-8601 timestamp, returning nil (not the zero
+// time) when it is absent or unparseable.
 func parseNotionTime(value string) *time.Time {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -297,9 +269,8 @@ func parseNotionTime(value string) *time.Time {
 	return nil
 }
 
-// formatDate renders a Notion timestamp as a bare date, which is the resolution
-// the agent reasons at. Unparseable values fall back to the raw string so
-// information is never silently dropped.
+// formatDate renders a Notion timestamp as a bare date. Unparseable values are
+// returned as is.
 func formatDate(value string) string {
 	if strings.TrimSpace(value) == "" {
 		return "unknown"
@@ -310,6 +281,5 @@ func formatDate(value string) string {
 	return value
 }
 
-// snippet shortens text for an EvidenceItem. The cap lives with the evidence
-// schema it serves, in package tools.
+// snippet shortens text for an EvidenceItem.
 func snippet(text string) string { return tools.Snippet(text) }

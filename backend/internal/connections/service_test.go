@@ -13,14 +13,8 @@ import (
 	"cortex/internal/connections"
 )
 
-// Connections storage.
-//
-// The invariants under test: what the database holds for a
-// connection is ciphertext (round-trippable under the configured secret, never
-// the plaintext), identity carries display facts only, (user_id, source) is
-// unique, delete removes the row, and a user's mode returns to demo only when
-// no connections remain (or the demo toggle is on) — an errored connection
-// still counts.
+// Connections storage: ciphertext at rest, display-only identity, one row per
+// (user, source), and mode rules (errored connections still count).
 
 func TestConnectionCredentialsRoundTripAsCiphertext(t *testing.T) {
 	const apiToken = "atlassian-api-token-super-secret-0042"
@@ -40,8 +34,7 @@ func TestConnectionCredentialsRoundTripAsCiphertext(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	// The stored bytes are ciphertext: they differ from the plaintext and do
-	// not contain the token.
+	// Stored bytes differ from the plaintext and don't contain the token.
 	var ciphertext []byte
 	if err := pool.QueryRow(ctx,
 		`SELECT credentials_ciphertext FROM user_connections WHERE user_id = $1 AND source = 'jira'`,
@@ -52,7 +45,6 @@ func TestConnectionCredentialsRoundTripAsCiphertext(t *testing.T) {
 		t.Fatal("the database holds the plaintext API token")
 	}
 
-	// And they decrypt back to exactly what was stored.
 	var loaded connections.JiraCredentials
 	if err := svc.Load(ctx, userID, connections.SourceJira, &loaded); err != nil {
 		t.Fatalf("Load: %v", err)
@@ -91,7 +83,6 @@ func TestConnectionIdentityCarriesNoSecrets(t *testing.T) {
 		t.Errorf("identity %q contains the API token", identityJSON)
 	}
 
-	// List — what the API layer shows — reports identity and status only.
 	infos, err := svc.List(ctx, userID)
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -119,15 +110,13 @@ func TestConnectionIdentityCarriesNoSecrets(t *testing.T) {
 	}
 }
 
-// One connection per (user, source): the schema enforces it, and Save upserts
-// so a reconnect replaces rather than duplicates.
+// One connection per (user, source); Save upserts so a reconnect replaces.
 func TestOneConnectionPerUserAndSource(t *testing.T) {
 	pool := testPool(t)
 	svc := newTestService(t, pool)
 	userID := insertUser(t, pool)
 	ctx := context.Background()
 
-	// The constraint itself: a raw duplicate insert must be a unique violation.
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO user_connections (user_id, source, credentials_ciphertext) VALUES ($1, 'notion', '\x00'::bytea)`,
 		userID); err != nil {
@@ -141,8 +130,7 @@ func TestOneConnectionPerUserAndSource(t *testing.T) {
 		t.Errorf("duplicate (user, source) insert error = %v, want a unique violation (23505)", err)
 	}
 
-	// Save twice for the same source: still one row, second credentials win,
-	// and error state is cleared by the reconnect.
+	// Second credentials win and the reconnect clears error state.
 	if err := svc.Save(ctx, userID, connections.SourceJira,
 		connections.JiraCredentials{BaseURL: "https://a.atlassian.net", Email: "a@x.test", APIToken: "token-one"},
 		map[string]string{"site_url": "https://a.atlassian.net"}); err != nil {
@@ -204,9 +192,8 @@ func TestDeleteRemovesTheConnection(t *testing.T) {
 	}
 }
 
-// Mode is all-or-nothing by design: demo only with zero connections or the
-// explicit toggle; any connection — including an errored one — keeps the user
-// in user mode so demo data never silently stands in for real sources.
+// Mode is all-or-nothing: any connection, even an errored one, keeps the user
+// in user mode.
 func TestModeIsDemoOnlyWithNoConnectionsOrTheToggle(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -215,22 +202,14 @@ func TestModeIsDemoOnlyWithNoConnectionsOrTheToggle(t *testing.T) {
 		demoAvailable   bool
 		want            string
 	}{
-		// Zero connections is NOT demo. It used to be, which made the
-		// deployment owner's real Jira and mailbox the default identity of
-		// every new account; the demo workspace is now somewhere a user opts
-		// into.
+		// Zero connections is not demo: the demo is opt-in.
 		{"zero connections is none", 0, false, true, connections.ModeNone},
 		{"one connection is user", 1, false, true, agent.ModeUser},
 		{"three connections is user", 3, false, true, agent.ModeUser},
 		{"toggle forces demo despite connections", 2, true, true, agent.ModeDemo},
 		{"toggle with zero connections is demo", 0, true, true, agent.ModeDemo},
 
-		// A toggle with no demo behind it is inert rather than authoritative.
-		// The row outlives the configuration that justified it: an operator who
-		// removes the demo credentials leaves every opted-in user with
-		// use_demo_workspace still true, and the UI hides the control when
-		// there is no demo — so treating the stale flag as demo mode would
-		// strand those users with no way to turn it off.
+		// A stale toggle with no demo behind it is inert.
 		{"toggle without a demo falls back to their own sources", 2, true, false, agent.ModeUser},
 		{"toggle without a demo and nothing connected is none", 0, true, false, connections.ModeNone},
 	}
@@ -246,8 +225,7 @@ func TestModeIsDemoOnlyWithNoConnectionsOrTheToggle(t *testing.T) {
 
 func TestModeReturnsToNoneWhenTheLastConnectionGoes(t *testing.T) {
 	pool := testPool(t)
-	// A deployment that HAS a demo workspace, so the toggle assertion at the
-	// end is testing the toggle rather than the absence of a demo.
+	// A deployment with a demo, so the toggle assertion is meaningful.
 	svc := newTestServiceWithDemo(t, pool, "jira", "notion")
 	userID := insertUser(t, pool)
 	ctx := context.Background()
@@ -290,7 +268,6 @@ func TestModeReturnsToNoneWhenTheLastConnectionGoes(t *testing.T) {
 		t.Errorf("mode with an errored connection = %q, want user (an errored source must never demote to demo)", got)
 	}
 
-	// Deleting one of two keeps user mode; deleting the last returns to demo.
 	if err := svc.Delete(ctx, userID, connections.SourceGmail); err != nil {
 		t.Fatalf("Delete gmail: %v", err)
 	}

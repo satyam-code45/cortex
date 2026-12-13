@@ -13,15 +13,6 @@ import (
 	"cortex/internal/tools/notion"
 )
 
-// The two Notion tools against recorded fixtures.
-//
-// Two things are checked at once. Field mapping: notion_search
-// returns page id, title, last_edited and url, and notion_get_page returns the
-// page's blocks as markdown — nothing wider. And Evidence: every tool result
-// must carry it (the tool contract makes that non-negotiable), because the
-// citations are built by joining an answer back to evidence rows, and a tool
-// that returns content without evidence produces claims nothing can source.
-
 // mustExecute runs a tool and fails the test on error.
 func mustExecute(t *testing.T, tool tools.Tool, args string) tools.Result {
 	t.Helper()
@@ -42,10 +33,8 @@ func mustTime(t *testing.T, value string) time.Time {
 	return parsed
 }
 
-// assertEvidence checks the invariants required of a Notion EvidenceItem:
-// the source system, the page id, the title, a clickable URL, a non-empty
-// snippet, and a last-edited timestamp that is either absent or right — never
-// the zero time.
+// assertEvidence checks a Notion EvidenceItem; the timestamp may be absent but
+// never the zero time.
 func assertEvidence(t *testing.T, item tools.EvidenceItem, wantID, wantTitle, wantURL, wantTimestamp string) {
 	t.Helper()
 	if item.Source != "notion" {
@@ -109,8 +98,7 @@ func TestSearchPagesFieldMappingAndEvidence(t *testing.T) {
 		t.Errorf("Authorization = %q, want the bearer integration secret", got)
 	}
 
-	// Pages only, in the 2025-09-03+ vocabulary (`page`, never
-	// `database`).
+	// Pages only (`page`, never `database`).
 	var body struct {
 		Query  string `json:"query"`
 		Filter struct {
@@ -128,8 +116,7 @@ func TestSearchPagesFieldMappingAndEvidence(t *testing.T) {
 		t.Errorf("search filter = %+v, want {property:object value:page}", body.Filter)
 	}
 
-	// Field mapping: id, title and last-edited date on the line; nothing that
-	// would only come from a wider field set.
+	// Field mapping: id, title and last-edited date.
 	for _, want := range []string{
 		"Atlas Q2 Plan",
 		testPageID,
@@ -142,8 +129,7 @@ func TestSearchPagesFieldMappingAndEvidence(t *testing.T) {
 			t.Errorf("content is missing %q\ngot:\n%s", want, result.Content)
 		}
 	}
-	// A trashed page is deleted content; presenting it as current would be a
-	// citation to something that no longer exists.
+	// Trashed pages are excluded.
 	if strings.Contains(result.Content, "Deleted Draft") {
 		t.Errorf("content includes a trashed page\ngot:\n%s", result.Content)
 	}
@@ -159,10 +145,7 @@ func TestSearchPagesFieldMappingAndEvidence(t *testing.T) {
 		"2026-06-02T08:00:00Z")
 }
 
-// The compact search result is "page id, title, last_edited,
-// url" — four fields, and the Evidence contract is stated separately on the
-// next line, so the URL is owed to the model in the observation itself and not
-// only to the citation layer.
+// The URL belongs in the observation itself, not only in Evidence.
 func TestSearchPagesContentCarriesTheURL(t *testing.T) {
 	fake := newFakeNotion(t, map[string]*route{
 		pathSearch: fixtureRoute("search_pages.json"),
@@ -177,9 +160,7 @@ func TestSearchPagesContentCarriesTheURL(t *testing.T) {
 	}
 }
 
-// An empty result set must still return a usable result with a non-nil (if
-// empty) Evidence slice, and must say what "no results" does and does not mean
-// — Notion search matches titles only.
+// No results still returns non-nil Evidence and explains title-only matching.
 func TestSearchPagesEmptyResult(t *testing.T) {
 	fake := newFakeNotion(t, map[string]*route{
 		pathSearch: fixtureRoute("search_empty.json"),
@@ -216,8 +197,7 @@ func TestGetPageRendersMarkdownWithEvidence(t *testing.T) {
 
 	result := mustExecute(t, tool, `{"page_id":"`+testPageID+`"}`)
 
-	// The page itself, then its blocks, then the nested block's children:
-	// the converter recurses to depth 2 and no further.
+	// Page, blocks, then nested children: depth 2 and no further.
 	if n := len(fake.requestsTo(pathPage)); n != 1 {
 		t.Errorf("requests to %s = %d, want 1", pathPage, n)
 	}
@@ -233,8 +213,7 @@ func TestGetPageRendersMarkdownWithEvidence(t *testing.T) {
 		}
 	}
 
-	// The page header carries the title and last-edited date; the body is the
-	// converted markdown, nested content included.
+	// Header has title and date; body is markdown with nested content.
 	for _, want := range []string{
 		testPageTitle,
 		testPageID,
@@ -257,9 +236,7 @@ func TestGetPageRendersMarkdownWithEvidence(t *testing.T) {
 	assertEvidence(t, result.Evidence[0], testPageID, testPageTitle, testPageURL, testPageEdited)
 }
 
-// An id the model invented (a title, a truncated id) must come back as an
-// invalid-argument error, not a request: the loop feeds that straight back as
-// an observation the model can correct, and retrying it would be pointless.
+// An invented id is an invalid-argument error, never a request.
 func TestGetPageRejectsInvalidID(t *testing.T) {
 	fake := newFakeNotion(t, map[string]*route{})
 	_, tool := fake.tool("notion_get_page")
@@ -276,10 +253,7 @@ func TestGetPageRejectsInvalidID(t *testing.T) {
 	}
 }
 
-// A page that exists but was never shared with the integration comes back 404
-// with object_not_found. The error must survive as a typed, permanent failure
-// and must never carry the request URL — errors become tool observations and
-// rows in run_events.
+// An unshared page (404 object_not_found) is a typed, permanent, URL-free error.
 func TestGetPageNotFoundIsPermanentAndURLFree(t *testing.T) {
 	fake := newFakeNotion(t, map[string]*route{
 		pathPage: bodyRoute(http.StatusNotFound,
@@ -335,8 +309,7 @@ func TestServerErrorIsRetryable(t *testing.T) {
 	}
 }
 
-// The Notion tool set is exactly the two read-only tools. The
-// agent must not be handed a way to write to the workspace.
+// The read tool set must contain no write tools.
 func TestToolSetIsReadOnly(t *testing.T) {
 	fake := newFakeNotion(t, map[string]*route{})
 	set := notion.NewTools(fake.client())

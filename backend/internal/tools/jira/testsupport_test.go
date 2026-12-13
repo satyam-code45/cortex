@@ -15,13 +15,8 @@ import (
 	"cortex/internal/tools/jira"
 )
 
-// Test support: a fake Jira site.
-//
-// No test in this package may touch the network — the fixtures under testdata/
-// are recorded response shapes, and every request is served by httptest. That
-// also makes the *requests* assertable, which matters for the endpoint
-// migration: the client must call GET /rest/api/3/search/jql and must never
-// fall back to the removed /rest/api/3/search (410 Gone on a real site).
+// Test support: a fake Jira site. No test touches the network; requests are
+// served from testdata/ fixtures and recorded so they can be asserted.
 
 const (
 	testEmail    = "dev@cortex.test"
@@ -48,10 +43,8 @@ type response struct {
 	body string
 }
 
-// route is the scripted response sequence for one path: the first request gets
-// responses[0], the second responses[1], and so on. A request past the end is a
-// test failure, which is what makes "how many times did the client call this?"
-// assertable.
+// route is the scripted response sequence for one path. A request past the end
+// fails the test, which makes call counts assertable.
 type route struct {
 	responses []response
 }
@@ -111,8 +104,7 @@ func (f *fakeJira) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 
 	if rt == nil {
-		// An unrouted path is a test failure: it means the client called an
-		// endpoint the test did not expect.
+		// An unrouted path means the client called an unexpected endpoint.
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"errorMessages":["fakeJira: no route for ` + r.URL.Path + `"]}`))
@@ -164,23 +156,14 @@ func (f *fakeJira) requestCount() int {
 	return len(f.requests)
 }
 
-// client builds an unscoped Client pointed at the fake site.
-//
-// Unscoped because these tests assert what the tools do with a response, not
-// how a project pin rewrites a request — the pin has its own tests in
-// scope_test.go, which use scopedClient below. A test that wants to see the
-// exact JQL the client sends should use the scoped one.
-//
-// MinInterval is negative to disable the request throttle: the throttle exists
-// to keep the seeder under Jira's rate limit, and paying 120ms per request here
-// would only slow the suite down.
+// client builds an unscoped Client pointed at the fake site, with throttling
+// disabled. Use scopedClient to assert the exact JQL sent.
 func (f *fakeJira) client() *jira.Client {
 	f.t.Helper()
 	return f.buildClient(nil, true)
 }
 
-// scopedClient builds a Client confined to the given project keys, as the demo
-// workspace's client is.
+// scopedClient builds a Client confined to the given project keys.
 func (f *fakeJira) scopedClient(projects ...string) *jira.Client {
 	f.t.Helper()
 	return f.buildClient(projects, false)
@@ -215,7 +198,7 @@ func (f *fakeJira) scopedToolSet(projects ...string) map[string]tools.Tool {
 	return byName
 }
 
-// toolSet builds the four tools against the fake site, keyed by name.
+// toolSet builds the read tools against the fake site, keyed by name.
 func (f *fakeJira) toolSet() (*jira.Client, map[string]tools.Tool) {
 	f.t.Helper()
 	client := f.client()

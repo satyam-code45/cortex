@@ -12,12 +12,8 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// The send tool proposes; it never sends.
-//
-// The sharpest assertion in this file is a count of zero: executing the tool
-// must leave the fake Gmail API with no mutating request on it at all. That is
-// what "the agent loop cannot cause a side effect" means in practice, and it is
-// checkable from outside the package.
+// The send tool proposes; it never sends. Executing it must leave no
+// mutating request on the fake API.
 
 const pathSend = "/gmail/v1/users/me/messages/send"
 
@@ -74,8 +70,7 @@ func TestSendEmailProposesWithoutTouchingTheMailbox(t *testing.T) {
 		t.Fatalf("Execute: %v", err)
 	}
 
-	// Nothing was sent, and nothing was even read: this call had no reply to
-	// resolve, so the mailbox was not touched at all.
+	// No reply to resolve, so no request at all.
 	if got := f.requestCount(); got != 0 {
 		t.Errorf("HTTP requests = %d, want 0 — proposing must not touch the mailbox", got)
 	}
@@ -95,14 +90,12 @@ func TestSendEmailProposesWithoutTouchingTheMailbox(t *testing.T) {
 		t.Errorf("proposal carries %d evidence items, want 0", len(result.Evidence))
 	}
 
-	// The payload is the complete message: every field a person needs to judge
-	// it is resolved here, not deferred to execution.
+	// The payload is the complete, resolved message.
 	payload := decodeProposal(t, result)
 	if payload["from"] != "satyam@example.com" {
 		t.Errorf("from = %v, want the authenticated mailbox", payload["from"])
 	}
-	// Addresses are normalized rather than echoed, so the check is on the
-	// address itself rather than on the exact rendering.
+	// Addresses are normalized, so check the address, not the rendering.
 	to, _ := payload["to"].([]any)
 	if len(to) != 2 ||
 		!strings.Contains(to[0].(string), "ines@vantage.test") ||
@@ -127,8 +120,7 @@ func TestSendEmailProposesWithoutTouchingTheMailbox(t *testing.T) {
 	}
 }
 
-// Threading is resolved at proposal time, which is a READ. What executes must be
-// fully determined by the payload a person approved.
+// Threading is resolved at proposal time with a read only.
 func TestSendEmailResolvesAReplyWithReadsOnly(t *testing.T) {
 	const original = `{
 		"id": "18f2a3b4c5d6e7f8",
@@ -181,17 +173,14 @@ func TestSendEmailResolvesAReplyWithReadsOnly(t *testing.T) {
 	if payload["subject"] != "Re: Sandbox notice" {
 		t.Errorf("subject = %v, want the inherited subject prefixed with Re:", payload["subject"])
 	}
-	// The recipient defaults to whoever wrote the message being replied to,
-	// rather than being re-derived by the model.
+	// The recipient defaults to the original sender.
 	to, _ := payload["to"].([]any)
 	if len(to) != 1 || !strings.Contains(to[0].(string), "ines@vantage.test") {
 		t.Errorf("to = %v, want the original sender", payload["to"])
 	}
 }
 
-// The recipient allowlist is enforced at proposal time, so an out-of-policy
-// address is a correctable observation rather than a failure discovered after
-// somebody approved the message.
+// The recipient allowlist is enforced at proposal time.
 func TestRecipientsOutsideTheAllowlistAreRefusedAtProposalTime(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -293,8 +282,7 @@ func TestSendEmailRefusesAnIncompleteMessage(t *testing.T) {
 	}
 }
 
-// The executor is the only thing that sends, and it sends exactly what it was
-// handed — the payload a person approved.
+// The executor sends exactly the approved payload.
 func TestTheExecutorSendsTheApprovedPayload(t *testing.T) {
 	f := newFakeGmail(t, map[string]*route{
 		pathSend: bodyRoute(200, `{"id":"msg-9001","threadId":"thread-77"}`),
@@ -348,7 +336,7 @@ func TestTheExecutorSendsTheApprovedPayload(t *testing.T) {
 		}
 	}
 
-	// What came back is recorded so the audit trail can point at the message.
+	// The sent message id is recorded for the audit trail.
 	if outcome.Detail["message_id"] != "msg-9001" {
 		t.Errorf("outcome detail = %v, want the new message id", outcome.Detail)
 	}
@@ -357,9 +345,7 @@ func TestTheExecutorSendsTheApprovedPayload(t *testing.T) {
 	}
 }
 
-// A human may have edited the recipients before approving, and an edited payload
-// has never been through the proposal-time check — so the policy is enforced
-// once more immediately before the send.
+// An edited payload is re-checked against the allowlist before sending.
 func TestTheExecutorReChecksTheAllowlistOnAnEditedPayload(t *testing.T) {
 	f := newFakeGmail(t, map[string]*route{
 		pathSend: bodyRoute(200, `{"id":"msg-9002","threadId":"t"}`),
@@ -383,8 +369,7 @@ func TestTheExecutorReChecksTheAllowlistOnAnEditedPayload(t *testing.T) {
 	}
 }
 
-// The send tool is marked as proposing, which is how the prompt and the registry
-// know a run can propose writes before any tool has been called.
+// The send tool is marked as proposing.
 func TestTheSendToolIsMarkedAsProposing(t *testing.T) {
 	f := newFakeGmail(t, map[string]*route{})
 	tool := writeTool(t, f, gmail.WriteConfig{Sender: "satyam@vantage.test"})

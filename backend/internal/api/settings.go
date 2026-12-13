@@ -11,8 +11,7 @@ import (
 	"cortex/internal/llm"
 )
 
-// llmKeyResponse is what the API ever says about a stored key: provider and
-// last4. The key itself is returned by no endpoint, logged by no handler.
+// llmKeyResponse is all the API ever reveals about a stored key.
 type llmKeyResponse struct {
 	Provider string `json:"provider"`
 	Last4    string `json:"last4"`
@@ -44,9 +43,8 @@ func (s *Server) handleGetLLMKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.deps.Logger, http.StatusOK, llmKeyResponse{Provider: provider, Last4: last4})
 }
 
-// handlePutLLMKey validates a key against its provider with one live call and
-// stores it encrypted. 422 carries the provider's reason so the user can fix
-// their key; nothing about the key is ever logged.
+// handlePutLLMKey validates a key with one live provider call and stores it
+// encrypted. 422 carries the provider's reason; the key is never logged.
 func (s *Server) handlePutLLMKey(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	user, ok := auth.UserFrom(r.Context())
@@ -69,8 +67,7 @@ func (s *Server) handlePutLLMKey(w http.ResponseWriter, r *http.Request) {
 	switch req.Provider {
 	case "openai":
 	case "gemini":
-		// The schema admits gemini so this is an API rejection, not a migration
-		// waiting to happen — flipping it later is an implementation, not DDL.
+		// The schema already allows gemini; only the API rejects it for now.
 		writeError(w, logger, http.StatusUnprocessableEntity, "gemini support is coming soon")
 		return
 	default:
@@ -85,8 +82,7 @@ func (s *Server) handlePutLLMKey(w http.ResponseWriter, r *http.Request) {
 	if err := llm.ValidateOpenAIKey(r.Context(), req.Key, s.deps.OpenAIBaseURL); err != nil {
 		var rejected *llm.KeyValidationError
 		if errors.As(err, &rejected) {
-			// The provider's own words about the user's own key — safe to
-			// return, deliberately not logged.
+			// The provider's reason about the user's own key: safe to return, not logged.
 			writeError(w, logger, http.StatusUnprocessableEntity, rejected.Reason)
 			return
 		}

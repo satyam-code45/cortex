@@ -1,15 +1,5 @@
 // Package notion holds a thin Notion REST client and the agent tools built on
-// it.
-//
-// Notion is the source that names things. Jira records that work is blocked;
-// the plan document records *who* it is blocked on, which vendor was chosen,
-// and which date was originally promised. Those are the facts a multi-hop
-// investigation pivots through, and none of them exist in a ticket.
-//
-// The client is deliberately thin, for the same reason the Jira one is: a
-// Notion page is a tree of block objects with far more structure than the model
-// needs, and every byte handed to it is paid for on each later iteration of the
-// agent loop. Blocks are flattened to markdown at the boundary.
+// it. Block trees are flattened to markdown at the boundary to save tokens.
 package notion
 
 import (
@@ -27,24 +17,15 @@ import (
 )
 
 const (
-	// apiBaseURL is the Notion REST root.
 	apiBaseURL = "https://api.notion.com"
 
-	// APIVersion is the Notion-Version header sent on every request.
-	//
-	// Pinned, not tracked: Notion versions its API by date and changes response
-	// shapes between versions — 2025-09-03 split databases into data sources and
-	// changed the search filter vocabulary, 2026-03-11 renamed `archived` to
-	// `in_trash`. Sending a fixed version is what stops a server-side rollout
-	// from silently changing what our parsing sees.
+	// APIVersion is the pinned Notion-Version header. Response shapes change
+	// between versions (2026-03-11 renamed `archived` to `in_trash`).
 	APIVersion = "2026-03-11"
 
-	// DefaultTimeout bounds a single HTTP round trip to Notion.
 	DefaultTimeout = httpx.DefaultTimeout
 
-	// DefaultMinInterval is the gap between requests. Notion documents an
-	// average of three requests per second per integration, so this sits just
-	// under it rather than discovering the limit by being throttled.
+	// DefaultMinInterval sits just under Notion's documented 3 req/s average.
 	DefaultMinInterval = 350 * time.Millisecond
 )
 
@@ -55,13 +36,11 @@ type Config struct {
 
 	// HTTPClient is optional; a timeout-bearing client is built when nil.
 	HTTPClient *http.Client
-	// BaseURL overrides the Notion API root. Tests point it at an httptest
-	// server; production leaves it empty.
+	// BaseURL overrides the API root (tests only).
 	BaseURL string
 	// MaxRetries defaults to httpx.DefaultMaxRetries.
 	MaxRetries int
-	// MinInterval defaults to DefaultMinInterval. A negative value disables the
-	// throttle, which is what tests use.
+	// MinInterval defaults to DefaultMinInterval; negative disables it.
 	MinInterval time.Duration
 	// MaxRetryDelay caps one backoff wait.
 	MaxRetryDelay time.Duration
@@ -70,9 +49,6 @@ type Config struct {
 }
 
 // Client talks to one Notion workspace.
-//
-// It carries no logger of its own: httpx does all the retry and throttle
-// logging, and a second unused one only invites drift.
 type Client struct {
 	http *httpx.Client
 }
@@ -117,14 +93,8 @@ func NewClient(cfg Config) (*Client, error) {
 	return &Client{http: transport}, nil
 }
 
-// APIError is a non-2xx response from Notion.
-//
-// Notion returns a machine-readable code alongside a human message, and both
-// are worth surfacing: the message explains a malformed request precisely
-// enough for the model to correct itself, and the code is how the caller tells
-// "this page is not shared with the integration" (object_not_found) from a
-// genuine failure. The request URL is never included — errors become tool
-// observations and rows in run_events.
+// APIError is a non-2xx response from Notion. It never includes the request
+// URL, since errors are shown to the model and stored in run_events.
 type APIError struct {
 	StatusCode int
 	// Code is Notion's error code, e.g. "object_not_found".
@@ -144,20 +114,15 @@ func (e *APIError) Error() string {
 	}
 }
 
-// NotFound reports whether Notion could not find the object.
-//
-// For an integration token this almost always means "the page exists but has
-// not been shared with this integration" rather than "no such page", which is a
-// distinction worth putting in front of both the operator and the model.
+// NotFound reports whether Notion could not find the object. For an
+// integration token this usually means the page is not shared with it.
 func (e *APIError) NotFound() bool {
 	return e.StatusCode == http.StatusNotFound || e.Code == "object_not_found"
 }
 
-// Permanent reports whether retrying is pointless, which is how the agent loop
-// decides whether to give a failed tool call a second attempt.
+// Permanent reports whether retrying is pointless.
 func (e *APIError) Permanent() bool { return httpx.PermanentStatus(e.StatusCode) }
 
-// parseAPIError extracts Notion's error shape from a failure response.
 func parseAPIError(status int, raw []byte) error {
 	apiErr := &APIError{StatusCode: status}
 	if len(strings.TrimSpace(string(raw))) == 0 {
@@ -170,7 +135,7 @@ func parseAPIError(status int, raw []byte) error {
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
-		// Not JSON at all (a gateway's HTML error page, say).
+		// Not JSON, e.g. a gateway's HTML error page.
 		return apiErr
 	}
 	apiErr.Code = body.Code
@@ -178,18 +143,15 @@ func parseAPIError(status int, raw []byte) error {
 	return apiErr
 }
 
-// get performs a GET and decodes the JSON response into out.
 func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
 	return c.http.Get(ctx, path, query, out)
 }
 
-// post performs a POST with a JSON body.
 func (c *Client) post(ctx context.Context, path string, body, out any) error {
 	return c.http.Post(ctx, path, body, out)
 }
 
-// patch performs a PATCH with a JSON body. Notion uses PATCH for appends and
-// property updates.
+// patch is used for block appends and property updates.
 func (c *Client) patch(ctx context.Context, path string, body, out any) error {
 	return c.http.Do(ctx, httpx.Request{Method: http.MethodPatch, Path: path, Body: body}, out)
 }

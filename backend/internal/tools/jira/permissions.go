@@ -8,20 +8,10 @@ import (
 	"strings"
 )
 
-// Write permissions on a Jira site.
-//
-// A Jira API token carries whatever the account behind it can do — there is no
-// narrower credential to issue and no read-only variant. So enabling writes for
-// a Jira connection grants nothing new; it only starts registering the write
-// tools. What this file adds is honesty about the consequence: before a user is
-// told writes are on, check that the account actually has the permissions, so a
-// proposal is not approved by a human and then rejected by Jira.
+// Write permissions on a Jira site. A token can do whatever its account can, so
+// this only checks the account has the permissions before writes are enabled.
 
-// WritePermissions are the permission keys checked before writes are enabled.
-//
-// Chosen to match what the write tools actually do, no more: create issues, edit
-// them, comment on them, move them through the workflow. Nothing here grants
-// deletion, and no write tool performs one.
+// WritePermissions are the permission keys the write tools need; no deletion.
 var WritePermissions = []string{
 	"CREATE_ISSUES",
 	"EDIT_ISSUES",
@@ -37,22 +27,15 @@ type mypermissionsResponse struct {
 }
 
 // MyPermissions reports which of the requested permission keys the token's
-// account holds.
-//
-// projectKey is optional. Jira answers global permissions site-wide, but
-// issue-level permissions are per project and per permission scheme, so without
-// a project the answer is "could you do this somewhere?" rather than "can you do
-// this here?". Both are useful: the connection check has no project yet, and a
-// proposal against a specific project can ask precisely.
+// account holds. Without projectKey the answer is "anywhere on the site", since
+// issue permissions are per project.
 func (c *Client) MyPermissions(ctx context.Context, projectKey string, keys []string) (map[string]bool, error) {
 	if len(keys) == 0 {
 		return map[string]bool{}, nil
 	}
 
 	query := url.Values{}
-	// Required since 2020: without an explicit permissions list Jira returns
-	// 400 rather than every permission, so an omitted parameter fails the check
-	// for a reason that has nothing to do with the account's rights.
+	// Required: Jira returns 400 without an explicit permissions list.
 	query.Set("permissions", strings.Join(keys, ","))
 	if key := strings.TrimSpace(projectKey); key != "" {
 		query.Set("projectKey", strings.ToUpper(key))

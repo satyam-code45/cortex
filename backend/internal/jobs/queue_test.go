@@ -17,25 +17,14 @@ import (
 	"cortex/internal/jobs"
 )
 
-// Enqueue transactionality.
-//
-// The chat insert and the enqueue must commit or roll back
-// together. That is not a property of our code so much as a property of River's
-// InsertTx writing the job row in *our* transaction, so it has to be tested
-// against a real Postgres with River's schema applied (`make migrate-test`),
-// not against a fake.
-//
-// The two failure modes being excluded are asymmetric and both bad: a committed
-// agent_run with no job is a question that is silently never answered, and a
-// committed job for a rolled-back run is a worker looking up a row that does not
-// exist.
+// Enqueue transactionality: the chat insert and the job commit or roll back
+// together. Needs real Postgres with River's schema (`make migrate-test`).
 
-// testDatabaseLockID namespaces the advisory lock that serializes database-backed
-// tests across packages. Any stable constant works; this one spells "cortex".
+// testDatabaseLockID namespaces the advisory lock serializing DB tests across
+// packages ("cortex" in hex).
 const testDatabaseLockID = int64(0x636F72746578)
 
-// testPool connects to TEST_DATABASE_URL and truncates. Integration tests SKIP
-// (never fail) when the variable is unset.
+// testPool connects to TEST_DATABASE_URL and truncates. Skips when unset.
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -53,10 +42,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	if err := pool.Ping(ctx); err != nil {
 		t.Fatalf("ping TEST_DATABASE_URL: %v", err)
 	}
-	// `go test ./...` runs packages in parallel, and every database-backed test
-	// in this repository truncates. A session-level advisory lock serializes
-	// them across packages: without it, another package's TRUNCATE lands in the
-	// middle of this test and the failures look random.
+	// Serialize truncating tests across packages with a session advisory lock.
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire test database connection: %v", err)
@@ -97,14 +83,12 @@ func assertNotDevDatabase(t *testing.T, dsn string) {
 	}
 }
 
-// databaseName extracts the database name without ever echoing the DSN, which
-// carries the password.
+// databaseName extracts the database name without echoing the DSN (it carries
+// the password).
 func databaseName(dsn string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		// Deliberately not %w: url.Parse returns *url.Error, whose Error()
-		// formats the raw URL — password included — and the caller t.Fatalf's
-		// this into captured test output.
+		// Not %w: *url.Error formats the raw URL, password included.
 		return "", errors.New("invalid DSN")
 	}
 	name := strings.TrimPrefix(u.Path, "/")
@@ -127,9 +111,7 @@ func queryInt(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
 	return n
 }
 
-// TestEnqueueAgentRunCommitsWithCallerWork is the commit half: the job becomes
-// visible only when the caller's transaction commits, and it names the run that
-// committed with it.
+// The job is visible only after the caller commits, and names its run.
 func TestEnqueueAgentRunCommitsWithCallerWork(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -165,7 +147,6 @@ func TestEnqueueAgentRunCommitsWithCallerWork(t *testing.T) {
 		t.Fatalf("EnqueueAgentRun: %v", err)
 	}
 
-	// Nothing is visible outside the transaction yet — neither half.
 	if n := queryInt(t, pool, `SELECT count(*) FROM river_job`); n != 0 {
 		t.Errorf("river_job = %d before commit, want 0", n)
 	}
@@ -177,7 +158,6 @@ func TestEnqueueAgentRunCommitsWithCallerWork(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 
-	// Both halves landed, and the job points at the run.
 	if n := queryInt(t, pool, `SELECT count(*) FROM agent_runs WHERE id = $1`, runID); n != 1 {
 		t.Errorf("agent_runs = %d after commit, want 1", n)
 	}
@@ -206,9 +186,7 @@ func TestEnqueueAgentRunCommitsWithCallerWork(t *testing.T) {
 	}
 }
 
-// TestEnqueueAgentRunRollsBackWithCallerWork is the rollback half: if the
-// caller's transaction goes away, so does the job. Otherwise a worker would pick
-// up a run row that was never committed.
+// If the caller's transaction rolls back, so does the job.
 func TestEnqueueAgentRunRollsBackWithCallerWork(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -242,7 +220,6 @@ func TestEnqueueAgentRunRollsBackWithCallerWork(t *testing.T) {
 		t.Fatalf("EnqueueAgentRun: %v", err)
 	}
 
-	// Something later in the handler fails.
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
@@ -254,9 +231,6 @@ func TestEnqueueAgentRunRollsBackWithCallerWork(t *testing.T) {
 	}
 }
 
-// The job payload is deliberately just the run id: the query, conversation and
-// history are already rows, and duplicating them would create two sources of
-// truth that can disagree after a retry.
 func TestAgentRunArgsPayload(t *testing.T) {
 	if got := (jobs.AgentRunArgs{}).Kind(); got != "agent_run" {
 		t.Errorf("Kind() = %q, want %q (renaming it orphans every queued job)", got, "agent_run")
@@ -266,8 +240,6 @@ func TestAgentRunArgsPayload(t *testing.T) {
 	}
 }
 
-// An insert-only queue (no workers) is what a CLI needs, and Start/Stop on one
-// must be a no-op rather than an error.
 func TestInsertOnlyQueueStartStop(t *testing.T) {
 	pool := testPool(t)
 	queue, err := jobs.New(jobs.Config{Pool: pool, Logger: discardLogger()})
@@ -282,27 +254,14 @@ func TestInsertOnlyQueueStartStop(t *testing.T) {
 	}
 }
 
-// A queue with no pool is a wiring mistake, and it must fail at construction
-// rather than on the first enqueue.
 func TestNewRequiresPool(t *testing.T) {
 	if _, err := jobs.New(jobs.Config{Logger: discardLogger()}); err == nil {
 		t.Error("jobs.New accepted a nil pool, want an error")
 	}
 }
 
-// EnqueueIndexSource must actually reach River.
-//
-// This exists because it did not. The first version passed a custom
-// UniqueOpts.ByState that omitted 'pending', and River rejects a partial state
-// list outright (insert_opts.go: requiredV3states) — so every call returned an
-// error, POST /api/admin/index always answered 500, and nothing was ever
-// indexed. Nothing caught it: the admin handler's tests drive a stub enqueuer,
-// and this file had no coverage of the indexing path at all.
-//
-// The lesson generalizes past this one bug, which is why the test asserts the
-// insert rather than the options: UniqueOpts is validated by River at insert
-// time, not by the compiler, so the only way to know the configuration is legal
-// is to insert with it.
+// EnqueueIndexSource must actually reach River: UniqueOpts is validated at
+// insert time, not by the compiler, so only a real insert proves it.
 func TestEnqueueIndexSourceInsertsAJob(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -329,9 +288,7 @@ func TestEnqueueIndexSourceInsertsAJob(t *testing.T) {
 	if queueName != jobs.IndexSourceQueue {
 		t.Errorf("queue = %q, want %q", queueName, jobs.IndexSourceQueue)
 	}
-	// Decoded rather than string-matched: jsonb is stored normalized, so
-	// Postgres renders it as `{"source": "notion"}` with a space and a raw
-	// substring check fails on formatting rather than on content.
+	// Decoded: Postgres normalizes jsonb formatting.
 	var decoded jobs.IndexSourceArgs
 	if err := json.Unmarshal(args, &decoded); err != nil {
 		t.Fatalf("decode river_job.args: %v", err)
@@ -340,8 +297,7 @@ func TestEnqueueIndexSourceInsertsAJob(t *testing.T) {
 		t.Errorf("args.source = %q, want notion", decoded.Source)
 	}
 
-	// The uniqueness guard: a second request for the same source while the first
-	// is still pending must collapse into it rather than queue a second crawl.
+	// A second request for a pending source collapses into the first.
 	if err := queue.EnqueueIndexSource(ctx, "notion"); err != nil {
 		t.Fatalf("second EnqueueIndexSource: %v", err)
 	}
@@ -355,7 +311,6 @@ func TestEnqueueIndexSourceInsertsAJob(t *testing.T) {
 		t.Errorf("notion index jobs = %d, want 1 (the duplicate must collapse)", notionJobs)
 	}
 
-	// A different source is different work and must queue separately.
 	if err := queue.EnqueueIndexSource(ctx, "jira"); err != nil {
 		t.Fatalf("EnqueueIndexSource(jira): %v", err)
 	}

@@ -17,16 +17,10 @@ import (
 	"cortex/internal/tools"
 )
 
-// The worker builds each run's tool registry from the run OWNER's
-// connections, asserted from outside the orchestrator: the resolver
-// is asked for exactly the run's owner, the run executes against the registry
-// it returned (never the demo one), run_started records an honest sources map,
-// and a run with no usable sources fails with the reconnect pointer instead of
-// borrowing demo data.
+// Each run's registry comes from its owner's connections, never the demo one; a run
+// with no usable sources fails with the reconnect pointer.
 
-// newSourcesOrchestrator builds an orchestrator with a per-user registry
-// resolver. The demo registry carries demoTool, so any demo-tool execution
-// during a user-mode run is observable.
+// The demo registry carries demoTool so any demo-tool call in a user run is visible.
 func newSourcesOrchestrator(
 	t *testing.T,
 	pool *pgxpool.Pool,
@@ -51,7 +45,6 @@ func newSourcesOrchestrator(
 	return o
 }
 
-// runStartedOf returns the run_started payload of a run's transcript.
 func runStartedOf(t *testing.T, pool *pgxpool.Pool, runID uuid.UUID) map[string]any {
 	t.Helper()
 	events := loadEvents(t, pool, runID)
@@ -62,7 +55,6 @@ func runStartedOf(t *testing.T, pool *pgxpool.Pool, runID uuid.UUID) map[string]
 	return decodePayload(t, started[0])
 }
 
-// sourcesOf decodes the sources map from a run_started payload.
 func sourcesOf(t *testing.T, payload map[string]any) (mode string, connected []any) {
 	t.Helper()
 	raw, ok := payload["sources"].(map[string]any)
@@ -127,8 +119,7 @@ func TestRunUsesTheOwnersRegistryAndRecordsUserSources(t *testing.T) {
 		t.Errorf("run_started sources.connected = %v, want [jira]", connected)
 	}
 
-	// The recorded tool inventory is the user registry's, and the recorded
-	// system prompt promises exactly the connected source.
+	// The recorded tools and prompt match the user's connected source.
 	toolsRecorded, _ := payload["tools"].([]any)
 	if len(toolsRecorded) != 1 || toolsRecorded[0] != "jira_list_projects" {
 		t.Errorf("run_started tools = %v, want the owner's registry [jira_list_projects]", toolsRecorded)
@@ -183,8 +174,7 @@ func TestRunWhenTheResolverReturnsDemoModeUsesItsRegistry(t *testing.T) {
 	)
 	o := newSourcesOrchestrator(t, pool, provider, demoRegistry,
 		func(_ context.Context, _ uuid.UUID) (*tools.Registry, agent.Sources, error) {
-			// Zero connections (or the demo toggle): the factory hands back the
-			// full demo registry.
+			// Zero connections (or the demo toggle): the factory returns the demo registry.
 			return demoRegistry, agent.Sources{Mode: agent.ModeDemo}, nil
 		})
 
@@ -203,9 +193,7 @@ func TestRunWhenTheResolverReturnsDemoModeUsesItsRegistry(t *testing.T) {
 	}
 }
 
-// A run whose owner has connections but every one of them is errored fails
-// with the reconnect pointer. It must not fall back to the demo registry and
-// must not spend a single LLM call.
+// All connections errored: fail with the reconnect pointer, no demo fallback, no LLM call.
 func TestRunWithNoUsableSourcesFailsAndNeverBorrowsDemoData(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "what's in my mailbox?")
@@ -240,8 +228,7 @@ func TestRunWithNoUsableSourcesFailsAndNeverBorrowsDemoData(t *testing.T) {
 		t.Errorf("a demo tool ran %d time(s), want 0 — demo data must never stand in", demoTool.executions())
 	}
 
-	// The failed run still has an honest trace: run_started records the
-	// attempted user-mode sources.
+	// run_started still records the attempted user-mode sources.
 	mode, connected := sourcesOf(t, runStartedOf(t, pool, seeded.runID))
 	if mode != "user" {
 		t.Errorf("run_started sources.mode = %q, want user", mode)
@@ -251,15 +238,8 @@ func TestRunWithNoUsableSourcesFailsAndNeverBorrowsDemoData(t *testing.T) {
 	}
 }
 
-// A run whose owner has nothing connected at all fails terminally with the
-// connect pointer.
-//
-// The chat handler refuses this case up front, so reaching the loop means the
-// owner disconnected their last source between pressing Send and the worker
-// picking the job up. The distinction that matters is permanent-vs-transient:
-// classified as transient, the error would be handed back to River and the run
-// row would sit unclaimed with no terminal state — retried to exhaustion while
-// the browser waits on an event stream for an answer that cannot arrive.
+// Nothing connected (last source removed after Send) must fail permanently: a
+// transient error would leave River retrying while the browser waits forever.
 func TestRunWithNoSourcesConnectedFailsTerminallyRatherThanRetrying(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "what changed this week?")
@@ -268,7 +248,7 @@ func TestRunWithNoSourcesConnectedFailsTerminallyRatherThanRetrying(t *testing.T
 	provider := newFakeProvider(t) // any call is an unscripted-call failure
 	o := newSourcesOrchestrator(t, pool, provider, newRegistry(t, demoTool),
 		func(_ context.Context, _ uuid.UUID) (*tools.Registry, agent.Sources, error) {
-			// Exactly what connections.ErrNoSourcesConnected wraps.
+			// What connections.ErrNoSourcesConnected wraps.
 			return nil, agent.Sources{}, fmt.Errorf("connections: no sources connected: %w", agent.ErrNoSources)
 		})
 
@@ -283,8 +263,7 @@ func TestRunWithNoSourcesConnectedFailsTerminallyRatherThanRetrying(t *testing.T
 	if !run.finished {
 		t.Error("run has no finished_at; a failed run must be terminal or the UI waits forever")
 	}
-	// The reason must tell the reader to connect something, not to reconnect
-	// something they do not have.
+	// The reason must say connect, not reconnect.
 	if run.errText == nil || !strings.Contains(*run.errText, "connect a source") {
 		t.Errorf("run error = %v, want it to point at connecting a source", run.errText)
 	}
@@ -296,8 +275,7 @@ func TestRunWithNoSourcesConnectedFailsTerminallyRatherThanRetrying(t *testing.T
 	}
 }
 
-// A transient resolver failure (database blip while loading connections) is a
-// job error for River, not a permanently failed run.
+// A transient resolver failure is a job error for River, not a failed run.
 func TestRunWithATransientRegistryErrorIsRetriedNotFailed(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")

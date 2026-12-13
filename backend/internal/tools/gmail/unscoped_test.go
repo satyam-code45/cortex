@@ -8,13 +8,8 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// A user-connected mailbox is the user's own, so the
-// registry builder constructs its client with AllowUnscoped instead of a
-// QueryScope pin. The flag is deliberately narrow: it permits an EMPTY scope
-// and nothing else — combining it with a pin is a contradiction NewClient
-// must refuse, so a demo-workspace client can never be quietly widened.
-// (TestNewClientRequiresQueryScope in tools_test.go covers the third corner:
-// empty scope without the flag is refused.)
+// AllowUnscoped permits only an empty scope; combined with a pin NewClient
+// must refuse, so a scoped client can never be quietly widened.
 
 func TestNewClientAllowUnscopedContradictsAQueryScope(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{})
@@ -65,8 +60,7 @@ func TestAllowUnscopedClientSearchesWithoutAScopePin(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("requests to %s = %d, want 1", pathMessages, len(list))
 	}
-	// The user's query goes through verbatim: no label pin prepended, no
-	// parenthesis wrapping — there is nothing to confine the search to.
+	// Unscoped: the query goes through verbatim, unwrapped.
 	if got, want := list[0].query.Get("q"), "from:nordwind.example refunds"; got != want {
 		t.Errorf("q = %q, want the unscoped query %q", got, want)
 	}

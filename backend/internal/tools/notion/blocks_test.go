@@ -6,22 +6,8 @@ import (
 	"testing"
 )
 
-// The Notion blocks → markdown converter.
-//
-// The contract fixes what the converter owes the model: paragraphs, headings,
-// bulleted and numbered lists, to-dos, quotes and code all render, nested
-// content renders under its parent, and an unknown block type is *marked*
-// rather than dropped. That last rule is the one worth the most: a plan whose
-// unrecognized blocks vanish silently reads to the agent as a plan that never
-// mentioned the thing it actually mentioned.
-//
-// The fixtures are recorded Notion block JSON, decoded through the production
-// UnmarshalJSON so the type-named-payload lift is exercised too. Children are
-// attached by the test helper because production fetches them separately
-// (fetchBlocks), so they never arrive inside the parent's JSON.
-
-// parseBlocks decodes a JSON array of blocks, recursively attaching any
-// "children" array as the block's Children — the shape fetchBlocks assembles.
+// parseBlocks decodes blocks via the production UnmarshalJSON and attaches any
+// "children" array, as fetchBlocks would.
 func parseBlocks(t *testing.T, data string) []block {
 	t.Helper()
 
@@ -54,8 +40,7 @@ func TestBlocksToMarkdown(t *testing.T) {
 		blocks string
 		// want is the exact expected markdown; used when wantContains is nil.
 		want string
-		// wantContains is used where the exact rendering is not fixed by the
-		// spec but its content is.
+		// wantContains checks content where exact rendering is not fixed.
 		wantContains []string
 		// wantMissing must not appear anywhere in the output.
 		wantMissing []string
@@ -251,8 +236,7 @@ func TestBlocksToMarkdown(t *testing.T) {
 	}
 }
 
-// An unsupported block must leave exactly one marker per block, so an agent
-// reading the page can tell how much it did not see.
+// Exactly one marker per unsupported block, so the agent knows what it missed.
 func TestBlocksToMarkdownMarksEveryUnsupportedBlock(t *testing.T) {
 	blocks := parseBlocks(t, `[
 	  {"type":"video","video":{}},
@@ -266,9 +250,7 @@ func TestBlocksToMarkdownMarksEveryUnsupportedBlock(t *testing.T) {
 	}
 }
 
-// The rich-text lift must survive multi-span text: Notion splits a sentence at
-// every formatting boundary, so a vendor name in bold arrives as its own span
-// and a converter that keeps only the first span loses it.
+// Notion splits text at every formatting boundary; all spans must be kept.
 func TestBlocksToMarkdownJoinsRichTextSpans(t *testing.T) {
 	blocks := parseBlocks(t, `[
 	  {"type":"paragraph","paragraph":{"rich_text":[
@@ -286,9 +268,7 @@ func TestBlocksToMarkdownJoinsRichTextSpans(t *testing.T) {
 	}
 }
 
-// The payload lift is keyed on the block's own type name, which is the one
-// piece of Notion's shape the converter has to understand. A block whose
-// payload key does not match its type must not silently render as empty text.
+// The payload is read from the key matching the block's type.
 func TestBlockUnmarshalLiftsTypeNamedPayload(t *testing.T) {
 	var blk block
 	if err := json.Unmarshal([]byte(`{

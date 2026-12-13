@@ -12,22 +12,10 @@ import (
 	"cortex/internal/api"
 )
 
-// The pause closes the stream.
-//
-// A paused run is not finished, but nothing more will be written to it until a
-// person decides — which can take hours, far longer than the five-minute stream
-// cap, and much longer than a connection and a poll loop should be held open
-// for. So run_paused is a stream-closing event and an already-paused run drains
-// and closes, rather than idling until the cap and then looking like a failure.
-//
-// The browser keeps its approval cards on screen and opens a fresh stream after
-// posting a decision. That stream replays from the start, which is harmless
-// because the client dedupes by seq — and is asserted here, because a replay
-// that skipped the pre-pause events would leave a reloaded page with no
-// transcript.
+// run_paused closes the stream: a human decision can take hours. A fresh stream
+// replays from the start, and the client dedupes by seq.
 
-// The events the approval UI is built on reach the
-// client, and run_paused ends the stream.
+// The approval events reach the client, and run_paused ends the stream.
 func TestRunEventsClosesOnRunPaused(t *testing.T) {
 	pool := testPool(t)
 	t.Cleanup(api.SetSSETimingsForTest(15*time.Millisecond, time.Hour, 10*time.Second))
@@ -80,16 +68,13 @@ func TestRunEventsClosesOnRunPaused(t *testing.T) {
 		t.Fatalf("frame 3 = %q, want run_paused", f3.event)
 	}
 
-	// And that is the end of the stream: a human decision cannot be waited for
-	// on an open connection.
+	// Then the stream ends.
 	if extra, err := readSSEFrame(br); !errors.Is(err, io.EOF) {
 		t.Errorf("after run_paused got frame %+v, err %v; want EOF", extra, err)
 	}
 }
 
-// A run already sitting in awaiting_approval drains its transcript and closes
-// immediately: a client that reloads the page while a proposal is pending gets
-// the whole story back and no hanging request.
+// An awaiting_approval run drains its transcript and closes immediately.
 func TestRunEventsAnAwaitingApprovalRunDrainsAndCloses(t *testing.T) {
 	pool := testPool(t)
 	t.Cleanup(api.SetSSETimingsForTest(10*time.Millisecond, time.Hour, 3*time.Second))

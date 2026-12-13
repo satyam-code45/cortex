@@ -7,8 +7,7 @@ import (
 	"cortex/internal/eval"
 )
 
-// Summary aggregation: the summary table reports pass rates per
-// metric and category.
+// Summary aggregation.
 
 func TestSummarize(t *testing.T) {
 	pass := eval.MetricResult{Pass: true}
@@ -30,8 +29,7 @@ func TestSummarize(t *testing.T) {
 			Metrics: map[string]eval.MetricResult{
 				eval.MetricCorrectness:  fail,
 				eval.MetricFaithfulness: pass,
-				// Efficiency deliberately ungraded (harness error): it must
-				// not count toward the metric's total.
+				// Ungraded efficiency must not count toward the total.
 			},
 		},
 		{
@@ -95,8 +93,7 @@ func TestPassRateRate(t *testing.T) {
 	}
 }
 
-// Render is what the acceptance test reads off the terminal; the numbers in it
-// must be the aggregate's, and an ungraded cell must read as absent, not 0%.
+// An ungraded cell must render as absent, not 0%.
 func TestSummaryRender(t *testing.T) {
 	s := eval.Summarize([]eval.CaseResult{
 		{

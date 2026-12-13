@@ -11,18 +11,8 @@ import (
 	"cortex/internal/tools"
 )
 
-// The Jira write surface: create an issue, update its fields, comment on it, and
-// move it through the workflow. Four tools, none of which change anything.
-//
-// Each one validates against the live project — does this issue type exist here,
-// is this transition available from where the issue currently sits — and returns
-// the finished request as a proposal. Those checks are reads, which is why they
-// are allowed before approval, and they are worth doing early: an issue type
-// Jira will refuse should come back to the model as a correctable mistake, not
-// as a failure after a person has already approved it.
-//
-// There is deliberately no delete tool, and no way to reach one. Deleting is not
-// in this system's vocabulary.
+// The Jira write tools. Each validates against the live project with reads and
+// returns a proposal; nothing changes until a human approves. No delete tool.
 
 const (
 	actionCreateIssue     = "jira.create_issue"
@@ -31,8 +21,8 @@ const (
 	actionTransitionIssue = "jira.transition_issue"
 )
 
-// NewWriteTools builds the Jira write tool set. Registered only when the
-// connection's owner has explicitly enabled writes for Jira.
+// NewWriteTools builds the Jira write tool set, registered only when the owner
+// has enabled Jira writes.
 func NewWriteTools(c *Client) []tools.Tool {
 	return []tools.Tool{
 		&createIssueTool{client: c},
@@ -52,9 +42,7 @@ func NewWriters(c *Client) []tools.Writer {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // jira_create_issue
-// ---------------------------------------------------------------------------
 
 // createIssuePayload is the proposed_payload of a jira.create_issue action.
 type createIssuePayload struct {
@@ -64,8 +52,7 @@ type createIssuePayload struct {
 	Description string   `json:"description,omitempty"`
 	Labels      []string `json:"labels,omitempty"`
 	DueDate     string   `json:"due_date,omitempty"`
-	// ProjectName is display-only, resolved at proposal time so the approval
-	// card can name the project rather than showing a bare key.
+	// ProjectName is display-only, for the approval card.
 	ProjectName string `json:"project_name,omitempty"`
 }
 
@@ -145,9 +132,7 @@ func (t *createIssueTool) Execute(ctx context.Context, args json.RawMessage) (to
 		}
 	}
 
-	// A read against the live project: the issue type has to exist there, and
-	// which types a project offers depends on its template. Catching it now
-	// turns a post-approval 400 into an observation naming the valid types.
+	// Check the project and issue type now, not as a 400 after approval.
 	project, err := t.client.GetProject(ctx, projectKey)
 	if err != nil {
 		return tools.Result{}, err
@@ -210,13 +195,10 @@ func (w *createIssueWriter) Execute(ctx context.Context, payload json.RawMessage
 	}, nil
 }
 
-// ---------------------------------------------------------------------------
 // jira_update_issue
-// ---------------------------------------------------------------------------
 
-// updateIssueFields carries the changes. Pointers, so that a field left
-// unmentioned and a field deliberately cleared stay different things — a human
-// editing the payload before approving may well want to clear a due date.
+// updateIssueFields carries the changes. Pointers so "unchanged" differs from
+// "cleared".
 type updateIssueFields struct {
 	Summary     *string   `json:"summary,omitempty"`
 	Description *string   `json:"description,omitempty"`
@@ -228,11 +210,7 @@ type updateIssueFields struct {
 type updateIssuePayload struct {
 	Key    string            `json:"key"`
 	Fields updateIssueFields `json:"fields"`
-	// Before records the current values of the fields being changed, read at
-	// proposal time. It is display-only, and it is what turns the approval card
-	// from "set the due date to 2026-10-01" into "move the due date from
-	// 2026-07-10 to 2026-10-01" — the difference between a request a person can
-	// judge and one they can only accept on faith.
+	// Before holds current values, display-only, so the approval card shows a diff.
 	Before map[string]string `json:"before,omitempty"`
 }
 
@@ -304,10 +282,7 @@ func (t *updateIssueTool) Execute(ctx context.Context, args json.RawMessage) (to
 		in.Fields.Labels = &clean
 	}
 
-	// A read, to confirm the issue exists and to capture what the change is
-	// replacing. The single-issue fetch rather than a search: the search field
-	// set omits description and labels, and a before/after that silently showed
-	// an empty "before" for those would be worse than showing none.
+	// Full fetch, not search: search fields omit description and labels.
 	current, err := t.client.fetchIssue(ctx, key)
 	if err != nil {
 		return tools.Result{}, err
@@ -347,16 +322,13 @@ func (w *updateIssueWriter) Execute(ctx context.Context, payload json.RawMessage
 	}, nil
 }
 
-// ---------------------------------------------------------------------------
 // jira_add_comment
-// ---------------------------------------------------------------------------
 
 // addCommentPayload is the proposed_payload of a jira.add_comment action.
 type addCommentPayload struct {
 	Key  string `json:"key"`
 	Body string `json:"body"`
-	// IssueSummary is display-only, so the approval card can say which issue
-	// this lands on in words rather than as a key.
+	// IssueSummary is display-only, for the approval card.
 	IssueSummary string `json:"issue_summary,omitempty"`
 }
 
@@ -438,17 +410,10 @@ func (w *addCommentWriter) Execute(ctx context.Context, payload json.RawMessage)
 	}, nil
 }
 
-// ---------------------------------------------------------------------------
 // jira_transition_issue
-// ---------------------------------------------------------------------------
 
 // transitionIssuePayload is the proposed_payload of a jira.transition_issue
-// action.
-//
-// TransitionID is resolved at proposal time rather than at execution. Jira
-// identifies a workflow move by an id that is specific to the issue's current
-// status, so resolving it later would mean the approved "move to Done" could
-// execute as a different move — or fail — if the issue had shifted in between.
+// action. TransitionID records what was valid at proposal time.
 type transitionIssuePayload struct {
 	Key          string `json:"key"`
 	ToStatus     string `json:"to_status"`
@@ -544,10 +509,8 @@ func (w *transitionIssueWriter) Execute(ctx context.Context, payload json.RawMes
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return tools.WriteOutcome{}, fmt.Errorf("jira: decode approved payload: %w", err)
 	}
-	// By status name rather than by the resolved id. The id was correct when the
-	// proposal was made, but an issue can move in the meantime, and TransitionToStatus
-	// re-resolves against the workflow as it stands — so a stale id becomes a
-	// clear "cannot move there from here" rather than a silently wrong move.
+	// By status name, re-resolved now: the issue may have moved since proposal,
+	// and a stale id could perform the wrong move.
 	if err := w.client.TransitionToStatus(ctx, in.Key, in.ToStatus); err != nil {
 		return tools.WriteOutcome{}, fmt.Errorf("jira: moving %s to %q: %w", in.Key, in.ToStatus, err)
 	}
@@ -561,15 +524,10 @@ func (w *transitionIssueWriter) Execute(ctx context.Context, payload json.RawMes
 	}, nil
 }
 
-// ---------------------------------------------------------------------------
 // shared helpers
-// ---------------------------------------------------------------------------
 
-// fetchIssue reads one issue with the full field set.
-//
-// A not-found comes back marked as an argument error, so a model that invented
-// or mistyped a key is told to fix the key rather than having the run treat it
-// as an outage worth retrying.
+// fetchIssue reads one issue with the full field set. A 404 is an invalid
+// argument, so the model fixes the key instead of retrying.
 func (c *Client) fetchIssue(ctx context.Context, key string) (*issue, error) {
 	query := url.Values{}
 	query.Set("fields", issueFieldSet)
@@ -606,9 +564,7 @@ func proposal(payload any, action, summary string) (tools.Result, error) {
 // case-insensitively against what the project actually offers.
 func resolveIssueType(want string, available []string, projectKey string) (string, error) {
 	if len(available) == 0 {
-		// The project reported no types, which happens on some permission
-		// configurations. Fall through to the default rather than blocking:
-		// Jira will have the final say at execution.
+		// Some permission setups report no types; let Jira decide at execution.
 		return issueTypeOr(want), nil
 	}
 	if want == "" {
@@ -646,8 +602,7 @@ func matchTransition(available []Transition, want string) (*Transition, []string
 	return match, names
 }
 
-// changedFieldNames lists the fields an update touches, in a stable order so the
-// summary and the audit row read the same way every time.
+// changedFieldNames lists the fields an update touches, in a stable order.
 func changedFieldNames(fields updateIssueFields) []string {
 	var changed []string
 	if fields.Summary != nil {
@@ -684,8 +639,7 @@ func currentValues(iss issue, fields updateIssueFields) map[string]string {
 	return before
 }
 
-// checkDueDate rejects anything that is not a bare YYYY-MM-DD date, which is
-// what Jira's duedate field accepts.
+// checkDueDate rejects anything that is not a bare YYYY-MM-DD date.
 func checkDueDate(value string) error {
 	if asBareDate(value) == value && len(value) == len("2006-01-02") {
 		return nil
@@ -693,7 +647,7 @@ func checkDueDate(value string) error {
 	return fmt.Errorf("jira: %q is not a date in YYYY-MM-DD form: %w", value, tools.ErrInvalidArgument)
 }
 
-// The proposing marker: these tools ask, they never act.
+// ProposesWrite marks these tools as proposal-only.
 func (*createIssueTool) ProposesWrite()     {}
 func (*updateIssueTool) ProposesWrite()     {}
 func (*addCommentTool) ProposesWrite()      {}

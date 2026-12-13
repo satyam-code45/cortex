@@ -19,17 +19,13 @@ type conversationResponse struct {
 	Title     *string   `json:"title"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
-	// ActiveRunID is the run still working on (or waiting for approval in)
-	// this conversation, so a page reopening it can reattach. Absent when
-	// nothing is in progress.
+	// ActiveRunID is the run still in progress (or awaiting approval), so a
+	// reopened page can reattach.
 	ActiveRunID *uuid.UUID `json:"active_run_id,omitempty"`
 }
 
 // messageResponse is one row of the GET /api/conversations/{id}/messages body.
-//
-// AgentRunID is null for user messages and for assistant messages from before
-// the message→run link existed; when set, it is how the frontend reaches
-// GET /api/runs/{id}/trace to resolve the message's citation markers.
+// AgentRunID links an assistant message to its run trace (for citations).
 type messageResponse struct {
 	ID         uuid.UUID  `json:"id"`
 	Role       string     `json:"role"`
@@ -38,10 +34,7 @@ type messageResponse struct {
 	CreatedAt  time.Time  `json:"created_at"`
 }
 
-// handleListConversations lists the signed-in user's conversations,
-// newest-updated first.
-//
-// GET /api/conversations → 200 [{"id","title","created_at","updated_at"}]
+// handleListConversations lists the user's conversations, newest-updated first.
 func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	ctx := r.Context()
@@ -74,8 +67,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	// Never null: an empty list is "no conversations yet", and making the
-	// frontend distinguish [] from null would be a bug factory.
+	// Never null: return [] for no conversations.
 	out := make([]conversationResponse, 0, len(conversations))
 	for _, c := range conversations {
 		resp := conversationResponse{
@@ -93,11 +85,7 @@ func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request)
 }
 
 // handleListConversationMessages lists one conversation's messages in order.
-//
-// GET /api/conversations/{id}/messages → 200 [{"id","role","content",
-// "agent_run_id","created_at"}], 404 when the conversation is unknown or not
-// the user's — the same answer for both, so the endpoint does not confirm which
-// ids exist.
+// 404 for both unknown and not-owned ids, so existence isn't leaked.
 func (s *Server) handleListConversationMessages(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	ctx := r.Context()
@@ -115,8 +103,7 @@ func (s *Server) handleListConversationMessages(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Ownership through the same query POST /api/chat uses; the list query
-	// below is only reached for a conversation this user owns.
+	// Ownership check before listing.
 	if _, err := q.GetConversation(ctx, store.GetConversationParams{
 		ID:     conversationID,
 		UserID: user.ID,

@@ -14,17 +14,12 @@ import (
 	"cortex/internal/tools/notion"
 )
 
-// One-click connect for Jira and Notion: the button sends the browser to the
-// provider's consent screen, and the callback stores what comes back. It
-// replaces the paste forms for everyone on a deployment that has registered
-// the apps; the paste forms stay for self-hosters who have not.
-//
-// No PKCE: neither Atlassian nor Notion documents support for it, and both
-// exchanges are confidential (the client secret never leaves the server). The
-// state cookie is what binds the callback to the browser that started it.
+// One-click OAuth connect for Jira and Notion. No PKCE: neither provider
+// documents it and the exchange is confidential; the state cookie binds the
+// callback to the browser.
 
-// oauthStateCookie names the state cookie per source, so a Jira consent and a
-// Gmail one started in two tabs cannot overwrite each other's state.
+// oauthStateCookie names the state cookie per source, so parallel flows in
+// two tabs don't clobber each other.
 func oauthStateCookie(source string) string {
 	return auth.ConnectStateCookieName + "_" + source
 }
@@ -62,7 +57,7 @@ func (s *Server) finishOAuthConnect(w http.ResponseWriter, r *http.Request, sour
 		return "", false
 	}
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
-		// Declined on the consent screen, most often. Their choice; say so.
+		// Usually declined on the consent screen.
 		s.redirectConnections(w, r, "error="+url.QueryEscape(errParam)+"&source="+source)
 		return "", false
 	}
@@ -74,8 +69,8 @@ func (s *Server) finishOAuthConnect(w http.ResponseWriter, r *http.Request, sour
 	return code, true
 }
 
-// handleNotionConnect starts "Connect Notion". Notion's consent screen is
-// where the user picks which pages Cortex may read.
+// handleNotionConnect starts "Connect Notion". The user picks pages on Notion's
+// consent screen.
 func (s *Server) handleNotionConnect(w http.ResponseWriter, r *http.Request) {
 	if !s.deps.NotionOAuth.Configured() {
 		writeError(w, s.deps.Logger, http.StatusNotFound, "this server has no Notion app — paste an integration token instead")
@@ -140,8 +135,8 @@ func (s *Server) handleNotionCallback(w http.ResponseWriter, r *http.Request) {
 	s.redirectConnections(w, r, "connected=notion")
 }
 
-// handleJiraConnect starts "Connect Jira". Atlassian's consent screen is where
-// the user picks their site, so there is no URL, email or token to type.
+// handleJiraConnect starts "Connect Jira". The user picks the site on
+// Atlassian's consent screen.
 func (s *Server) handleJiraConnect(w http.ResponseWriter, r *http.Request) {
 	if !s.deps.AtlassianOAuth.Configured() {
 		writeError(w, s.deps.Logger, http.StatusNotFound, "this server has no Atlassian app — paste an API token instead")
@@ -211,10 +206,8 @@ func (s *Server) handleJiraCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only the site is kept, not the account's name or email. The Atlassian
-	// app is declared as storing no personal data, which spares it the
-	// Personal Data Reporting API; keeping a name or an email here would make
-	// that declaration false. The live call above still proves the token works.
+	// Store only the site: the Atlassian app is declared as storing no personal
+	// data, so no name or email.
 	identity := jiraIdentity{SiteURL: site.URL}
 	creds := connections.JiraCredentials{BaseURL: site.URL, CloudID: site.CloudID, RefreshToken: token.RefreshToken}
 	if err := s.deps.Connections.Save(r.Context(), user.ID, connections.SourceJira, creds, identity); err != nil {

@@ -10,8 +10,8 @@ import (
 	"cortex/internal/config"
 )
 
-// envKeys is every variable internal/config reads. Each test case starts from a
-// clean slate: every key is explicitly cleared, then the case's values applied.
+// envKeys is every variable internal/config reads; each case clears them all
+// before applying its own values.
 var envKeys = []string{
 	"HOST",
 	"FRONTEND_ORIGIN",
@@ -74,14 +74,8 @@ const (
 	testEncryptionSecret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 )
 
-// testGmailTokenPath and testGmailCredsPath are existing files, created by
-// TestMain.
-//
-// Demo Gmail counts as configured when its token is readable and requires its
-// OAuth client alongside, so these tests must own both files rather than
-// inherit whatever the developer happens to have in the repository: otherwise
-// demo Gmail is configured on one machine and not another, and every
-// requirement conditional on it differs with it.
+// testGmailTokenPath and testGmailCredsPath are files created by TestMain, so
+// demo Gmail detection never depends on the developer's checkout.
 var (
 	testGmailTokenPath string
 	testGmailCredsPath string
@@ -107,8 +101,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// requiredEnv is the minimum set that lets Load succeed, so a case can state
-// only what it is actually varying.
+// requiredEnv is the minimum set that lets Load succeed.
 func requiredEnv() map[string]string {
 	return map[string]string{
 		"DATABASE_URL":   testDatabaseURL,
@@ -116,17 +109,11 @@ func requiredEnv() map[string]string {
 		"JIRA_BASE_URL":  testJiraBaseURL,
 		"JIRA_EMAIL":     testJiraEmail,
 		"JIRA_API_TOKEN": testJiraAPIToken,
-		// Required since the agent started investigating across three
-		// sources: a server that cannot reach one of them refuses to start
-		// rather than answering multi-hop questions with a third of the
-		// evidence missing.
+		// Every demo source configured.
 		"NOTION_TOKEN":           testNotionToken,
 		"GMAIL_CREDENTIALS_JSON": testGmailCredsPath,
 		"GMAIL_TOKEN_PATH":       testGmailTokenPath,
 
-		// Required since Google sign-in opened: its credentials, operator
-		// bearer token, key-encryption secret, and the source pins that keep an
-		// authenticated stranger inside the demo workspace.
 		"GMAIL_QUERY_SCOPE":          testGmailQueryScope,
 		"JIRA_PROJECTS":              testJiraProjectsPin,
 		"GOOGLE_OAUTH_CLIENT_ID":     testGoogleClientID,
@@ -136,17 +123,11 @@ func requiredEnv() map[string]string {
 	}
 }
 
-// withSignInWant fills the sign-in-era fields a pre-existing want literal leaves
-// at their zero value: every case built on requiredEnv() gets the same required
-// values and defaults, and only a case that varies one of them states it.
+// withSignInWant fills the required fields and defaults a want literal leaves
+// at zero, so each case states only what it varies.
 func withSignInWant(want config.Config) config.Config {
-	// Every case built on requiredEnv() configures all three demo sources, so
-	// all three derived flags are true. They are set unconditionally rather
-	// than inferred from the Gmail token path: DemoJira and DemoNotion have
-	// nothing to do with that path, and keying them on it meant the first case
-	// to vary GMAIL_TOKEN_PATH would silently expect all three false and fail
-	// with an unreadable whole-struct diff. A case that configures a different
-	// demo shape belongs in demo_test.go, which asserts the flags directly.
+	// requiredEnv configures all three demo sources. Other demo shapes are
+	// covered in demo_test.go.
 	want.DemoJira, want.DemoNotion, want.DemoGmail = true, true, true
 	if want.GmailTokenPath == "" {
 		want.GmailTokenPath = testGmailTokenPath
@@ -193,7 +174,6 @@ func withSignInWant(want config.Config) config.Config {
 	return want
 }
 
-// withEnv returns the required set with overrides applied.
 func withEnv(overrides map[string]string) map[string]string {
 	env := requiredEnv()
 	for k, v := range overrides {
@@ -202,7 +182,6 @@ func withEnv(overrides map[string]string) map[string]string {
 	return env
 }
 
-// Required variables are enforced, defaults applied.
 func TestLoad(t *testing.T) {
 	tests := []struct {
 		name string
@@ -214,17 +193,9 @@ func TestLoad(t *testing.T) {
 		want            config.Config
 	}{
 		{
-			// The demo sources are absent from this list on purpose: with no
-			// environment at all there is no demo workspace to configure, and a
-			// bring-your-own-sources deployment is a supported one. Demanding
-			// Jira, Notion and Gmail here is what welded the product to one
-			// person's accounts.
+			// No demo sources here: a bring-your-own-sources deployment is supported.
 			name: "every missing required var is reported in one error",
-			// GMAIL_TOKEN_PATH is the one variable set, and it is set to a path
-			// that does not exist: demo Gmail counts as configured when its
-			// token file is readable, so without this the case would find the
-			// developer's own .gmail-token.json and demand the pins that go with
-			// a demo workspace.
+			// A nonexistent token path, so the developer's own token is not picked up.
 			env:     map[string]string{"GMAIL_TOKEN_PATH": testGmailTokenAbsentPath},
 			wantErr: true,
 			wantErrContains: []string{
@@ -239,8 +210,7 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			// The pins stopped being optional when sign-in opened; the
-			// error must say why, not just name the variable.
+			// The error must say why, not just name the variable.
 			name:            "missing source pins are reported with their rationale",
 			env:             withEnv(map[string]string{"GMAIL_QUERY_SCOPE": "", "JIRA_PROJECTS": ""}),
 			wantErr:         true,
@@ -248,8 +218,7 @@ func TestLoad(t *testing.T) {
 			wantErrOmits:    []string{"DATABASE_URL", "GOOGLE_OAUTH_CLIENT_ID"},
 		},
 		{
-			// A wrong-length key would otherwise surface as a crypto error on the
-			// first key save, far from the .env line that caused it.
+			// Caught at load, not on the first key save.
 			name:            "malformed LLM_KEY_ENCRYPTION_SECRET is rejected at load",
 			env:             withEnv(map[string]string{"LLM_KEY_ENCRYPTION_SECRET": "not-hex"}),
 			wantErr:         true,
@@ -262,16 +231,10 @@ func TestLoad(t *testing.T) {
 			wantErrContains: []string{"DATABASE_URL"},
 			wantErrOmits:    []string{"OPENAI_API_KEY", "JIRA_BASE_URL"},
 		},
-		// OPENAI_API_KEY has no case here because it is required in no
-		// configuration at all. That it is accepted as empty even alongside a
-		// demo workspace — the configuration most likely to want it — is
-		// asserted in demo_test.go, next to the rest of the demo contract.
+		// OPENAI_API_KEY is optional everywhere; see demo_test.go.
 		{
-			// A demo source is optional but never half-configured: a site URL
-			// and an email with no token would otherwise build a demo Jira
-			// client that fails every call, with nothing at startup to say why.
-			// The error names the siblings that ARE set, because the fix is
-			// either to supply the token or to unset them.
+			// The error names the siblings that are set: the fix is to add the token or
+			// unset them.
 			name:            "a partly configured demo Jira is rejected",
 			env:             withEnv(map[string]string{"JIRA_API_TOKEN": ""}),
 			wantErr:         true,
@@ -300,8 +263,7 @@ func TestLoad(t *testing.T) {
 				JiraEmail:          testJiraEmail,
 				JiraAPIToken:       testJiraAPIToken,
 				NotionToken:        testNotionToken,
-				// Relative credential paths resolve against the repository root,
-				// not the working directory — every make target runs from backend/.
+				// Relative credential paths resolve against the repository root.
 				GmailCredentialsPath: config.RepoPath(testGmailCredsPath),
 				GmailTokenPath:       testGmailTokenPath,
 			},
@@ -338,16 +300,13 @@ func TestLoad(t *testing.T) {
 				JiraEmail:          testJiraEmail,
 				JiraAPIToken:       testJiraAPIToken,
 				NotionToken:        testNotionToken,
-				// Relative credential paths resolve against the repository root,
-				// not the working directory — every make target runs from backend/.
+				// Relative credential paths resolve against the repository root.
 				GmailCredentialsPath: config.RepoPath(testGmailCredsPath),
 				GmailTokenPath:       testGmailTokenPath,
 			},
 		},
 		{
-			// JIRA_PROJECTS scopes the indexing crawl. Parsing is worth a case
-			// because the whitespace and the trailing comma are what a human
-			// editing .env actually types.
+			// Whitespace and trailing comma are what people actually type.
 			name: "JIRA_PROJECTS is parsed into a trimmed list",
 			env: withEnv(map[string]string{
 				"JIRA_PROJECTS": " ATLAS , BEACON ,, COMET, ",
@@ -404,15 +363,13 @@ func TestLoad(t *testing.T) {
 				JiraEmail:          testJiraEmail,
 				JiraAPIToken:       testJiraAPIToken,
 				NotionToken:        testNotionToken,
-				// Relative credential paths resolve against the repository root,
-				// not the working directory — every make target runs from backend/.
+				// Relative credential paths resolve against the repository root.
 				GmailCredentialsPath: config.RepoPath(testGmailCredsPath),
 				GmailTokenPath:       testGmailTokenPath,
 			},
 		},
 		{
-			// A tuning knob must never stop the server booting: an unparseable
-			// value falls back to the documented default.
+			// A tuning knob must never stop the server booting.
 			name: "unparseable numeric vars fall back to defaults",
 			env: withEnv(map[string]string{
 				"MAX_ITERATIONS":    "twelve",
@@ -436,15 +393,13 @@ func TestLoad(t *testing.T) {
 				JiraEmail:          testJiraEmail,
 				JiraAPIToken:       testJiraAPIToken,
 				NotionToken:        testNotionToken,
-				// Relative credential paths resolve against the repository root,
-				// not the working directory — every make target runs from backend/.
+				// Relative credential paths resolve against the repository root.
 				GmailCredentialsPath: config.RepoPath(testGmailCredsPath),
 				GmailTokenPath:       testGmailTokenPath,
 			},
 		},
 		{
-			// A trailing slash on the site URL would produce "//rest/api/3/..."
-			// in every request path.
+			// Otherwise every request path would contain "//rest/api/3/...".
 			name: "trailing slash is trimmed from JIRA_BASE_URL",
 			env:  withEnv(map[string]string{"JIRA_BASE_URL": testJiraBaseURL + "/"}),
 			want: config.Config{
@@ -465,17 +420,13 @@ func TestLoad(t *testing.T) {
 				JiraEmail:          testJiraEmail,
 				JiraAPIToken:       testJiraAPIToken,
 				NotionToken:        testNotionToken,
-				// Relative credential paths resolve against the repository root,
-				// not the working directory — every make target runs from backend/.
+				// Relative credential paths resolve against the repository root.
 				GmailCredentialsPath: config.RepoPath(testGmailCredsPath),
 				GmailTokenPath:       testGmailTokenPath,
 			},
 		},
 		{
-			// Was "unrelated future vars are ignored" until the CORS check started
-			// reading FRONTEND_ORIGIN. A trailing slash is trimmed because the
-			// value is compared byte-for-byte against the browser's Origin
-			// header, which never carries one.
+			// Trimmed because it is compared byte-for-byte with the Origin header.
 			name: "FRONTEND_ORIGIN is read and its trailing slash trimmed",
 			env:  withEnv(map[string]string{"FRONTEND_ORIGIN": "https://cortex.example/"}),
 			want: config.Config{
@@ -496,8 +447,7 @@ func TestLoad(t *testing.T) {
 				JiraEmail:          testJiraEmail,
 				JiraAPIToken:       testJiraAPIToken,
 				NotionToken:        testNotionToken,
-				// Relative credential paths resolve against the repository root,
-				// not the working directory — every make target runs from backend/.
+				// Relative credential paths resolve against the repository root.
 				GmailCredentialsPath: config.RepoPath(testGmailCredsPath),
 				GmailTokenPath:       testGmailTokenPath,
 			},
@@ -538,19 +488,16 @@ func TestLoad(t *testing.T) {
 			if cfg == nil {
 				t.Fatal("Load() returned nil config with nil error")
 			}
-			// DeepEqual rather than !=: Config gained a slice field
-			// (JiraProjects) and is no longer comparable.
+			// DeepEqual: Config has slice fields and is not comparable.
 			tt.want = withSignInWant(tt.want)
 			if !reflect.DeepEqual(*cfg, tt.want) {
-				// Config implements Stringer with its secrets redacted, so this
-				// message cannot leak the API key or the Jira token.
+				// Config's String redacts secrets, so this cannot leak them.
 				t.Errorf("Load() = %v, want %v", *cfg, tt.want)
 			}
 		})
 	}
 }
 
-// Defaults are exported so callers (and .env.example) stay in sync.
 func TestDefaultConstants(t *testing.T) {
 	tests := []struct {
 		name string

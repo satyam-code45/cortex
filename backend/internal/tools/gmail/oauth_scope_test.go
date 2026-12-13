@@ -8,12 +8,7 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// A file that exists but holds no usable token falls back to the environment.
-//
-// The realistic cause is a botched secret-file upload: a truncated or empty
-// file at the mounted path. Refusing to boot over it while a good token sits in
-// GMAIL_TOKEN_JSON is exactly the failure the fallback exists to prevent, so
-// "unreadable" covers unparseable as well as absent.
+// A truncated or empty token file falls back to GMAIL_TOKEN_JSON.
 func TestLoadTokenFallsBackWhenTheFileIsUnparseable(t *testing.T) {
 	t.Parallel()
 

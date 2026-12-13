@@ -16,14 +16,8 @@ import (
 	"cortex/internal/api"
 )
 
-// The documents API + rate-limited refresh.
-//
-// The listing is read from our documents table (never live APIs): source
-// filter, ILIKE search across title and content, per-source counts, a hard
-// limit cap of 100, and a 404 for an unknown id. The refresh endpoint enforces
-// the server-side cooldown: a finalized index job younger than
-// INDEX_REFRESH_COOLDOWN answers 429 with retry_after_seconds; older or absent
-// enqueues all three sources.
+// Documents API and rate-limited refresh. Refresh inside INDEX_REFRESH_COOLDOWN is 429
+// with retry_after_seconds; otherwise all three sources are enqueued.
 
 const testRefreshCooldown = 15 * time.Minute
 
@@ -38,8 +32,7 @@ func newDocumentsRouter(db api.DB, enqueuer api.Enqueuer) http.Handler {
 	}))
 }
 
-// seedDocument inserts one document row directly (raw SQL, not sqlc — the
-// assertions must not go through the code under test) and returns its id.
+// seedDocument inserts one document with raw SQL and returns its id.
 func seedDocument(t *testing.T, pool *pgxpool.Pool, source, title, content string, ts *time.Time) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -54,8 +47,7 @@ func seedDocument(t *testing.T, pool *pgxpool.Pool, source, title, content strin
 	return id
 }
 
-// documentsPool truncates documents (testPool only truncates the users
-// cascade) and returns the pool.
+// documentsPool also truncates documents, which testPool does not.
 func documentsPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := testPool(t)
@@ -189,7 +181,7 @@ func TestListDocumentsFiltersSearchesAndCounts(t *testing.T) {
 func TestListDocumentsCapsTheLimitAt100(t *testing.T) {
 	pool := documentsPool(t)
 	ctx := context.Background()
-	// Batch insert: 120 rows one-by-one is measurably slow under the advisory lock.
+	// Batch insert: 120 single inserts are slow under the advisory lock.
 	var sb strings.Builder
 	sb.WriteString(`INSERT INTO documents (source, external_id, title, content, content_hash) VALUES `)
 	for i := 0; i < 120; i++ {
@@ -278,8 +270,7 @@ func postRefresh(t *testing.T, h http.Handler, contentType string) *httptest.Res
 	return rec
 }
 
-// A refresh inside the cooldown answers 429 with retry_after_seconds; outside
-// it (or before any index run) it enqueues all three sources.
+// Refresh inside the cooldown is 429 with retry_after_seconds; otherwise it enqueues all sources.
 func TestRefreshDocumentsEnforcesTheCooldown(t *testing.T) {
 	t.Parallel()
 
@@ -303,8 +294,7 @@ func TestRefreshDocumentsEnforcesTheCooldown(t *testing.T) {
 		if body.Error != "refresh_cooldown" {
 			t.Errorf(`error = %q, want "refresh_cooldown"`, body.Error)
 		}
-		// ~10 minutes remain of the 15-minute window; a lax band keeps the
-		// assertion honest without racing the clock.
+		// About 10 minutes remain of the 15; the band avoids racing the clock.
 		remaining := int((testRefreshCooldown - elapsed).Seconds())
 		if body.RetryAfterSeconds < remaining-5 || body.RetryAfterSeconds > remaining+5 {
 			t.Errorf("retry_after_seconds = %d, want ≈%d", body.RetryAfterSeconds, remaining)

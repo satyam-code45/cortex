@@ -1,5 +1,5 @@
 -- name: UpsertUserLLMKey :one
--- One key per user: replacing the key or switching provider is the same write.
+-- One key per user; replacing or switching provider is the same write.
 INSERT INTO user_llm_keys (user_id, provider, key_ciphertext, key_last4)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (user_id) DO UPDATE

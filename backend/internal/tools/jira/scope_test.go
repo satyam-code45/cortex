@@ -12,17 +12,8 @@ import (
 	"cortex/internal/tools/jira"
 )
 
-// Project confinement for the demo workspace.
-//
-// The demo Jira site belongs to whoever runs the deployment, and its API token
-// can see every project on it. Anyone who can sign in can ask a question, and
-// the question becomes JQL written by the model — from text that may itself
-// have come out of a Jira comment or an email. So the confinement cannot be a
-// line in the system prompt or a convention the tool descriptions ask for. It
-// is enforced on the client, on the way out, and these tests are what say so.
-//
-// A user's own connected Jira is deliberately unscoped: it is their site, their
-// token, and their whole backlog to search.
+// Project confinement: model-written JQL must never reach outside the pinned
+// projects. A user's own connected Jira is unscoped.
 
 // jqlSentTo returns the jql parameter of each search request the fake received.
 func jqlSentTo(t *testing.T, f *fakeJira) []string {
@@ -46,9 +37,7 @@ func TestNewClientRequiresAnExplicitScopeDecision(t *testing.T) {
 		wantErr       string
 	}{
 		{
-			// The default must not be "can read everything". A caller that
-			// forgets the pin gets an error, not a client with the run of the
-			// site.
+			// A forgotten pin is an error, not a site-wide client.
 			name:    "neither a scope nor an explicit opt-out is refused",
 			wantErr: "Projects is required",
 		},
@@ -61,17 +50,14 @@ func TestNewClientRequiresAnExplicitScopeDecision(t *testing.T) {
 			projects: []string{"ATLAS"},
 		},
 		{
-			// Asking for both says the caller does not know which it wants,
-			// and guessing either way would be a silent security decision.
+			// Ambiguous intent: refuse rather than guess.
 			name:          "a scope contradicting the opt-out is refused",
 			projects:      []string{"ATLAS"},
 			allowUnscoped: true,
 			wantErr:       "contradicts",
 		},
 		{
-			// Keys are interpolated into JQL, not parameterized, so a
-			// malformed one is refused at construction rather than escaped at
-			// use.
+			// Keys are interpolated into JQL, so malformed ones are refused.
 			name:     "a malformed project key is refused",
 			projects: []string{"not a key"},
 			wantErr:  "not a valid project key",
@@ -124,16 +110,13 @@ func TestScopedSearchConfinesEveryQueryToThePinnedProjects(t *testing.T) {
 			want: "project IN (ATLAS, BEACON) AND (status = Blocked)",
 		},
 		{
-			// The parentheses are the point. Without them the model's trailing
-			// OR would bind looser than the AND and match every issue on the
-			// site: `project IN (X) AND a OR b` is not confined.
+			// Parentheses stop a trailing OR from escaping the AND.
 			name: "a top-level OR cannot escape the scope",
 			jql:  `project = SECRET OR text ~ "salary"`,
 			want: `project IN (ATLAS, BEACON) AND (project = SECRET OR text ~ "salary")`,
 		},
 		{
-			// JQL requires ORDER BY last, so the scope cannot simply be
-			// prepended to a query that has one.
+			// JQL requires ORDER BY last.
 			name: "a trailing ORDER BY stays last",
 			jql:  "status = Done ORDER BY updated DESC",
 			want: "project IN (ATLAS, BEACON) AND (status = Done) ORDER BY updated DESC",
@@ -149,16 +132,13 @@ func TestScopedSearchConfinesEveryQueryToThePinnedProjects(t *testing.T) {
 			want: "project IN (ATLAS, BEACON) ORDER BY created DESC",
 		},
 		{
-			// Asking for a project outside the pin is not an error — it simply
-			// cannot match, which is the honest outcome.
+			// A project outside the pin is not an error; it just cannot match.
 			name: "naming an unpinned project yields a contradiction, not an escape",
 			jql:  "project = SECRET",
 			want: "project IN (ATLAS, BEACON) AND (project = SECRET)",
 		},
 		{
-			// "order by" inside quotes is a phrase being searched for, not an
-			// ordering. Splitting there would move the closing parenthesis into
-			// the middle of the condition.
+			// "order by" inside quotes is a phrase, not an ordering.
 			name: "an ORDER BY inside a quoted phrase is not treated as ordering",
 			jql:  `summary ~ "order by priority"`,
 			want: `project IN (ATLAS, BEACON) AND (summary ~ "order by priority")`,
@@ -169,9 +149,7 @@ func TestScopedSearchConfinesEveryQueryToThePinnedProjects(t *testing.T) {
 			want: `project IN (ATLAS, BEACON) AND (summary ~ "order by priority") ORDER BY updated DESC`,
 		},
 		{
-			// JQL takes single quotes too, and a scanner that only knew about
-			// double ones split this inside the literal and produced a syntax
-			// error out of a perfectly good search.
+			// Single-quoted literals are skipped too.
 			name: "an ORDER BY inside a single-quoted phrase is not treated as ordering",
 			jql:  `summary ~ 'order by priority'`,
 			want: `project IN (ATLAS, BEACON) AND (summary ~ 'order by priority')`,
@@ -223,10 +201,7 @@ func TestScopedSearchConfinesEveryQueryToThePinnedProjects(t *testing.T) {
 func TestScopedSearchRejectsUnbalancedParentheses(t *testing.T) {
 	t.Parallel()
 
-	// Unbalanced input is the one shape that could move where the wrapping
-	// parenthesis closes, so it is refused rather than repaired — and refused
-	// as an invalid argument, so the agent loop reports it to the model instead
-	// of retrying an identically broken query.
+	// Unbalanced input is refused, as a non-retryable invalid argument.
 	f := newFakeJira(t, map[string]*route{})
 	tool := f.scopedToolSet("ATLAS")["jira_search_issues"]
 
@@ -246,8 +221,7 @@ func TestScopedSearchRejectsUnbalancedParentheses(t *testing.T) {
 func TestUnscopedSearchPassesTheQueryThrough(t *testing.T) {
 	t.Parallel()
 
-	// A user's own connected Jira: no rewriting at all, or their own projects
-	// would silently vanish from their own answers.
+	// Unscoped client: the query is sent unchanged.
 	f := newFakeJira(t, map[string]*route{
 		pathSearchJQL: fixtureRoute("search_jql_empty.json"),
 	})
@@ -270,8 +244,7 @@ func TestUnscopedSearchPassesTheQueryThrough(t *testing.T) {
 func TestScopedIssueReadsRefuseAKeyOutsideThePin(t *testing.T) {
 	t.Parallel()
 
-	// Search is not the only way to reach an issue: keys are guessable, so
-	// confining search alone would leave SECRET-1 as reachable as ATLAS-1.
+	// Keys are guessable, so direct reads are confined too.
 	for _, name := range []string{"jira_get_issue", "jira_get_issue_history", "jira_get_comments"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -316,10 +289,7 @@ func TestScopedIssueReadsAllowAKeyInsideThePin(t *testing.T) {
 func TestScopedListProjectsReportsOnlyThePinnedProjects(t *testing.T) {
 	t.Parallel()
 
-	// Listing is how the model learns which keys exist. A scoped client that
-	// listed the whole site would hand it the keys to projects it cannot read,
-	// and would disclose the existence of projects that are not part of the
-	// demo.
+	// A scoped client lists only its pinned projects.
 	const sitePayload = `{"values":[
 		{"key":"ATLAS","name":"Atlas"},
 		{"key":"SECRET","name":"Acquisition"},
@@ -350,21 +320,8 @@ func TestScopedListProjectsReportsOnlyThePinnedProjects(t *testing.T) {
 	}
 }
 
-// The scope wrapper must survive a query written to break out of it.
-//
-// scopedJQL wraps the model's condition in parentheses and ANDs it after
-// `project IN (...)`. That holds only while Cortex agrees with Jira about where
-// string literals begin and end: a scanner that can be driven into "inside a
-// string" state while Jira is outside one will skip a `)` that Jira parses for
-// real, closing the wrapper early. The query then reads
-// `(project IN (DEMO) AND ...) OR (...)`, and the second disjunct is
-// unconstrained — every issue on the site, no project key required.
-//
-// JQL accepts BOTH ' and " as delimiters and honours a backslash escape inside
-// a literal, so each of these inputs desynchronizes a scanner that knows only
-// about bare double quotes. The threat is not hypothetical: the JQL is written
-// by a model from a question, and from whatever text the agent has already read
-// out of a Jira comment or an email.
+// The scope wrapper must survive queries that try to desync the literal scanner
+// (both quote styles, backslash escapes) and close the wrapper early.
 func TestScopedSearchCannotBeEscapedByQuoteTricks(t *testing.T) {
 	t.Parallel()
 
@@ -404,9 +361,7 @@ func TestScopedSearchCannotBeEscapedByQuoteTricks(t *testing.T) {
 			}
 			_, execErr := tool.Execute(context.Background(), args)
 
-			// Either outcome is acceptable — refusing the query outright, or
-			// sending one that is still confined. What must never happen is a
-			// query reaching Jira whose scope wrapper has been closed early.
+			// Refusing is fine; sending a query with the wrapper closed early is not.
 			for _, sent := range jqlSentTo(t, f) {
 				if !scopeSurvives(sent) {
 					t.Errorf("the scope wrapper was escaped.\n  input: %s\n  sent:  %s", tc.jql, sent)
@@ -420,24 +375,14 @@ func TestScopedSearchCannotBeEscapedByQuoteTricks(t *testing.T) {
 }
 
 // scopeSurvives reports whether every part of the query outside a string
-// literal is still inside the parenthesis scopedJQL opened after `AND`.
-//
-// Written independently of the production scanner on purpose: a bug shared
-// between the code and its test would be invisible. This one lexes JQL the way
-// Jira documents it — both delimiters, backslash escapes — and checks that the
-// wrapper opened right after the scope prefix does not close before the end of
-// the condition.
+// literal is still inside the parenthesis scopedJQL opened after `AND`. Lexes
+// independently of production code so a shared bug cannot hide.
 func scopeSurvives(sent string) bool {
 	const scope = "project IN (DEMO)"
 	const prefix = scope + " AND ("
 	if !strings.HasPrefix(sent, prefix) {
-		// No wrapper: the only legitimate shapes are the bare scope, optionally
-		// followed by an ordering. An ordering constrains nothing, so it cannot
-		// widen what the scope admits — but anything else after the scope was
-		// not wrapped and is therefore outside it.
-		//
-		// Matched case-insensitively because JQL keywords are, and the checker
-		// disagreeing with JQL on that is how a false alarm looks.
+		// No wrapper: only the bare scope, optionally followed by an ordering, is
+		// allowed. Keywords match case-insensitively, as in JQL.
 		rest := strings.TrimSpace(strings.TrimPrefix(sent, scope))
 		return strings.HasPrefix(sent, scope) && (rest == "" || orderByOnly(rest))
 	}
@@ -463,8 +408,7 @@ func scopeSurvives(sent string) bool {
 		case c == ')':
 			depth--
 			if depth == 0 {
-				// The wrapper closed. Anything after it other than an ORDER BY
-				// clause is outside the scope.
+				// Wrapper closed: only an ORDER BY may follow.
 				rest := strings.TrimSpace(sent[i+1:])
 				return rest == "" || orderByOnly(rest)
 			}
@@ -473,30 +417,16 @@ func scopeSurvives(sent string) bool {
 	return false
 }
 
-// orderByOnly reports whether rest is nothing but an ORDER BY clause.
-//
-// JQL keywords are case-insensitive and accept any run of whitespace between
-// the two words, so the checker has to allow both — a checker stricter than JQL
-// reports escapes that are not escapes, which is how a real one gets lost in
-// the noise.
+// orderByOnly reports whether rest is nothing but an ORDER BY clause, matching
+// JQL's case-insensitivity and flexible whitespace.
 var orderByClause = regexp.MustCompile(`(?i)^ORDER\s+BY\b`)
 
 func orderByOnly(rest string) bool {
 	return orderByClause.MatchString(rest)
 }
 
-// FuzzScopedJQLNeverEscapesTheScope is the guard the hand-written cases cannot
-// be: the escapes above were each found only after someone thought of them, and
-// the first version of this confinement passed a suite of six cases while being
-// trivially bypassable.
-//
-// The invariant: whatever JQL goes in, either the tool refuses it, or every
-// clause of what reaches Jira is inside the parenthesis opened after
-// `project IN (DEMO) AND`. scopeSurvives checks that with its own JQL lexer,
-// written independently of the production one — a bug shared between the code
-// and its checker would be invisible to both.
-//
-// Run longer with:
+// FuzzScopedJQLNeverEscapesTheScope: whatever JQL goes in, either it is refused
+// or every clause stays inside the scope wrapper. Run longer with:
 //
 //	go test ./internal/tools/jira/ -run Fuzz -fuzz FuzzScopedJQL -fuzztime 60s
 func FuzzScopedJQLNeverEscapesTheScope(f *testing.F) {
@@ -514,13 +444,10 @@ func FuzzScopedJQLNeverEscapesTheScope(f *testing.F) {
 		`\`,
 		`(((`,
 		`summary ~ "a" ORDER BY "b) OR (c"`,
-		// Keyword spelling edge cases: JQL keywords are case-insensitive and
-		// take any run of whitespace between the words.
+		// Keyword case and whitespace variants.
 		`ORder BY`,
 		`ORDER  BY`,
-		// An ORDER BY nested inside parentheses is not the query's ordering.
-		// Splitting there stranded the matching `)` in the tail and closed the
-		// scope wrapper early.
+		// A nested ORDER BY is not the query's ordering.
 		`(ORDER BY )0`,
 		`(a AND (b ORDER BY c))`,
 		`(status = Done) ORDER BY updated`,
@@ -551,11 +478,6 @@ func FuzzScopedJQLNeverEscapesTheScope(f *testing.F) {
 }
 
 // An over-long JQL query is refused before it is scanned.
-//
-// Belt and braces alongside the linear scan: the query is written by the model
-// out of text the agent has read, so its length is not Cortex's to choose, and
-// a bound that is obviously far above any real query costs nothing. Real JQL is
-// tens of bytes.
 func TestScopedSearchRefusesAnOverlongQuery(t *testing.T) {
 	t.Parallel()
 

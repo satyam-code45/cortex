@@ -19,21 +19,11 @@ import (
 	"cortex/internal/api"
 )
 
-// The SSE endpoint GET /api/runs/{id}/events.
-//
-// The wire contract under test:
-//
-//	id: <seq>
-//	event: <type>
-//	data: <payload JSON>
-//
-// events arrive in seq order, the stream closes after run_finished/run_failed,
-// Last-Event-ID resumes from seq > that value (A4), a run that is already
-// terminal drains and closes instead of idling, and an unknown or foreign run
-// 404s as plain JSON before any SSE headers (A5).
+// GET /api/runs/{id}/events: frames are `id: <seq>`, `event: <type>`, `data: <json>`.
+// Streams close after run_finished/run_failed, honor Last-Event-ID, and 404 as JSON for
+// unknown or foreign runs.
 
-// insertRunEvent seeds one run_events row directly; the handler under test
-// only ever reads that table.
+// insertRunEvent seeds one run_events row directly.
 func insertRunEvent(t *testing.T, pool *pgxpool.Pool, runID uuid.UUID, seq int, eventType, payload string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
@@ -50,8 +40,7 @@ type sseFrame struct {
 	data  string
 }
 
-// readSSEFrame reads the next event from an SSE stream, skipping heartbeat
-// comment lines. It returns io.EOF once the stream has closed cleanly.
+// readSSEFrame reads the next event, skipping heartbeats. Returns io.EOF on clean close.
 func readSSEFrame(br *bufio.Reader) (sseFrame, error) {
 	var f sseFrame
 	var dataLines []string
@@ -106,8 +95,7 @@ func readAllSSEFrames(t *testing.T, r io.Reader) []sseFrame {
 	}
 }
 
-// assertPayloadField decodes a frame's data as JSON and checks one field —
-// jsonb re-formats whitespace, so raw string comparison would be brittle.
+// assertPayloadField checks one JSON field; jsonb reformats whitespace.
 func assertPayloadField(t *testing.T, f sseFrame, field, want string) {
 	t.Helper()
 	var payload map[string]any
@@ -119,10 +107,8 @@ func assertPayloadField(t *testing.T, f sseFrame, field, want string) {
 	}
 }
 
-// A running run whose events appear while the client is connected: each event
-// must be delivered (in order, with seq as the id), and run_finished must end
-// the stream. This is the live path the trace panel depends on, so it uses a
-// real HTTP server — a ResponseRecorder cannot observe incremental flushes.
+// Live events arrive in order and run_finished ends the stream. Uses a real server:
+// a ResponseRecorder cannot observe incremental flushes.
 func TestRunEventsStreamsLiveAndClosesOnRunFinished(t *testing.T) {
 	pool := testPool(t)
 	t.Cleanup(api.SetSSETimingsForTest(15*time.Millisecond, time.Hour, 10*time.Second))
@@ -163,8 +149,7 @@ func TestRunEventsStreamsLiveAndClosesOnRunFinished(t *testing.T) {
 	}
 	assertPayloadField(t, f1, "query", "why is ATLAS-1 blocked?")
 
-	// Frame 2 is inserted only after frame 1 arrived: receiving it proves the
-	// handler keeps polling a live run rather than replaying a snapshot.
+	// Inserted after frame 1 arrived, so receiving it proves the handler keeps polling.
 	insertRunEvent(t, pool, runID, 2, "tool_call_started", `{"tool":"jira_search"}`)
 	f2, err := readSSEFrame(br)
 	if err != nil {
@@ -190,9 +175,7 @@ func TestRunEventsStreamsLiveAndClosesOnRunFinished(t *testing.T) {
 	}
 }
 
-// A completed run replays its transcript and honors Last-Event-ID (A4): the
-// stream resumes from seq > the header value instead of replaying everything,
-// and an unparseable header falls back to the full replay.
+// A completed run replays and honors Last-Event-ID; a bad header replays everything.
 func TestRunEventsReplayAndResumeFromLastEventID(t *testing.T) {
 	pool := testPool(t)
 	t.Cleanup(api.SetSSETimingsForTest(10*time.Millisecond, time.Hour, 3*time.Second))
@@ -279,10 +262,7 @@ func TestRunEventsReplayAndResumeFromLastEventID(t *testing.T) {
 	}
 }
 
-// A run that is already terminal but whose stored events carry no terminal
-// event (only possible mid-write or after manual surgery, but the handler
-// promises it) still drains and closes immediately instead of polling a run
-// that can gain no more rows.
+// A terminal run with no terminal event stored still drains and closes immediately.
 func TestRunEventsTerminalRunDrainsAndClosesWithoutTerminalEvent(t *testing.T) {
 	pool := testPool(t)
 	t.Cleanup(api.SetSSETimingsForTest(10*time.Millisecond, time.Hour, 3*time.Second))
@@ -310,9 +290,7 @@ func TestRunEventsTerminalRunDrainsAndClosesWithoutTerminalEvent(t *testing.T) {
 	}
 }
 
-// Unknown and foreign runs 404 as plain JSON before any SSE headers (A5): the
-// stream is the full transcript, so ownership gates it exactly like
-// GET /api/runs/{id}. A malformed id is a 400, not a 500.
+// Unknown and foreign runs 404 as JSON before any SSE headers; a malformed id is 400.
 func TestRunEventsRejectsBadUnknownAndForeignRuns(t *testing.T) {
 	pool := testPool(t)
 	_, foreignRunID := seedRunForUser(t, pool, "someone-else@cortex.test", "running", nil, nil)

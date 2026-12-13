@@ -70,9 +70,7 @@ type CountUserRunsSinceParams struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
-// Per-user rate limit: the shared cost of a run is Satyam's upstream
-// API quotas even when the LLM spend is the user's. $2 is a timestamp rather
-// than a hardcoded interval so tests can pin the window.
+// Per-user rate limit: upstream API quotas are shared even when LLM spend isn't.
 func (q *Queries) CountUserRunsSince(ctx context.Context, arg CountUserRunsSinceParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countUserRunsSince, arg.UserID, arg.CreatedAt)
 	var count int64
@@ -153,9 +151,7 @@ type GetAgentRunForUserParams struct {
 	UserID uuid.UUID `json:"user_id"`
 }
 
-// Ownership is enforced in the query, not in Go: GET /api/runs/{id} takes a
-// caller-supplied UUID, and joining through conversations is what stops it
-// being an IDOR the moment a second user exists.
+// Ownership via the conversation join; the id comes from the caller.
 func (q *Queries) GetAgentRunForUser(ctx context.Context, arg GetAgentRunForUserParams) (AgentRun, error) {
 	row := q.db.QueryRow(ctx, getAgentRunForUser, arg.ID, arg.UserID)
 	var i AgentRun
@@ -183,8 +179,7 @@ SELECT c.user_id FROM agent_runs r
 WHERE r.id = $1
 `
 
-// Runs don't carry a user_id; ownership lives on the conversation. The worker
-// resolves the owner to build the run's LLM provider from their stored key.
+// Runs have no user_id; the worker needs the owner to load their LLM key.
 func (q *Queries) GetAgentRunOwner(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, getAgentRunOwner, id)
 	var user_id uuid.UUID
@@ -196,7 +191,7 @@ const getAgentRunSources = `-- name: GetAgentRunSources :one
 SELECT sources FROM agent_runs WHERE id = $1
 `
 
-// The sources chosen for the run's question; NULL means all of them.
+// NULL means all sources.
 func (q *Queries) GetAgentRunSources(ctx context.Context, id uuid.UUID) ([]string, error) {
 	row := q.db.QueryRow(ctx, getAgentRunSources, id)
 	var sources []string
@@ -260,11 +255,8 @@ type ListActiveRunsByUserRow struct {
 	ConversationID uuid.UUID `json:"conversation_id"`
 }
 
-// Each of the user's conversations with a run still in progress, newest run
-// first, so a page reopening one can reattach to the question still being
-// worked on instead of showing a question with no answer. Only recent runs
-// count: a run whose worker died mid-way would otherwise read as "still
-// investigating" forever.
+// In-progress runs per conversation, newest first, so the UI can reattach.
+// Recent only, so a run with a dead worker doesn't look live forever.
 // ponytail: 30-minute cut-off; a reaper that fails orphaned runs would make it exact.
 func (q *Queries) ListActiveRunsByUser(ctx context.Context, userID uuid.UUID) ([]ListActiveRunsByUserRow, error) {
 	rows, err := q.db.Query(ctx, listActiveRunsByUser, userID)
@@ -298,12 +290,8 @@ ORDER BY r.id
 LIMIT $1
 `
 
-// The liveness backstop: runs paused for a decision that has already been made.
-//
-// A run reaches this state only through a bug — the lock above is what prevents
-// it — but "the investigation never answers and nothing in the system can find
-// it" is a bad enough outcome to warrant a cheap sweep that cannot be reasoned
-// wrong. Ordered by id so a batch locks runs in a deterministic order.
+// Backstop: paused runs with nothing left to decide. Ordered by id for
+// deterministic lock order.
 func (q *Queries) ListResumableStalledRuns(ctx context.Context, limit int32) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listResumableStalledRuns, limit)
 	if err != nil {
@@ -328,22 +316,9 @@ const lockAgentRunForSettlement = `-- name: LockAgentRunForSettlement :one
 SELECT id FROM agent_runs WHERE id = $1 FOR UPDATE
 `
 
-// Serializes the settle-and-resume decision for one run.
-//
-// Every path that settles an action asks, in the same transaction, "is anything
-// on this run still outstanding?" and enqueues the resume only when the answer
-// is no. Under READ COMMITTED that question is unsafe when two actions on one
-// run are settled concurrently: each transaction sees its own settlement plus
-// the OTHER row in its pre-commit state, so both count one outstanding action
-// and neither enqueues a resume. The run then sits in 'awaiting_approval'
-// forever — the expiry sweep only looks at 'pending' rows, so nothing would
-// ever find it again.
-//
-// Taking this lock as the first statement of each settling transaction makes
-// those transactions run one at a time per run, so the second one sees the
-// first's committed settlement and enqueues exactly one resume. It locks the
-// run row rather than using an advisory lock so the lock is released by COMMIT
-// with no separate unlock to leak.
+// Serializes settle-and-resume per run. Under READ COMMITTED two concurrent
+// settlements each see the other as outstanding and neither enqueues a resume.
+// A row lock (not advisory) is released by COMMIT, so nothing can leak.
 func (q *Queries) LockAgentRunForSettlement(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, lockAgentRunForSettlement, id)
 	var id_2 uuid.UUID
@@ -367,12 +342,8 @@ type PauseAgentRunParams struct {
 	OutputTokens *int32    `json:"output_tokens"`
 }
 
-// running -> awaiting_approval. The status guard keeps the transition honest for
-// a run that raced to a terminal state; no rows means there is nothing to pause.
-//
-// finished_at stays NULL: the run is not finished, it is waiting. Token totals
-// are stored so a paused run's cost is visible before it resumes, and because a
-// resume rebuilds them from the event log rather than from memory.
+// running -> awaiting_approval. finished_at stays NULL; tokens are stored so the
+// cost is visible while paused.
 func (q *Queries) PauseAgentRun(ctx context.Context, arg PauseAgentRunParams) (AgentRun, error) {
 	row := q.db.QueryRow(ctx, pauseAgentRun, arg.ID, arg.InputTokens, arg.OutputTokens)
 	var i AgentRun
@@ -402,12 +373,8 @@ WHERE id = $1
 RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at, sources
 `
 
-// awaiting_approval -> running, claiming a paused run for the resume job.
-//
-// 'running' is admitted alongside 'awaiting_approval' for the same reason
-// StartAgentRun admits it: a resume job retried after its worker was killed
-// mid-loop must be able to pick the run back up. Anything terminal matches
-// nothing, so a run that already answered cannot be resumed into a second life.
+// awaiting_approval -> running. Admits 'running' so a retried resume job can
+// reclaim; terminal runs match nothing.
 func (q *Queries) ResumeAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, error) {
 	row := q.db.QueryRow(ctx, resumeAgentRun, id)
 	var i AgentRun
@@ -437,10 +404,7 @@ WHERE id = $1
 RETURNING id, conversation_id, query, status, model, answer, error, latency_ms, input_tokens, output_tokens, created_at, finished_at, sources
 `
 
-// Claims a queued run. The status guard makes the transition idempotent for a
-// River job that is retried after a worker crash (still 'running'), while
-// refusing to restart a run that already reached a terminal state — returning
-// no rows is the signal to skip.
+// Admits 'running' so a retried job can reclaim; terminal runs return no rows (skip).
 func (q *Queries) StartAgentRun(ctx context.Context, id uuid.UUID) (AgentRun, error) {
 	row := q.db.QueryRow(ctx, startAgentRun, id)
 	var i AgentRun

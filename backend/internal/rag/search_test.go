@@ -14,19 +14,10 @@ import (
 	"cortex/internal/tools"
 )
 
-// Vector search, against a real pgvector index.
-//
-// Known chunks are seeded with fixed embeddings so the cosine ordering is
-// arithmetic rather than a guess, and the query embedding is pinned through the
-// fake embedder. What is being asserted: top-k by cosine distance
-// over document_chunks joined with documents, an optional source filter, and
-// evidence built from the joined document rows so an indexed answer cites
-// exactly like a live one.
-//
-// Skips when TEST_DATABASE_URL is unset.
+// Vector search against a real pgvector index. Seeded chunks have fixed
+// embeddings so cosine ordering is predictable. Skips without TEST_DATABASE_URL.
 
-// The seeded corpus. Each document's chunk sits on its own basis vector, so the
-// similarity to the query below is just the query's component on that axis.
+// The seeded corpus. Each chunk sits on its own basis vector.
 const (
 	planQuery = "Atlas Q2 goals"
 )
@@ -48,8 +39,7 @@ func seedCorpus(t *testing.T, pool *pgxpool.Pool) {
 		Content:   "Atlas Q2 goals and the payments migration.",
 		Timestamp: &published,
 	})
-	// The strongest match, and a second passage from the same page — evidence
-	// must still name the page once.
+	// A second passage from the same page: evidence names the page once.
 	seedChunk(t, pool, notionID, 0, "Atlas Q2 goals: ship the payments migration.",
 		sparseVector(map[int]float32{0: 1}))
 	seedChunk(t, pool, notionID, 1, "Q2 success criteria for the Atlas programme.",
@@ -125,21 +115,19 @@ func TestKnowledgeBaseSearchRanksAndFilters(t *testing.T) {
 		limit int
 
 		wantEvidence []string
-		// wantContentOrder are substrings that must appear in the rendered
-		// result in this order — the ranking as the model sees it.
+		// wantContentOrder are substrings that must appear in the rendered result in
+		// this order.
 		wantContentOrder []string
 	}{
 		{
-			// Top-k order: the notion page outranks the Jira issue, which
-			// outranks the email, by cosine distance alone.
+			// Ranked by cosine distance alone.
 			name:             "ranks by cosine similarity",
 			args:             `{"query":"Atlas Q2 goals"}`,
 			wantEvidence:     []string{"notion/page-atlas-plan", "jira/ATLAS-1", "gmail/msg-01"},
 			wantContentOrder: []string{"Atlas Q2 Plan", "Payments sandbox down", "Vendor timeline"},
 		},
 		{
-			// The source filter is the second half of the contract: same query, one
-			// system.
+			// Same query, one system.
 			name:             "source filter restricts the search to one system",
 			args:             `{"query":"Atlas Q2 goals","source":"jira"}`,
 			wantEvidence:     []string{"jira/ATLAS-1"},
@@ -158,8 +146,7 @@ func TestKnowledgeBaseSearchRanksAndFilters(t *testing.T) {
 			wantContentOrder: []string{"Vendor timeline"},
 		},
 		{
-			// top-k truncates the chunk list; both surviving chunks belong to
-			// the same document, which is still one citable source.
+			// Both surviving chunks are one document, so one citable source.
 			name:             "top-k is respected",
 			args:             `{"query":"Atlas Q2 goals"}`,
 			limit:            2,
@@ -194,8 +181,7 @@ func TestKnowledgeBaseSearchRanksAndFilters(t *testing.T) {
 	}
 }
 
-// Evidence is built from the joined document rows, so an indexed
-// citation carries the same title, URL and timestamp a live one does.
+// Indexed citations carry the same title, URL and timestamp as live ones.
 func TestKnowledgeBaseEvidenceIsCitable(t *testing.T) {
 	pool := testPool(t)
 	seedCorpus(t, pool)
@@ -238,7 +224,7 @@ func TestKnowledgeBaseEvidenceIsCitable(t *testing.T) {
 		t.Errorf("the same document produced %d evidence items, want 1", seen)
 	}
 
-	// Every hit's URL reaches the reader — the acceptance test's "a real URL".
+	// Every hit's URL reaches the reader.
 	for _, item := range result.Evidence {
 		if item.URL == "" {
 			t.Errorf("evidence %s/%s has no URL", item.Source, item.ExternalID)
@@ -246,8 +232,7 @@ func TestKnowledgeBaseEvidenceIsCitable(t *testing.T) {
 	}
 }
 
-// A bad argument must come back as ErrInvalidArgument so the agent loop tells
-// the model to fix its call instead of retrying it.
+// Bad arguments return ErrInvalidArgument so the loop doesn't retry.
 func TestKnowledgeBaseSearchRejectsBadArguments(t *testing.T) {
 	pool := testPool(t)
 	seedCorpus(t, pool)
@@ -277,9 +262,7 @@ func TestKnowledgeBaseSearchRejectsBadArguments(t *testing.T) {
 	}
 }
 
-// "Nothing is indexed" and "no match" are different facts about the system, and
-// the model has to be able to tell them apart: one means stop searching, the
-// other means rephrase.
+// "Nothing indexed" and "no match" must be distinguishable.
 func TestKnowledgeBaseSearchOnAnEmptyIndex(t *testing.T) {
 	pool := testPool(t)
 
@@ -296,8 +279,6 @@ func TestKnowledgeBaseSearchOnAnEmptyIndex(t *testing.T) {
 	}
 }
 
-// The schema is what the model reads before calling; the source names have to be
-// in it or the filter is a guess.
 func TestKnowledgeBaseToolSchemaNamesItsSources(t *testing.T) {
 	pool := testPool(t)
 

@@ -20,13 +20,10 @@ const (
 	GoogleIssuer   = "https://accounts.google.com"
 )
 
-// clockSkew is the tolerance on the ID token's exp check. Google's clocks and
-// this machine's disagree by seconds at most; a minute absorbs that without
-// meaningfully extending a token's life.
+// clockSkew is the tolerance on the ID token's exp check.
 const clockSkew = time.Minute
 
-// OIDC drives the Google sign-in flow: consent URL, code exchange, ID-token
-// verification.
+// OIDC drives Google sign-in: consent URL, code exchange, ID-token verification.
 type OIDC struct {
 	Client      Client
 	JWKS        *JWKSCache
@@ -39,16 +36,13 @@ type IDClaims struct {
 	Sub   string
 	Email string
 	Name  string
-	// Nonce echoes the value LoginURL sent; the callback compares it to the
-	// one parked in the state cookie, binding this ID token to this specific
-	// login attempt (a replayed token for the same client fails the compare).
+	// Nonce must match the one in the state cookie, binding the token to this
+	// login attempt.
 	Nonce   string
 	Picture string
 }
 
-// LoginURL builds the consent URL for a sign-in attempt. Scopes are fixed:
-// identity only, never data access — data-source scopes belong to their own
-// flows and their own tokens.
+// LoginURL builds the consent URL for sign-in. Scopes are identity only.
 func (o *OIDC) LoginURL(state string, pkce *PKCE, nonce string) string {
 	return o.Client.AuthCodeURL(AuthCodeParams{
 		RedirectURI: o.RedirectURI,
@@ -59,19 +53,13 @@ func (o *OIDC) LoginURL(state string, pkce *PKCE, nonce string) string {
 	})
 }
 
-// Exchange swaps the callback's code for tokens. Sign-in needs no refresh
-// token — the session outlives the tokens, and Google is only consulted again
-// at the next login.
+// Exchange swaps the callback's code for tokens. No refresh token needed.
 func (o *OIDC) Exchange(ctx context.Context, code string, pkce *PKCE) (*Token, error) {
 	return o.Client.ExchangeCode(ctx, code, o.RedirectURI, pkce, ExchangeOptions{})
 }
 
-// VerifyIDToken checks the token's RS256 signature against the JWKS and its
-// iss/aud/exp claims, returning the identity claims.
-//
-// Hand-rolled on stdlib crypto (split, decode, VerifyPKCS1v15) — a JWT library
-// would mostly add the alg-confusion attack surface this function avoids by
-// accepting exactly one algorithm.
+// VerifyIDToken checks the RS256 signature against the JWKS and the
+// iss/aud/exp claims. Only RS256 is accepted, to rule out alg confusion.
 func (o *OIDC) VerifyIDToken(ctx context.Context, raw string) (*IDClaims, error) {
 	parts := strings.Split(raw, ".")
 	if len(parts) != 3 {
@@ -89,8 +77,7 @@ func (o *OIDC) VerifyIDToken(ctx context.Context, raw string) (*IDClaims, error)
 	if err := json.Unmarshal(headerJSON, &header); err != nil {
 		return nil, fmt.Errorf("auth: parse ID token header: %w", err)
 	}
-	// Exactly RS256. Accepting whatever the header claims is the classic JWT
-	// vulnerability ("alg":"none", or HS256 keyed with the public key).
+	// Exactly RS256: trusting the header's alg allows "none" or HS256-with-public-key.
 	if header.Alg != "RS256" {
 		return nil, fmt.Errorf("auth: ID token alg %q is not RS256", header.Alg)
 	}
@@ -131,7 +118,7 @@ func (o *OIDC) VerifyIDToken(ctx context.Context, raw string) (*IDClaims, error)
 	if issuer == "" {
 		issuer = GoogleIssuer
 	}
-	// Google historically issued both forms; both attest the same issuer.
+	// Google issues both forms of the issuer.
 	if payload.Iss != issuer && payload.Iss != strings.TrimPrefix(issuer, "https://") {
 		return nil, fmt.Errorf("auth: ID token issuer %q is not %q", payload.Iss, issuer)
 	}
@@ -144,11 +131,8 @@ func (o *OIDC) VerifyIDToken(ctx context.Context, raw string) (*IDClaims, error)
 	if payload.Sub == "" || payload.Email == "" {
 		return nil, fmt.Errorf("auth: ID token carries no identity")
 	}
-	// Accounts are keyed and linked by email, so an unverified email claim is
-	// an account-takeover primitive: Google will assert addresses it has not
-	// verified (non-Gmail signups, misconfigured Workspace domains), and
-	// accepting one would let that assertion capture an existing user's row —
-	// their conversations, and the stored key that funds their runs.
+	// Accounts are linked by email, so an unverified email claim would let
+	// Google-asserted addresses take over an existing user.
 	if !payload.EmailVerified {
 		return nil, fmt.Errorf("auth: ID token email is not verified")
 	}

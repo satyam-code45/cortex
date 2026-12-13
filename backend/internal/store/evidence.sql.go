@@ -42,13 +42,8 @@ type InsertEvidenceParams struct {
 	SourceTimestamp pgtype.Timestamptz `json:"source_timestamp"`
 }
 
-// Per-run evidence numbering plus per-run dedupe in one statement.
-//
-// The conflict clause is a deliberate no-op update rather than DO NOTHING: the
-// caller needs the existing row's seq back so a second tool call that surfaces
-// the same document reuses its citation number, and DO NOTHING returns no row at
-// all. Assigning tool_call_id to itself keeps "the call that first surfaced this"
-// intact.
+// Per-run numbering and dedupe. No-op update instead of DO NOTHING so the
+// existing row (and its seq) is returned for reuse.
 func (q *Queries) InsertEvidence(ctx context.Context, arg InsertEvidenceParams) (Evidence, error) {
 	row := q.db.QueryRow(ctx, insertEvidence,
 		arg.AgentRunID,

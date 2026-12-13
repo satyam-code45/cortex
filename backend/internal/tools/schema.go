@@ -10,23 +10,15 @@ import (
 	"strings"
 )
 
-// Validate checks model-produced arguments against a tool's JSON Schema.
+// Validate checks model-produced arguments against a tool's JSON Schema. The
+// error is written for the model to read, with all problems joined in one message.
 //
-// This is a deliberately small validator rather than a full JSON Schema
-// implementation: every schema in Cortex is a flat object of scalars and string
-// arrays, and we own all of them. It covers `type`, `properties`, `required`,
-// `enum`, `minimum`/`maximum`, and `items`, and rejects unknown properties.
-// If a tool ever needs `$ref` or `oneOf`, swap in a real library then.
-//
-// The returned error is written for the *model* to read, not for a log: the
-// agent loop feeds it back as an observation so the model can correct itself
-// and retry, which is why every message names the offending argument and what
-// was expected. Errors are joined into one message so a call with three bad
-// arguments takes one round trip to fix instead of three.
+// ponytail: covers type, properties, required, enum, min/max and items only;
+// swap in a real JSON Schema library if a tool needs $ref or oneOf.
 func Validate(schema, args json.RawMessage) error {
 	var doc schemaDoc
 	if err := json.Unmarshal(schema, &doc); err != nil {
-		// The schema is ours, not the model's, so this is a bug on our side.
+		// Our schema, not the model's: a bug on our side.
 		return fmt.Errorf("tool schema is not valid JSON Schema: %w", err)
 	}
 	if doc.Type != "" && doc.Type != "object" {
@@ -46,9 +38,7 @@ func Validate(schema, args json.RawMessage) error {
 		}
 	}
 
-	// Unknown arguments are rejected unless the schema opts in. A model that
-	// invents an argument has usually misread the tool, and silently dropping
-	// it produces a confidently wrong result instead of a correction.
+	// Unknown arguments are rejected so the model corrects a misread tool.
 	allowUnknown := doc.AdditionalProperties != nil && *doc.AdditionalProperties
 
 	for _, name := range sortedKeys(values) {
@@ -72,7 +62,6 @@ func Validate(schema, args json.RawMessage) error {
 	return nil
 }
 
-// schemaDoc is the root of a tool's argument schema.
 type schemaDoc struct {
 	Type                 string                 `json:"type"`
 	Properties           map[string]*schemaNode `json:"properties"`
@@ -80,7 +69,6 @@ type schemaDoc struct {
 	AdditionalProperties *bool                  `json:"additionalProperties"`
 }
 
-// schemaNode describes one argument.
 type schemaNode struct {
 	Type        string      `json:"type"`
 	Description string      `json:"description"`
@@ -90,15 +78,10 @@ type schemaNode struct {
 	Items       *schemaNode `json:"items"`
 }
 
-// decodeArgs parses the model's arguments into a map.
-//
-// Numbers are kept as json.Number so that an integer-typed argument can be
-// told apart from a float: decoding into float64 would make 1.5 and 1
-// indistinguishable, and "max_results": 1.5 must be rejected.
+// decodeArgs keeps numbers as json.Number so integer arguments can reject 1.5.
 func decodeArgs(args json.RawMessage) (map[string]any, error) {
 	trimmed := bytes.TrimSpace(args)
-	// A tool with no required arguments is legitimately called with no
-	// arguments at all; providers spell that as "", "{}", or "null".
+	// Providers spell "no arguments" as "", "{}" or "null".
 	if len(trimmed) == 0 || string(trimmed) == "null" {
 		return map[string]any{}, nil
 	}
@@ -115,12 +98,8 @@ func decodeArgs(args json.RawMessage) (map[string]any, error) {
 	return values, nil
 }
 
-// validateValue checks one argument against its schema node.
 func validateValue(name string, node *schemaNode, value any) error {
-	// A null property in the schema ({"properties":{"q":null}}) decodes to a nil
-	// node, and the validator's whole job is to never be the thing that crashes
-	// the loop. NewRegistry's schema check only proves the schema is valid JSON,
-	// so it would not catch this.
+	// {"properties":{"q":null}} decodes to a nil node; never panic the loop.
 	if node == nil {
 		return nil
 	}
@@ -133,7 +112,6 @@ func validateValue(name string, node *schemaNode, value any) error {
 	return checkRange(name, node, value)
 }
 
-// checkType enforces the node's `type`, recursing into array items.
 func checkType(name string, node *schemaNode, value any) error {
 	switch node.Type {
 	case "": // untyped: anything goes
@@ -185,13 +163,8 @@ func checkType(name string, node *schemaNode, value any) error {
 	return nil
 }
 
-// isWholeNumber reports whether a JSON number denotes an integer.
-//
-// "10.0" counts. JSON Schema has treated a zero fractional part as a valid
-// integer since draft 6, models do emit that form, and CanonicalJSON already
-// collapses 10 and 10.0 to the same dedupe key — so rejecting it here would both
-// break the schema contract and disagree with our own canonicalization, costing
-// the model an iteration on a correction it should never have been asked to make.
+// isWholeNumber reports whether a JSON number denotes an integer. "10.0" counts,
+// per JSON Schema draft 6+ and matching CanonicalJSON.
 func isWholeNumber(num json.Number) bool {
 	if _, err := num.Int64(); err == nil {
 		return true
@@ -203,7 +176,6 @@ func isWholeNumber(num json.Number) bool {
 	return f == math.Trunc(f)
 }
 
-// checkEnum enforces the node's `enum`, if any.
 func checkEnum(name string, node *schemaNode, value any) error {
 	if len(node.Enum) == 0 {
 		return nil
@@ -219,7 +191,6 @@ func checkEnum(name string, node *schemaNode, value any) error {
 	return fmt.Errorf("%q must be one of [%s], got %s", name, strings.Join(allowed, ", "), got)
 }
 
-// checkRange enforces `minimum` and `maximum` on numeric values.
 func checkRange(name string, node *schemaNode, value any) error {
 	if node.Minimum == nil && node.Maximum == nil {
 		return nil
@@ -241,13 +212,10 @@ func checkRange(name string, node *schemaNode, value any) error {
 	return nil
 }
 
-// typeError renders a consistent "wrong type" message naming what arrived, so
-// the model can see its own mistake.
 func typeError(name, want string, got any) error {
 	return fmt.Errorf("%q must be %s, got %s", name, want, describe(got))
 }
 
-// describe names the JSON type of a decoded value.
 func describe(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -267,7 +235,6 @@ func describe(value any) string {
 	}
 }
 
-// scalarString renders a scalar for enum comparison and error text.
 func scalarString(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -279,8 +246,7 @@ func scalarString(value any) string {
 	case json.Number:
 		return v.String()
 	case float64:
-		// Enum values come from our own schema, which is decoded without
-		// UseNumber, so numeric literals land here.
+		// Enum values are decoded without UseNumber.
 		return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%f", v), "0"), ".")
 	default:
 		encoded, err := json.Marshal(v)
@@ -291,7 +257,6 @@ func scalarString(value any) string {
 	}
 }
 
-// formatBound renders a minimum/maximum without a trailing ".000000".
 func formatBound(f float64) string {
 	if f == float64(int64(f)) {
 		return fmt.Sprintf("%d", int64(f))
@@ -299,26 +264,18 @@ func formatBound(f float64) string {
 	return fmt.Sprintf("%g", f)
 }
 
-// sortedKeys returns a map's keys in sorted order, for deterministic messages.
 func sortedKeys[V any](m map[string]V) []string {
 	return slices.Sorted(maps.Keys(m))
 }
 
-// CanonicalJSON renders arguments in a stable form so that two calls the model
-// spelled differently — key order, whitespace, 10 versus 10.0 — produce the
-// same string.
-//
-// This is the dedupe key for the agent loop. Without canonicalization the model
-// re-issuing the same search with its keys in a different order would pay for
-// the same Jira round trip twice, and the loop would burn iterations
-// rediscovering what it already knows.
+// CanonicalJSON renders arguments in a stable form (key order, whitespace,
+// 10 vs 10.0) for use as the agent loop's dedupe key.
 func CanonicalJSON(args json.RawMessage) (string, error) {
 	trimmed := bytes.TrimSpace(args)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
 		return "{}", nil
 	}
-	// Decoded into `any` (not json.Number), so 10 and 10.0 collapse to the same
-	// canonical form. Marshal sorts object keys for us.
+	// Decoding to float64 collapses 10 and 10.0; Marshal sorts keys.
 	var value any
 	if err := json.Unmarshal(trimmed, &value); err != nil {
 		return "", fmt.Errorf("canonicalize arguments: %w", err)

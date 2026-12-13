@@ -11,42 +11,23 @@ import (
 	"time"
 )
 
-// Message insertion, used only by the seeder.
-//
-// Fixtures are *inserted*, not sent. Sending would stamp every message with the
-// moment the seeder ran, which destroys the only thing that makes them useful:
-// the vendor's delay notice has to sit in June, before the launch-date decision
-// it caused, or a question about what happened when has no answer to find.
-// messages.insert with internalDateSource=dateHeader honours the Date header we
-// write, so the timeline is real.
+// Message insertion, used only by the seeder. Fixtures are inserted rather
+// than sent so Gmail keeps their Date header and the timeline stays real.
 
-// Gmail's system label ids. They are literal strings in the API, not opaque
-// ids that have to be looked up the way a user label does.
+// Gmail's system label ids are literal strings, unlike user label ids.
 const (
-	// LabelInbox is what makes a message reachable by an ordinary search.
-	//
-	// This is not cosmetic. A message inserted with only a custom label lands in
-	// the mailbox but outside the scope a normal query reaches: searching
-	// "Nordwind" finds nothing while `in:anywhere Nordwind` finds everything.
-	// The agent has no way to phrase its way out of that, so a fixture without
-	// INBOX is a fixture the agent cannot investigate — which is exactly how
-	// the cross-source acceptance test was once blocked.
+	// LabelInbox makes a message reachable by an ordinary search; without it
+	// only `in:anywhere` finds an inserted message.
 	LabelInbox = "INBOX"
-	// LabelUnread makes a seeded fixture read like mail that actually arrived.
+	// LabelUnread makes a seeded fixture read like newly arrived mail.
 	LabelUnread = "UNREAD"
-	// LabelTrash and LabelSpam mark a message the operator has thrown away. A
-	// fixture in either is treated as absent, so deleting the fixtures and
-	// re-seeding is a repair path rather than a no-op.
+	// A fixture in trash or spam is treated as absent, so re-seeding repairs it.
 	LabelTrash = "TRASH"
 	LabelSpam  = "SPAM"
 )
 
-// FixtureLabelIDs returns the labels every seeded fixture must carry.
-//
-// INBOX first and unconditionally: the fixture label is how a graded run is
-// scoped, but INBOX is what makes the message exist as far as search is
-// concerned. Passing the fixture label alone is the bug this function exists to
-// make impossible.
+// FixtureLabelIDs returns the labels every seeded fixture must carry. INBOX
+// is always included, or search cannot see the message.
 func FixtureLabelIDs(fixtureLabelID string) []string {
 	ids := []string{LabelInbox, LabelUnread}
 	if strings.TrimSpace(fixtureLabelID) != "" {
@@ -65,7 +46,6 @@ type FixtureMessage struct {
 	Body    string
 }
 
-// insertRequest is the body of POST /gmail/v1/users/me/messages.
 type insertRequest struct {
 	Raw      string   `json:"raw"`
 	LabelIDs []string `json:"labelIds,omitempty"`
@@ -80,8 +60,7 @@ func (c *Client) InsertMessage(ctx context.Context, msg FixtureMessage, labelIDs
 	}
 
 	query := url.Values{}
-	// Without this Gmail dates the message "now" and files it at the top of the
-	// mailbox regardless of what its Date header says.
+	// Otherwise Gmail dates the message "now", ignoring its Date header.
 	query.Set("internalDateSource", "dateHeader")
 
 	body := insertRequest{
@@ -96,13 +75,8 @@ func (c *Client) InsertMessage(ctx context.Context, msg FixtureMessage, labelIDs
 	return inserted.ID, nil
 }
 
-// BuildRFC5322 renders a fixture as a raw MIME message.
-//
-// Deliberately a single text/plain part rather than a multipart/alternative:
-// the fixtures exist to be read, and a plain part is what the extraction path
-// treats as authoritative. The transfer encoding is chosen from the content —
-// 7bit when everything is ASCII, base64 otherwise — because declaring 7bit over
-// bytes that are not is how a message arrives with its accents mangled.
+// BuildRFC5322 renders a fixture as a single text/plain MIME message,
+// 7bit when the body is ASCII and base64 otherwise.
 func BuildRFC5322(msg FixtureMessage) (string, error) {
 	if strings.TrimSpace(msg.From) == "" || strings.TrimSpace(msg.To) == "" {
 		return "", fmt.Errorf("gmail: fixture %q needs both From and To", msg.Subject)
@@ -140,9 +114,8 @@ func BuildRFC5322(msg FixtureMessage) (string, error) {
 	return b.String(), nil
 }
 
-// encodeAddress RFC 2047-encodes the display-name part of an address, leaving
-// the addr-spec alone — an encoded-word inside angle brackets is not a valid
-// address and Gmail rejects the whole message.
+// encodeAddress RFC 2047-encodes only the display name; Gmail rejects an
+// encoded-word inside the angle brackets.
 func encodeAddress(address string) string {
 	trimmed := strings.TrimSpace(address)
 	open := strings.LastIndex(trimmed, "<")
@@ -156,7 +129,6 @@ func encodeAddress(address string) string {
 	return mime.QEncoding.Encode("utf-8", name) + " " + trimmed[open:]
 }
 
-// isASCII reports whether every byte is 7-bit.
 func isASCII(text string) bool {
 	for i := range len(text) {
 		if text[i] > 127 {
@@ -167,10 +139,6 @@ func isASCII(text string) bool {
 }
 
 // EnsureLabel returns the id of the named label, creating it when absent.
-//
-// The label is what GMAIL_QUERY_SCOPE narrows to, so a graded run can be
-// confined to seeded fixtures without the tools losing the ability to search
-// the whole mailbox by default.
 func (c *Client) EnsureLabel(ctx context.Context, name string) (string, error) {
 	var list labelListResponse
 	if err := c.get(ctx, "/gmail/v1/users/me/labels", nil, &list); err != nil {
@@ -198,31 +166,16 @@ func (c *Client) EnsureLabel(ctx context.Context, name string) (string, error) {
 type SeededMessage struct {
 	// ID is the Gmail message id.
 	ID string
-	// InInbox reports whether the message carries the INBOX label, and so
-	// whether an ordinary search can reach it at all.
+	// InInbox reports whether an ordinary search can reach the message.
 	InInbox bool
 }
 
-// FindBySubject reports whether a message with this exact subject already
-// exists, so a re-run of the seeder converges instead of inserting duplicates.
-//
-// Gmail has no natural key for an inserted message, and insert is not
-// idempotent: without this check, running the seeder twice produces two copies
-// of every fixture and an agent that cites whichever it happened to read.
-//
-// The lookup deliberately uses in:anywhere: a fixture seeded before the INBOX
-// fix is invisible to a default query, and a duplicate check that cannot see it
-// would insert a second copy on every run.
-//
-// Trashed and spammed messages are then filtered back out. Emptying the Bin is
-// not instant — Gmail keeps a deleted message for 30 days — so without this,
-// "delete the fixtures and re-seed" does nothing at all: every message is still
-// found, every insert is skipped, and the operator is told to delete messages
-// they have already deleted.
+// FindBySubject reports whether a message with this exact subject exists, so
+// re-seeding does not duplicate (insert is not idempotent). It searches
+// in:anywhere but ignores trash and spam, which Gmail keeps for 30 days.
 func (c *Client) FindBySubject(ctx context.Context, subject string) (*SeededMessage, bool, error) {
-	// Gmail has no escape syntax inside a quoted phrase, so %q — which would
-	// emit backslashes — silently matches nothing. Stripping the quotes is
-	// lossless here: the subject is read back and compared exactly below.
+	// Gmail has no escape syntax inside a quoted phrase, so strip quotes; the
+	// exact subject is compared below.
 	scoped, err := c.scopedQuery(`in:anywhere subject:"` + strings.ReplaceAll(subject, `"`, " ") + `"`)
 	if err != nil {
 		return nil, false, err
@@ -236,8 +189,7 @@ func (c *Client) FindBySubject(ctx context.Context, subject string) (*SeededMess
 	if err := c.get(ctx, "/gmail/v1/users/me/messages", query, &list); err != nil {
 		return nil, false, err
 	}
-	// Gmail's subject: operator matches on words rather than the exact string,
-	// so a hit is confirmed by reading the subject back.
+	// subject: matches words, not the exact string.
 	for _, ref := range list.Messages {
 		msg, err := c.getMessage(ctx, ref.ID, "metadata")
 		if err != nil {
@@ -247,7 +199,7 @@ func (c *Client) FindBySubject(ctx context.Context, subject string) (*SeededMess
 			continue
 		}
 		if slices.Contains(msg.LabelIDs, LabelTrash) || slices.Contains(msg.LabelIDs, LabelSpam) {
-			// Thrown away: treat it as gone and let the caller re-insert.
+			// Thrown away: treat it as gone.
 			continue
 		}
 		{
@@ -260,16 +212,12 @@ func (c *Client) FindBySubject(ctx context.Context, subject string) (*SeededMess
 	return nil, false, nil
 }
 
-// profileResponse is the body of GET /gmail/v1/users/me/profile.
 type profileResponse struct {
 	EmailAddress string `json:"emailAddress"`
 }
 
-// UserEmail returns the address of the authenticated mailbox.
-//
-// The seeder substitutes it for the {{me}} placeholder in the committed
-// fixtures, which is what keeps a real address out of the repository while
-// still producing messages actually addressed to whoever runs the seed.
+// UserEmail returns the address of the authenticated mailbox. The seeder
+// substitutes it for {{me}} in the fixtures.
 func (c *Client) UserEmail(ctx context.Context) (string, error) {
 	var profile profileResponse
 	if err := c.get(ctx, "/gmail/v1/users/me/profile", nil, &profile); err != nil {
@@ -281,13 +229,8 @@ func (c *Client) UserEmail(ctx context.Context) (string, error) {
 	return profile.EmailAddress, nil
 }
 
-// CountMatching reports how many messages a query returns, without fetching any
-// of them.
-//
-// The seeder uses it to verify the invariant that actually matters: a fixture
-// must be findable by the kind of query the agent will type. Asserting on the
-// INBOX label instead is asserting on a proxy — and a proxy that, as it turned
-// out, can be false while search works perfectly well.
+// CountMatching reports how many messages a query returns (up to 50) without
+// fetching them. The seeder uses it to check fixtures are searchable.
 func (c *Client) CountMatching(ctx context.Context, query string) (int, error) {
 	scoped, err := c.scopedQuery(query)
 	if err != nil {

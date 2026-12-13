@@ -1,8 +1,6 @@
-// Package connections stores and serves per-user source connections:
-// a user's own Jira, Notion, and Gmail credentials, encrypted with the same
-// AES-256-GCM envelope as LLM keys. It also builds the per-run tool registry
-// from those connections — demo mode is all-or-nothing, so a run sees either
-// the full demo workspace or ONLY the user's connected sources, never a mix.
+// Package connections stores per-user source credentials (Jira, Notion,
+// Gmail), encrypted like LLM keys, and builds each run's tool registry from
+// them: either the demo workspace or only the user's sources, never a mix.
 package connections
 
 import (
@@ -39,18 +37,14 @@ func ValidSource(name string) bool {
 // ErrNoConnection is returned when a user has no stored connection for a source.
 var ErrNoConnection = errors.New("connections: no connection on file")
 
-// ErrUnusableCredentials is returned when stored credentials exist but cannot
-// be decrypted (the encryption secret rotated, or the blob is corrupt). Like
-// ErrNoConnection it does not heal on retry — the user must reconnect.
+// ErrUnusableCredentials means stored credentials cannot be decrypted
+// (rotated secret or corrupt blob). The user must reconnect.
 var ErrUnusableCredentials = errors.New("connections: stored credentials are unusable")
 
 // JiraCredentials is the plaintext shape encrypted for a jira connection.
-//
-// Two kinds share it. A pasted API token fills Email and APIToken. An OAuth
-// connection ("Connect Jira") fills CloudID and RefreshToken instead, and its
-// requests go through Atlassian's API gateway rather than the site itself.
-// BaseURL is the site either way: it is what browse links and the
-// Connections page show.
+// A pasted API token fills Email and APIToken; an OAuth connection fills
+// CloudID and RefreshToken and goes through Atlassian's gateway. BaseURL is
+// the site either way.
 type JiraCredentials struct {
 	BaseURL  string `json:"base_url"`
 	Email    string `json:"email,omitempty"`
@@ -64,11 +58,8 @@ type JiraCredentials struct {
 func (c JiraCredentials) OAuth() bool { return c.RefreshToken != "" }
 
 // NotionCredentials is the plaintext shape encrypted for a notion connection.
-//
-// Token is the bearer token either way: a pasted internal integration secret,
-// or the access token the OAuth connect flow received. RefreshToken is kept
-// from the OAuth flow so a token Notion one day expires can be renewed
-// without sending the user through consent again.
+// Token is a pasted secret or an OAuth access token; RefreshToken is kept in
+// case Notion starts expiring tokens.
 type NotionCredentials struct {
 	Token        string `json:"token"`
 	RefreshToken string `json:"refresh_token,omitempty"`
@@ -77,36 +68,25 @@ type NotionCredentials struct {
 // GmailCredentials is the plaintext shape encrypted for a gmail connection.
 type GmailCredentials struct {
 	RefreshToken string `json:"refresh_token"`
-	// Scopes is the space-separated scope list Google actually granted, as
-	// reported by the token response.
-	//
-	// Stored because it is the only way to answer "can this token send mail?"
-	// without trying to send mail. A refresh token minted for gmail.readonly
-	// looks identical to one minted for readonly plus send, and discovering the
-	// difference at execution time would mean a person approving an email that
-	// then cannot go out. Absent on connections made before writes existed,
-	// which correctly reads as "no send scope" and requires re-consent.
+	// Scopes is the space-separated scope list Google granted. It is the only way
+	// to tell whether a token can send mail; empty (older connections) means no.
 	Scopes string `json:"scopes,omitempty"`
 }
 
-// Info is what the API may show about a connection: identity and status,
-// never credentials. Identity holds display facts only (site URL, account
-// name, mailbox address) — the paste/connect handlers construct it, and
-// nothing secret ever goes in.
+// Info is what the API may show about a connection: identity and status, never
+// credentials. Identity holds display facts only.
 type Info struct {
 	Source    string
 	Status    string // "active" | "error"
 	LastError string // safe message, set only when Status == "error"
 	Identity  json.RawMessage
 	UpdatedAt time.Time
-	// WritesEnabled reports whether this connection may propose writes. False
-	// by default and for every connection that predates writes: a read
-	// connection never becomes a write connection by accident.
+	// WritesEnabled reports whether this connection may propose writes. False by
+	// default.
 	WritesEnabled bool
 }
 
-// Service is the one path to the user_connections table. Everything above it
-// handles either ciphertext or short-lived plaintext; nothing else touches
+// Service is the only path to the user_connections table and the only user of
 // the cipher.
 type Service struct {
 	db          store.DBTX
@@ -114,13 +94,8 @@ type Service struct {
 	demoSources []string
 }
 
-// NewService builds a Service.
-//
-// demoSources names the demo sources this deployment offers, empty when it has
-// none. The service holds it because "can this user run anything?" and "should
-// the demo card be offered?" are both questions about a user *and* the
-// deployment, and answering them in one place keeps the API and the registry
-// builder from drifting apart on what demo mode means.
+// NewService builds a Service. demoSources names the demo sources this
+// deployment offers, empty when it has none.
 func NewService(db store.DBTX, cipher *keys.Cipher, demoSources ...string) *Service {
 	return &Service{db: db, cipher: cipher, demoSources: demoSources}
 }
@@ -128,17 +103,11 @@ func NewService(db store.DBTX, cipher *keys.Cipher, demoSources ...string) *Serv
 // DemoAvailable reports whether this deployment has a demo workspace to offer.
 func (s *Service) DemoAvailable() bool { return len(s.demoSources) > 0 }
 
-// DemoSources names the demo sources on offer, empty when there is no demo
-// workspace.
+// DemoSources names the demo sources on offer, empty without a demo workspace.
 func (s *Service) DemoSources() []string { return s.demoSources }
 
-// HasSources reports whether this user's runs would have anything to search:
-// any connection of their own, or the demo workspace when they have asked for
-// it and this deployment has one.
-//
-// The chat handler calls it before creating anything, so a user with nothing
-// connected gets a 409 that routes them to Connections rather than a run row
-// that exists only to fail.
+// HasSources reports whether this user's runs would have anything to search.
+// The chat handler calls it before creating a run row.
 func (s *Service) HasSources(ctx context.Context, userID uuid.UUID) (bool, error) {
 	infos, err := s.List(ctx, userID)
 	if err != nil {
@@ -148,16 +117,12 @@ func (s *Service) HasSources(ctx context.Context, userID uuid.UUID) (bool, error
 	if err != nil {
 		return false, err
 	}
-	// Mode already accounts for a toggle with no demo behind it, so there is
-	// no special case here: anything other than "no sources" has something to
-	// search.
+	// Mode already handles a toggle with no demo behind it.
 	return Mode(len(infos), useDemo, s.DemoAvailable()) != ModeNone, nil
 }
 
 // Save encrypts and stores a user's credentials for one source, replacing any
-// existing connection and clearing error state. The caller has already
-// validated the credentials live against the provider; identity is the
-// display facts that validation returned.
+// existing connection and clearing error state. The caller validates them first.
 func (s *Service) Save(ctx context.Context, userID uuid.UUID, source string, credentials, identity any) error {
 	if !ValidSource(source) {
 		return fmt.Errorf("connections: unknown source %q", source)
@@ -187,9 +152,8 @@ func (s *Service) Save(ctx context.Context, userID uuid.UUID, source string, cre
 }
 
 // Load decrypts a user's stored credentials for one source into credentials
-// (a pointer to the source's *Credentials struct). The plaintext exists only
-// in the caller's memory for the duration of one request or run:
-// decrypt → construct client → discard.
+// (a pointer to the source's *Credentials struct). Plaintext lives only for one
+// request or run.
 func (s *Service) Load(ctx context.Context, userID uuid.UUID, source string, credentials any) error {
 	row, err := store.New(s.db).GetUserConnection(ctx, store.GetUserConnectionParams{
 		UserID: userID,
@@ -215,8 +179,7 @@ func (s *Service) decrypt(ciphertext []byte, credentials any) error {
 	return nil
 }
 
-// List reports every connection a user has, identity and status only —
-// credentials stay ciphertext.
+// List reports every connection a user has, identity and status only.
 func (s *Service) List(ctx context.Context, userID uuid.UUID) ([]Info, error) {
 	rows, err := store.New(s.db).ListUserConnections(ctx, userID)
 	if err != nil {
@@ -256,13 +219,7 @@ func (s *Service) Delete(ctx context.Context, userID uuid.UUID, source string) e
 }
 
 // SetWritesEnabled turns writes on or off for one source. ErrNoConnection when
-// none was stored.
-//
-// A pure database flip: whether the credential can actually perform writes is
-// checked before this is called, by the handler, which can build a client and
-// ask. Splitting it that way keeps the one path to this table free of network
-// calls, and means disabling writes — which needs no permission at all — never
-// depends on an upstream system being reachable.
+// none was stored. DB-only: the handler checks the credential can write first.
 func (s *Service) SetWritesEnabled(ctx context.Context, userID uuid.UUID, source string, enabled bool) error {
 	rows, err := store.New(s.db).SetUserConnectionWrites(ctx, store.SetUserConnectionWritesParams{
 		UserID:        userID,
@@ -279,11 +236,7 @@ func (s *Service) SetWritesEnabled(ctx context.Context, userID uuid.UUID, source
 }
 
 // GmailCanSend reports whether a stored Gmail credential carries the send scope.
-//
-// The scope list arrives as one space-separated string, so the check splits it
-// and compares each entry exactly. Scanning the entries rather than testing the
-// whole string is what matters here: Google returns granted scopes in an
-// unpredictable order and may include others the sign-in flow asked for.
+// Granted scopes come in any order, so entries are compared individually.
 func GmailCanSend(creds GmailCredentials) bool {
 	for _, scope := range strings.Fields(creds.Scopes) {
 		if scope == gmail.ScopeSend {
@@ -303,11 +256,9 @@ func GmailCanDraft(creds GmailCredentials) bool {
 	return false
 }
 
-// MarkError records that a stored credential stopped working (e.g. a revoked
-// Gmail refresh token). The row is kept so the UI can offer "reconnect" and
-// the user's runs stay in user mode — an errored source drops out of the
-// run's tool registry, never silently replaced by demo data. msg must be a
-// safe provider message, never credentials.
+// MarkError records that a stored credential stopped working. The row stays so
+// the UI can offer "reconnect"; the source drops out of runs. msg must never
+// contain credentials.
 func (s *Service) MarkError(ctx context.Context, userID uuid.UUID, source, msg string) error {
 	err := store.New(s.db).SetUserConnectionError(ctx, store.SetUserConnectionErrorParams{
 		UserID:    userID,
@@ -341,20 +292,15 @@ func (s *Service) SetUseDemo(ctx context.Context, userID uuid.UUID, useDemo bool
 	return nil
 }
 
-// RefuseInternalJiraHosts turns the loopback exemption below off. The server
-// sets it at startup when deployed (API_PUBLIC_URL set): there, a loopback or
-// private address would let any signed-in user point the server's own HTTP
-// client at its localhost ports or private network and read back the status.
-// Local dev and the httptest fakes keep the exemption.
+// RefuseInternalJiraHosts disables the loopback exemption; set when deployed
+// (API_PUBLIC_URL set) to stop SSRF into localhost or private networks.
 //
-// ponytail: checks the URL as written; a public hostname that resolves to a
-// private address still passes. A dial-time check in httpx closes that if it
-// ever matters.
+// ponytail: checks the URL as written; a public name resolving to a private
+// address still passes. Add a dial-time check in httpx if it matters.
 var RefuseInternalJiraHosts bool
 
-// internalHost reports whether host names this machine or a private network:
-// localhost, or a loopback, private, link-local or unspecified IP literal
-// (net.ParseIP also reads IPv4-mapped IPv6 such as ::ffff:127.0.0.1).
+// internalHost reports whether host is localhost or a loopback, private,
+// link-local or unspecified IP literal (including IPv4-mapped IPv6).
 func internalHost(host string) bool {
 	h := strings.TrimSuffix(strings.ToLower(host), ".")
 	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
@@ -365,13 +311,9 @@ func internalHost(host string) bool {
 		ip.IsLinkLocalMulticast() || ip.IsUnspecified())
 }
 
-// ValidateJiraBaseURL normalizes and vets a user-supplied Jira site URL. The
-// server fetches this URL (validation at paste time, tools on every run), so
-// it is an SSRF surface: HTTPS is required — every Jira Cloud site is HTTPS,
-// and plain HTTP would both hand the pasted token to a cleartext host and
-// invite probing internal services. Loopback hosts are exempt (local dev and
-// the httptest fakes); userinfo, query, and fragment have no place in a site
-// URL and are refused rather than silently dropped.
+// ValidateJiraBaseURL normalizes and vets a user-supplied Jira site URL, an
+// SSRF surface. HTTPS is required (loopback exempt for dev and tests);
+// userinfo, query and fragment are refused.
 func ValidateJiraBaseURL(raw string) (string, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
 	parsed, err := url.Parse(trimmed)
@@ -398,45 +340,18 @@ func ValidateJiraBaseURL(raw string) (string, error) {
 	return trimmed, nil
 }
 
-// ModeNone is the mode of an account that has connected nothing and has not
-// asked for the demo workspace: there are no sources to search, so no run can
-// start.
-//
-// It lives here rather than beside agent.ModeDemo/ModeUser because it is a
-// state of an *account*, not of a run — a run in this state never reaches
-// run_started, so agent.Sources never carries it and the SSE/trace contract is
-// unchanged.
+// ModeNone is an account with no connections and no demo requested: no run can
+// start. An account state, never carried by agent.Sources.
 const ModeNone = "none"
 
 // Mode decides which workspace a user's runs see: agent.ModeUser once anything
-// is connected, agent.ModeDemo when the demo workspace is explicitly asked for,
-// and ModeNone otherwise.
-//
-// Zero connections used to mean demo. That made someone else's data the default
-// identity of every new account: signing in was enough to search the operator's
-// real mailbox and Jira. The demo workspace is now somewhere a user chooses to
-// go — useDemo is set by the "Use demo workspace" toggle — and an account that
-// never chooses it never touches it.
-//
-// User mode stays all-or-nothing: an errored connection still counts as a
-// connection, so a broken credential never silently swaps real sources for demo
-// data.
-// demoAvailable is a parameter rather than something each caller re-derives,
-// because there are five callers and a disagreement between any two of them is
-// a user who can see one answer in the UI and get another from the API. In
-// particular the toggle is a stored row that outlives the configuration that
-// justified it: an operator who removes the demo credentials leaves every user
-// who had opted in with use_demo_workspace still true. Treating that stale
-// flag as demo mode would route those users — including ones with their own
-// Jira connected — to a workspace that no longer exists, and the UI hides the
-// toggle when there is no demo, so they could not turn it off again. So a
-// toggle with nothing behind it is inert, and their own sources decide.
+// is connected (errored connections count), agent.ModeDemo when the demo is
+// explicitly requested and available, ModeNone otherwise. A stale toggle with
+// no demo behind it is ignored.
 func Mode(connectionCount int, useDemo, demoAvailable bool) string {
 	switch {
 	case useDemo && demoAvailable:
-		// The toggle wins over connections, unchanged from when it was
-		// introduced: a user with sources connected can still ask to see the
-		// demo workspace.
+		// The toggle wins over connections.
 		return agent.ModeDemo
 	case connectionCount > 0:
 		return agent.ModeUser
@@ -446,14 +361,8 @@ func Mode(connectionCount int, useDemo, demoAvailable bool) string {
 }
 
 // RotateJiraRefreshToken stores the refresh token Atlassian issued in place of
-// oldToken, which that refresh invalidated.
-//
-// It only ever replaces the credential it is rotating: if the stored
-// connection no longer holds oldToken — the user disconnected, reconnected to
-// another site, or a concurrent run rotated first — nothing is written and
-// stored reports false. Writing anyway would resurrect a deleted connection or
-// clobber a newer one. Losing that race is harmless: the other writer's token
-// is just as valid.
+// oldToken. If the row no longer holds oldToken (disconnected, reconnected, or
+// rotated by another run) nothing is written and stored is false.
 func (s *Service) RotateJiraRefreshToken(ctx context.Context, userID uuid.UUID, oldToken, newToken string) (stored bool, err error) {
 	q := store.New(s.db)
 	row, err := q.GetUserConnection(ctx, store.GetUserConnectionParams{UserID: userID, Source: SourceJira})

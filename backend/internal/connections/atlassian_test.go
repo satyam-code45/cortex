@@ -18,10 +18,9 @@ import (
 	"cortex/internal/connections"
 )
 
-// A "Connect Jira" (OAuth) connection in a run: requests go through
-// Atlassian's gateway with a bearer token, the rotated refresh token is saved,
-// browse links still point at the user's site, and a revoked grant marks the
-// connection instead of failing every run.
+// A "Connect Jira" (OAuth) connection in a run: gateway bearer auth, rotated
+// refresh token saved, browse links on the user's site, revoked grant marks
+// the connection.
 
 const (
 	testCloudID  = "cloud-0001"
@@ -123,8 +122,7 @@ func TestJiraOAuthRunUsesTheGatewayAndSavesTheRotatedToken(t *testing.T) {
 	if !slices.Equal(sources.Connected, []string{"jira"}) {
 		t.Errorf("sources.Connected = %v, want [jira]", sources.Connected)
 	}
-	// The eager refresh rotated r0 → r1, and r1 is what is stored now: the
-	// next run must not try the token Atlassian just retired.
+	// The eager refresh rotated r0 to r1; r1 must be stored.
 	if got := storedJiraRefresh(t, svc, userID); got != "r1" {
 		t.Errorf("stored refresh token = %q, want the rotated r1", got)
 	}
@@ -186,8 +184,7 @@ func TestRotateNeverOverwritesADifferentOrDeletedConnection(t *testing.T) {
 	ctx := context.Background()
 	userID := insertUser(t, pool)
 
-	// Reconnected in the meantime: the stored token is no longer the one this
-	// run rotated, so the run's copy must not replace it.
+	// Reconnected meanwhile: the run's rotated token must not overwrite it.
 	saveJiraOAuth(t, svc, userID, "fresh-from-reconnect")
 	stored, err := svc.RotateJiraRefreshToken(ctx, userID, "r0", "r1")
 	if err != nil || stored {

@@ -11,20 +11,14 @@ import (
 	"cortex/internal/tools"
 )
 
-// The indexing crawl.
-//
-// It lives here so it can reuse scopedQuery, getMessage and extractBody. The
-// scope reuse is the part that matters: GMAIL_QUERY_SCOPE is what confines
-// Cortex to the seeded fixtures when someone wants a reproducible eval run, and
-// an indexer that ignored it would quietly copy the operator's personal mail
-// into the vector store — permanently, and where a citation could surface it.
+// The indexing crawl. It goes through scopedQuery so GMAIL_QUERY_SCOPE keeps
+// personal mail out of the vector store.
 
 const (
 	// IndexMaxMessages is the default ceiling on one crawl.
 	IndexMaxMessages = 400
 
-	// listPageSize is how many message ids are requested per page. 500 is
-	// Gmail's maximum.
+	// listPageSize is Gmail's maximum page size.
 	listPageSize = 500
 )
 
@@ -48,18 +42,10 @@ func NewSource(c *Client, limit int, logger *slog.Logger) *Source {
 	return &Source{client: c, limit: limit, logger: logger}
 }
 
-// Name identifies the source.
 func (s *Source) Name() string { return sourceGmail }
 
-// FetchAll crawls the mailbox within the configured scope.
-//
-// Two round trips per message is Gmail's shape: the list endpoint returns bare
-// ids, and the body only comes from a full fetch. The list is paginated so the
-// cap is reached with as few requests as possible, and each message is then
-// fetched individually.
-//
-// A message that fails to fetch is skipped. Anything else would let one deleted
-// id between the list call and the fetch call cost the entire crawl.
+// FetchAll crawls the mailbox within the configured scope. A message that
+// fails to fetch is skipped rather than failing the crawl.
 func (s *Source) FetchAll(ctx context.Context) ([]tools.Document, error) {
 	refs, err := s.listMessages(ctx)
 	if err != nil {
@@ -81,9 +67,7 @@ func (s *Source) FetchAll(ctx context.Context) ([]tools.Document, error) {
 
 		body, fromHTML := extractBody(msg.Payload)
 		if strings.TrimSpace(body) == "" {
-			// Nothing to embed. Attachment-only and calendar messages are real
-			// and common, and a document whose only content is its headers
-			// retrieves noise for every query.
+			// Nothing to embed; a headers-only document retrieves noise.
 			continue
 		}
 
@@ -103,9 +87,7 @@ func (s *Source) FetchAll(ctx context.Context) ([]tools.Document, error) {
 			"labels":    msg.LabelIDs,
 		}
 		if fromHTML {
-			// Recorded because a quote drawn from an HTML-extracted body is a
-			// paraphrase of the original, and a reader of a citation should be
-			// able to tell.
+			// HTML-extracted text is a paraphrase; let citations say so.
 			metadata["body_from_html"] = true
 		}
 
@@ -124,8 +106,7 @@ func (s *Source) FetchAll(ctx context.Context) ([]tools.Document, error) {
 
 // listMessages pages through message ids within the configured scope.
 func (s *Source) listMessages(ctx context.Context) ([]messageRef, error) {
-	// The empty query is "everything", narrowed by GMAIL_QUERY_SCOPE when one is
-	// set — the same narrowing every agent search goes through.
+	// Empty query means everything, narrowed by GMAIL_QUERY_SCOPE.
 	scoped, err := s.client.scopedQuery("")
 	if err != nil {
 		return nil, err

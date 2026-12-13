@@ -5,9 +5,7 @@ import (
 	"testing"
 )
 
-// A database row keeps its record in properties and often has an empty body —
-// a people list, a tracker. Reading only the title made such pages look empty,
-// so Cortex answered "these pages contain nothing beyond their titles".
+// Database rows keep their record in properties, often with an empty body.
 func TestPagePropertiesAreRead(t *testing.T) {
 	var p page
 	raw := `{"properties": {

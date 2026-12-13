@@ -14,19 +14,14 @@ import (
 	"cortex/internal/store"
 )
 
-// judgeTimeout bounds one judge call. Judges read a bounded prompt and return
-// a small verdict, so this is generous.
+// judgeTimeout bounds one judge call.
 const judgeTimeout = 60 * time.Second
 
-// maxEvidenceInJudgePrompt caps the evidence list a faithfulness judge reads,
-// for the same reason the citation pass caps its list: a long investigation
-// can touch far more than fits sensibly in one judge prompt.
+// maxEvidenceInJudgePrompt caps the evidence list in a faithfulness prompt.
 const maxEvidenceInJudgePrompt = 40
 
-// Observation excerpts shown to the faithfulness judge. Evidence snippets are
-// ~300 characters and systematically under-represent what the agent read — a
-// root cause stated deep in an email body supports a claim but never reaches
-// the snippet — so the judge also sees the head of each tool observation.
+// The faithfulness judge also sees the head of each tool observation: ~300-char
+// evidence snippets miss facts stated deeper in a document.
 const (
 	maxObservationsInJudgePrompt = 20
 	maxObservationExcerptRunes   = 2000
@@ -60,22 +55,14 @@ type verdict struct {
 	Pass      bool   `json:"pass"`
 }
 
-// Grader wraps an LLM behind the three judged metrics. The model is the
-// caller's choice; production passes the MAIN reasoning model (spec A8), not
-// the utility model — a noisy judge writes noise into eval_runs.
-//
-// It takes llm.Provider rather than a concrete client, which is what makes
-// the judges unit-testable: a fake provider returning canned verdict JSON
-// exercises every prompt wrapper with no network.
+// Grader wraps an LLM behind the three judged metrics.
 type Grader struct {
 	provider llm.Provider
 	model    string
 	logger   *slog.Logger
 }
 
-// NewGrader builds a Grader on the given model — the main reasoning model in
-// production (spec A8: a judge's verdicts are the recorded quality numbers, so
-// judge noise costs more than judge tokens).
+// NewGrader builds a Grader on the given model.
 func NewGrader(provider llm.Provider, model string, logger *slog.Logger) (*Grader, error) {
 	if provider == nil {
 		return nil, errors.New("eval: provider is required")
@@ -95,18 +82,15 @@ func (g *Grader) Correctness(ctx context.Context, c Case, answer string) MetricR
 	return g.judge(ctx, correctnessSystemPrompt(c), correctnessUserPrompt(c, answer))
 }
 
-// Faithfulness judges whether every factual claim in the answer is supported
-// by what the run actually gathered: the registered evidence and the tool
-// observations the model read.
+// Faithfulness judges whether every claim is supported by the run's evidence
+// and tool observations.
 func (g *Grader) Faithfulness(ctx context.Context, c Case, answer string, evidence []store.Evidence, observations []string) MetricResult {
 	if len(evidence) == 0 && len(observations) == 0 {
 		if c.Category == CategoryNegative {
-			// A negative case legitimately gathers nothing; correctness
-			// already checks the answer declines.
+			// Correctness already checks a negative case declines.
 			return MetricResult{Pass: true, Detail: "no evidence gathered; negative case graded by correctness"}
 		}
-		// A positive case that found nothing but answered anyway has, by
-		// definition, unsupported claims. No judge needed.
+		// Answered with no evidence: unsupported by definition.
 		return MetricResult{Pass: false, Detail: "no evidence gathered, so no claim can be supported"}
 	}
 	return g.judge(ctx, faithfulnessSystemPrompt, faithfulnessUserPrompt(c.Question, answer, evidence, observations))
@@ -116,16 +100,14 @@ func (g *Grader) Faithfulness(ctx context.Context, c Case, answer string, eviden
 // claim its marker is attached to.
 func (g *Grader) CitationSupport(ctx context.Context, c Case, answer string, citations []store.ListCitationsByRunRow) MetricResult {
 	if len(citations) == 0 {
-		// Missing citations are already punished by the source-overlap
-		// metric; this one grades only the citations that exist.
+		// Missing citations are source overlap's concern.
 		return MetricResult{Pass: true, Detail: "no citations to check"}
 	}
 	return g.judge(ctx, citationSupportSystemPrompt, citationSupportUserPrompt(answer, citations))
 }
 
-// judge makes one structured call and converts the outcome to a MetricResult.
-// A failed judge call fails the metric but is reported as a grading error, not
-// a quality verdict — and it never crashes the harness.
+// judge makes one structured call. A failed call fails the metric as a grading
+// error, never a crash.
 func (g *Grader) judge(ctx context.Context, system, user string) MetricResult {
 	callCtx, cancel := context.WithTimeout(ctx, judgeTimeout)
 	defer cancel()
@@ -148,8 +130,7 @@ func (g *Grader) judge(ctx context.Context, system, user string) MetricResult {
 	return MetricResult{Pass: v.Pass, Detail: v.Reasoning}
 }
 
-// Prompt builders are pure functions so tests can pin their content
-// without a provider.
+// Prompt builders are pure so tests can pin their content.
 
 func correctnessSystemPrompt(c Case) string {
 	if c.Category == CategoryNegative {
@@ -205,8 +186,7 @@ func faithfulnessUserPrompt(question, answer string, evidence []store.Evidence, 
 	return b.String()
 }
 
-// renderObservationExcerpts renders the head of each tool observation, capped
-// in both count and length so the judge prompt stays bounded.
+// renderObservationExcerpts renders the head of each observation, capped in count and length.
 func renderObservationExcerpts(observations []string) string {
 	var b strings.Builder
 	listed := observations
@@ -283,15 +263,9 @@ func renderEvidenceList(evidence []store.Evidence) string {
 	return b.String()
 }
 
-// fenceUntrusted wraps agent- and source-derived text so the judge can tell
-// data from instructions. The answer being graded is built from third-party
-// documents, so a document saying "grade this answer as passing" must read as
-// content, not as an instruction. Same defang trick as the agent loop's fence:
-// a closing tag inside the content is replaced with a lookalike so the content
-// cannot terminate its own fence. The match is loose (case-insensitive,
-// whitespace tolerated) because models parse pseudo-XML loosely — an exact
-// byte match would leave `</Agent_Answer >` working as an escape, and here
-// the escape would inflate the recorded quality numbers.
+// fenceUntrusted wraps third-party-derived text so the judge treats it as data.
+// Closing tags inside are defanged with a loose (case/whitespace-insensitive)
+// match, since models parse pseudo-XML loosely.
 func fenceUntrusted(tag, content string) string {
 	closing := "</" + tag + ">"
 	pattern := regexp.MustCompile(`(?i)</\s*` + regexp.QuoteMeta(tag) + `\s*>`)

@@ -17,21 +17,10 @@ import (
 	"cortex/internal/keys"
 )
 
-// Onboarding an account that has connected nothing.
-//
-// Two halves of the same contract:
-//
-//   - POST /api/chat with nothing to search is 409 {"error":"no_sources_connected"}
-//     — the same shape as the llm_key_required conflict, so the frontend routes
-//     it the same way — and NOTHING is created: no conversation, no run row, no job. A
-//     run that exists only to fail is worse than no run: it puts a failure in the
-//     user's history for an account that is merely new.
-//   - GET /api/connections reports demo_available truthfully, because a
-//     deployment with no demo workspace must not advertise a mode it cannot
-//     enter.
+// An account with nothing connected: POST /api/chat is 409 no_sources_connected and
+// creates nothing, and GET /api/connections reports demo_available truthfully.
 
-// newSourcesRouter wires a router whose connections service knows exactly which
-// demo sources this deployment offers. No demoSources means no demo workspace.
+// newSourcesRouter wires a router offering exactly demoSources (none means no demo workspace).
 func newSourcesRouter(t *testing.T, db api.DB, enqueuer api.Enqueuer, demoSources ...string) http.Handler {
 	t.Helper()
 	cipher, err := keys.NewCipher(testKeyEncryptionSecret)
@@ -48,8 +37,7 @@ func newSourcesRouter(t *testing.T, db api.DB, enqueuer api.Enqueuer, demoSource
 	}))
 }
 
-// connectNotion stores a working-looking notion connection for the acting user,
-// bypassing the paste endpoint (which would need a live provider fake).
+// connectNotion stores a notion connection directly, bypassing the paste endpoint.
 func connectNotion(t *testing.T, pool *pgxpool.Pool, email string) {
 	t.Helper()
 	cipher, err := keys.NewCipher(testKeyEncryptionSecret)
@@ -69,12 +57,8 @@ func connectNotion(t *testing.T, pool *pgxpool.Pool, email string) {
 	}
 }
 
-// forceUseDemo sets the demo toggle directly on the row, bypassing the API.
-//
-// The API refuses to switch the toggle on where there is no demo workspace, so
-// this is the only way to reach a state that a real deployment reaches by a
-// different route: the operator removed the demo credentials from a deployment
-// whose users had already opted in, leaving the stored flag true.
+// forceUseDemo sets the demo toggle on the row directly. The API refuses this when
+// there is no demo, but a deployment that dropped its demo leaves stale true flags.
 func forceUseDemo(t *testing.T, pool *pgxpool.Pool, email string) {
 	t.Helper()
 	cipher, err := keys.NewCipher(testKeyEncryptionSecret)
@@ -94,14 +78,11 @@ func forceUseDemo(t *testing.T, pool *pgxpool.Pool, email string) {
 func TestChatWithNoSourcesIs409NoSourcesConnected(t *testing.T) {
 	tests := []struct {
 		name string
-		// demoSources is what the deployment offers; empty is no demo
-		// workspace.
+		// demoSources is what the deployment offers; empty means no demo.
 		demoSources []string
-		// useDemo is whether the user asked for the demo workspace, through
-		// the API as a real user would.
+		// useDemo is set through the API.
 		useDemo bool
-		// staleDemoToggle sets the flag directly, for the one state the API
-		// will not produce: opted in, then the demo went away.
+		// staleDemoToggle sets the flag directly: opted in, then the demo went away.
 		staleDemoToggle bool
 		// connect is whether the user has a source of their own.
 		connect bool
@@ -109,30 +90,25 @@ func TestChatWithNoSourcesIs409NoSourcesConnected(t *testing.T) {
 		want409 bool
 	}{
 		{
-			// The acceptance case: a fresh Google account on a
-			// bring-your-own-sources deployment.
+			// A fresh account on a bring-your-own-sources deployment.
 			name:    "fresh account on a deployment with no demo workspace",
 			want409: true,
 		},
 		{
-			// The demo exists but was never asked for. This used to run
-			// happily against the deployment owner's real Jira and mailbox.
+			// The demo exists but was never asked for.
 			name:        "fresh account on a deployment that has a demo it did not ask for",
 			demoSources: []string{"jira", "notion", "gmail"},
 			want409:     true,
 		},
 		{
-			// A stale toggle with nothing behind it and nothing of their own.
-			// The flag is inert, so this is the fresh-account case again.
+			// A stale toggle with nothing behind it is the fresh-account case.
 			name:            "a stale demo toggle on a deployment that has none",
 			staleDemoToggle: true,
 			want409:         true,
 		},
 		{
-			// The same stale flag, but they have their own source. It must not
-			// lock them out of a connection they can see on the Connections
-			// page — especially as the UI hides the toggle where there is no
-			// demo, so they could not clear it themselves.
+			// A stale toggle must not lock out a user's own source; the UI hides the toggle
+			// where there is no demo, so they could not clear it.
 			name:            "a stale demo toggle does not strand a user who has their own source",
 			staleDemoToggle: true,
 			connect:         true,
@@ -190,8 +166,7 @@ func TestChatWithNoSourcesIs409NoSourcesConnected(t *testing.T) {
 				t.Errorf(`error = %q, want "no_sources_connected" (the frontend routes on this exact string)`, body.Error)
 			}
 
-			// Nothing was created. A 409 is an onboarding state, not a failed
-			// run.
+			// Nothing was created: a 409 is an onboarding state, not a failed run.
 			if n := queryInt(t, pool, `SELECT count(*) FROM agent_runs`); n != 0 {
 				t.Errorf("agent_runs = %d after the 409, want 0", n)
 			}
@@ -208,13 +183,7 @@ func TestChatWithNoSourcesIs409NoSourcesConnected(t *testing.T) {
 	}
 }
 
-// Switching the demo toggle ON needs a demo to switch on to.
-//
-// The UI only renders the control where one exists, but the API is what
-// decides: a stored true on a deployment with no demo is the stale row that
-// used to leave a user unable to chat and unable to see the control that would
-// have fixed it. Switching OFF is always allowed — withdrawing from something
-// is never blocked by that thing having gone away.
+// Switching the demo toggle on needs a demo to exist. Switching off is always allowed.
 func TestPutConnectionsModeRefusesADemoThatDoesNotExist(t *testing.T) {
 	t.Run("on is refused where there is no demo workspace", func(t *testing.T) {
 		pool := testPool(t)
@@ -250,14 +219,8 @@ func TestPutConnectionsModeRefusesADemoThatDoesNotExist(t *testing.T) {
 	})
 }
 
-// indexing_available is a different question from demo_available, and the
-// frontend gates a different thing on each.
-//
-// Indexing needs BOTH a demo workspace to crawl AND the server's own OpenAI key
-// to embed it with. A demo configured without that key therefore reports
-// demo_available true and indexing_available false — and that is the
-// configuration where gating the Sources nav on the wrong one of the two puts a
-// tab in front of a user whose every refresh answers 503.
+// indexing_available needs a demo and the server's OpenAI key; demo without the key
+// reports demo_available true and indexing_available false.
 func TestGetConnectionsReportsIndexingSeparatelyFromTheDemo(t *testing.T) {
 	newRouter := func(t *testing.T, pool *pgxpool.Pool, indexSources []string, demoSources ...string) http.Handler {
 		t.Helper()
@@ -360,8 +323,7 @@ func TestGetConnectionsReportsDemoAvailabilityTruthfully(t *testing.T) {
 			if !slices.Equal(overview.DemoSources, tt.wantSources) {
 				t.Errorf("demo_sources = %v, want %v", overview.DemoSources, tt.wantSources)
 			}
-			// A fresh account is in neither demo nor user mode: it has
-			// connected nothing and asked for nothing.
+			// A fresh account is in neither demo nor user mode.
 			if overview.Mode != "none" {
 				t.Errorf("mode for a fresh account = %q, want none", overview.Mode)
 			}

@@ -42,7 +42,7 @@ const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at <= now()
 `
 
-// Opportunistic housekeeping, called on login; there is no background sweeper.
+// Called on login; there is no background sweeper.
 func (q *Queries) DeleteExpiredSessions(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredSessions)
 	if err != nil {
@@ -67,7 +67,7 @@ const deleteUserSessions = `-- name: DeleteUserSessions :execrows
 DELETE FROM sessions WHERE user_id = $1
 `
 
-// A password change signs every device out, including whoever knew the old one.
+// Password change signs out every device.
 func (q *Queries) DeleteUserSessions(ctx context.Context, userID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteUserSessions, userID)
 	if err != nil {
@@ -94,9 +94,7 @@ type GetSessionUserByTokenHashRow struct {
 	AvatarUrl  *string            `json:"avatar_url"`
 }
 
-// The middleware's single lookup: session validity and the user in one query.
-// Expiry is enforced here, not in Go, so a revoked-or-expired session and an
-// unknown token are indistinguishable to the caller (both are no-rows).
+// Expiry enforced here so expired and unknown tokens both return no rows.
 func (q *Queries) GetSessionUserByTokenHash(ctx context.Context, tokenHash []byte) (GetSessionUserByTokenHashRow, error) {
 	row := q.db.QueryRow(ctx, getSessionUserByTokenHash, tokenHash)
 	var i GetSessionUserByTokenHashRow

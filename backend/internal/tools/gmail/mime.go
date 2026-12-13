@@ -9,23 +9,12 @@ import (
 	"strings"
 )
 
-// MIME extraction.
-//
-// A modern email is a tree: multipart/mixed wrapping multipart/alternative
-// wrapping a text/plain and a text/html saying the same thing, plus
-// attachments. The model needs exactly one of those — the plain-text one — and
-// handing it the HTML alternative instead means paying for markup and risking
-// the agent quoting a stylesheet as evidence.
-//
-// So the rule is: prefer text/plain anywhere in the tree, fall back to
-// text/html with its tags stripped, and never return an attachment's bytes.
+// MIME extraction: prefer text/plain anywhere in the tree, fall back to
+// stripped text/html, never return attachment bytes.
 
-// maxBodyRunes caps an extracted body. A mailing-list digest or a long reply
-// chain can run to tens of thousands of characters, and the whole thing would
-// be carried in the agent's context on every later iteration.
+// maxBodyRunes caps an extracted body; long threads would bloat the context.
 const maxBodyRunes = 8000
 
-// headerValue reads a header by name, case-insensitively.
 func headerValue(headers []messageHeader, name string) string {
 	for _, h := range headers {
 		if strings.EqualFold(h.Name, name) {
@@ -35,12 +24,8 @@ func headerValue(headers []messageHeader, name string) string {
 	return ""
 }
 
-// extractBody walks a message payload and returns its best plain-text body,
-// plus whether the text had to be derived from HTML.
-//
-// The HTML flag is surfaced rather than hidden: stripped HTML is a lossy
-// rendering, and a caller that knows it is reading one can say so instead of
-// presenting it as the author's words verbatim.
+// extractBody returns the best plain-text body and whether it was derived
+// from (lossy) stripped HTML.
 func extractBody(payload *messagePart) (body string, fromHTML bool) {
 	if payload == nil {
 		return "", false
@@ -60,9 +45,7 @@ func findPart(part *messagePart, mimeType string) string {
 	if part == nil {
 		return ""
 	}
-	// An attachment is skipped even when it is text/plain: a .txt attachment is
-	// not the message body, and returning it would misattribute its contents to
-	// the sender's message.
+	// Skip attachments, even text/plain ones: they are not the body.
 	if part.Filename == "" && strings.HasPrefix(strings.ToLower(part.MimeType), mimeType) {
 		if decoded := decodePartBody(part); strings.TrimSpace(decoded) != "" {
 			return decoded
@@ -76,7 +59,6 @@ func findPart(part *messagePart, mimeType string) string {
 	return ""
 }
 
-// decodePartBody decodes one part's body data.
 func decodePartBody(part *messagePart) string {
 	if part.Body == nil || part.Body.Data == "" {
 		return ""
@@ -93,20 +75,13 @@ func decodePartBody(part *messagePart) string {
 	return maybeDecodeQuotedPrintable(string(raw), headerValue(part.Headers, "Content-Transfer-Encoding"))
 }
 
-// softLineBreak matches a quoted-printable soft line break, which is the one
-// artifact that ordinary decoded text effectively never contains.
+// softLineBreak matches a quoted-printable soft line break, which decoded
+// text effectively never contains.
 var softLineBreak = regexp.MustCompile(`=\r?\n`)
 
-// maybeDecodeQuotedPrintable undoes quoted-printable encoding, but only when
-// the content still looks encoded.
-//
-// The Gmail API normally decodes the transfer encoding for us and hands back
-// plain bytes, while still reporting the part's original
-// Content-Transfer-Encoding. Decoding on the header alone would therefore
-// corrupt any message legitimately containing "=" followed by two hex digits —
-// a URL with %-escapes rewritten, say. Requiring a soft line break as
-// corroboration makes a false positive essentially impossible, and the cost of
-// a false negative is only that a rare already-decoded body keeps a stray "=3D".
+// maybeDecodeQuotedPrintable decodes quoted-printable only when the text still
+// looks encoded. Gmail usually decodes already but keeps the original header,
+// so a soft line break is required as corroboration.
 func maybeDecodeQuotedPrintable(text, encoding string) string {
 	if !strings.EqualFold(strings.TrimSpace(encoding), "quoted-printable") {
 		return text
@@ -132,19 +107,14 @@ var (
 	manyBlankLines = regexp.MustCompile(`\n{3,}`)
 )
 
-// stripHTML renders an HTML body as rough plain text.
-//
-// This is deliberately not an HTML parser. The output is only ever read by a
-// model as prose, so structural fidelity buys nothing — what matters is that
-// the words survive, the markup does not, and entities come back as characters
-// rather than as "&amp;nbsp;" noise the model might quote.
+// stripHTML renders an HTML body as rough plain text. Not a parser: the model
+// only needs the words and unescaped entities.
 func stripHTML(input string) string {
 	text := scriptOrStyle.ReplaceAllString(input, " ")
 	text = blockBreak.ReplaceAllString(text, "\n")
 	text = anyTag.ReplaceAllString(text, "")
 	text = html.UnescapeString(text)
-	// Non-breaking spaces survive unescaping as U+00A0 and read as ordinary
-	// spaces to a human but not to a tokenizer.
+	// Normalize U+00A0 to a plain space.
 	text = strings.ReplaceAll(text, " ", " ")
 
 	lines := strings.Split(text, "\n")
@@ -154,10 +124,8 @@ func stripHTML(input string) string {
 	return strings.TrimSpace(manyBlankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n\n"))
 }
 
-// truncateRunes caps text at n runes, marking that it was cut.
-//
-// The marker matters: without it the model reads a truncated thread as a
-// complete one and can conclude that something was never replied to.
+// truncateRunes caps text at n runes, with a marker so the model knows the
+// thread is incomplete.
 func truncateRunes(text string, n int) string {
 	trimmed := strings.TrimSpace(text)
 	runes := []rune(trimmed)

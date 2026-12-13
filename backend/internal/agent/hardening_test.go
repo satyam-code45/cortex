@@ -13,16 +13,7 @@ import (
 	"cortex/internal/tools"
 )
 
-// Retry hardening at the orchestrator level.
-//
-// The one-retry-for-transient / no-retry-for-permanent policy is pinned by
-// TestRunToolExecutionErrorBecomesObservation in orchestrator_test.go; this
-// file adds the named opt-out — an error advertising Permanent() — and the
-// total-outage guard.
-
-// permanentAwareError mimics the integrations' API error types: Permanent()
-// is the opt-out executeWithRetry consults, so a 400 on a malformed JQL is not
-// retried while a 503 is.
+// permanentAwareError mimics integration errors: Permanent() opts out of retry.
 type permanentAwareError struct {
 	msg       string
 	permanent bool
@@ -31,8 +22,6 @@ type permanentAwareError struct {
 func (e *permanentAwareError) Error() string   { return e.msg }
 func (e *permanentAwareError) Permanent() bool { return e.permanent }
 
-// A tool error that reports Permanent() true gets no second attempt; one that
-// reports false gets exactly one.
 func TestRunRetryPolicyHonorsPermanentOptOut(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -84,14 +73,10 @@ func TestRunRetryPolicyHonorsPermanentOptOut(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// total-outage guard
-// ---------------------------------------------------------------------------
+// Total-outage guard.
 
-// When every tool call in the run has failed and the streak reaches the
-// threshold, the run fails with a clear "external sources unreachable" error
-// instead of spending the remaining paid iterations against sources that are
-// down.
+// When every tool call has failed and the streak hits the threshold, the run
+// fails instead of spending its remaining iterations on sources that are down.
 func TestRunTotalToolOutageFailsRun(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
@@ -99,15 +84,12 @@ func TestRunTotalToolOutageFailsRun(t *testing.T) {
 	tool := &fakeTool{
 		name: "jira_search_issues",
 		run: func(_ int, _ json.RawMessage) (tools.Result, error) {
-			// Transient, so each call also consumes its one retry — a genuine
-			// outage has been probed hard before the guard trips.
+			// Transient, so each call also uses its one retry.
 			return tools.Result{}, errors.New("jira: HTTP 503: service unavailable")
 		},
 	}
 
-	// One failing call per iteration, scripted out to the full iteration
-	// budget: if the guard did not exist, the loop would burn all of these
-	// and then force a best-effort answer.
+	// Scripted out to the full iteration budget, so a missing guard would burn them all.
 	steps := make([]providerStep, 0, agent.DefaultMaxIterations)
 	for i := 1; i <= agent.DefaultMaxIterations; i++ {
 		steps = append(steps, providerStep{kind: toolsCall, toolCalls: []llm.ToolCall{
@@ -135,9 +117,7 @@ func TestRunTotalToolOutageFailsRun(t *testing.T) {
 		t.Error("finished_at not set on the failed run")
 	}
 
-	// The remaining iterations were NOT spent: the guard cut the run short
-	// well before the iteration cap, and no forced best-effort answer was
-	// generated against sources that are down.
+	// The guard stopped the run before the cap, with no forced best-effort answer.
 	if provider.callCount() >= agent.DefaultMaxIterations {
 		t.Errorf("provider calls = %d; the guard did not save the remaining iterations (cap %d)",
 			provider.callCount(), agent.DefaultMaxIterations)
@@ -149,9 +129,7 @@ func TestRunTotalToolOutageFailsRun(t *testing.T) {
 		}
 	}
 
-	// Every attempted call is still on the trace — the guard sits after the
-	// failed call's events are durably recorded — and the run closes with
-	// run_failed.
+	// Every attempted call is still on the trace, and the run ends with run_failed.
 	events := loadEvents(t, pool, seeded.runID)
 	finished := eventsOfType(events, agent.EventToolCallFinished)
 	if len(finished) == 0 {
@@ -162,7 +140,7 @@ func TestRunTotalToolOutageFailsRun(t *testing.T) {
 			t.Errorf("tool_call_finished.status = %v, want error", payload["status"])
 		}
 	}
-	// Each failed call was transient, so it consumed exactly one retry.
+	// Each transient failure consumed exactly one retry.
 	if tool.executions() != 2*len(finished) {
 		t.Errorf("tool executions = %d, want %d (each of %d failed calls retried once)",
 			tool.executions(), 2*len(finished), len(finished))
@@ -175,9 +153,7 @@ func TestRunTotalToolOutageFailsRun(t *testing.T) {
 	}
 }
 
-// One successful tool call anywhere in the run proves the environment is
-// reachable, so later failures are ordinary observations — the guard must not
-// fire however long the failure streak gets afterwards.
+// One successful call proves the sources are reachable; the guard must not fire after it.
 func TestRunToolSuccessDisablesOutageGuard(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
@@ -199,8 +175,7 @@ func TestRunToolSuccessDisablesOutageGuard(t *testing.T) {
 		providerStep{kind: toolsCall, toolCalls: []llm.ToolCall{
 			toolCall("ok1", "jira_search_issues", `{"q":"works"}`),
 		}},
-		// Five consecutive failures — past any sensible threshold — after the
-		// one success.
+		// Five consecutive failures after the one success.
 		providerStep{kind: toolsCall, toolCalls: []llm.ToolCall{
 			toolCall("f1", "jira_search_issues", `{"q":"fail 1"}`),
 			toolCall("f2", "jira_search_issues", `{"q":"fail 2"}`),
@@ -228,9 +203,7 @@ func TestRunToolSuccessDisablesOutageGuard(t *testing.T) {
 	}
 }
 
-// Validation failures — a hallucinated tool, schema-invalid arguments — are the
-// model's mistake, not the environment's: a streak of them must not report
-// "external sources unreachable" for sources that were never contacted.
+// Validation failures are the model's mistake, so they must not count as an outage.
 func TestRunValidationFailuresDoNotTripOutageGuard(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")

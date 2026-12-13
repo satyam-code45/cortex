@@ -12,17 +12,9 @@ import (
 	"cortex/internal/tools"
 )
 
-// run_events reconstruction.
-//
-// run_events payloads must be "complete enough to reconstruct the
-// loop transcript", because pause/resume has no in-process state to
-// resume from: continuing a run means rebuilding the conversation from the log.
-// The test for that is an equality, not an inspection — rebuild the transcript
-// from the rows alone and compare it to the one the loop actually handed the
-// provider, which the fake recorded.
+// Pause/resume has no in-process state, so the transcript rebuilt from run_events
+// must equal the one the loop handed the provider.
 
-// TestReconstructTranscriptMatchesTheLoop runs a two-hop investigation and
-// rebuilds it from run_events.
 func TestReconstructTranscriptMatchesTheLoop(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked, and why?",
@@ -55,8 +47,7 @@ func TestReconstructTranscriptMatchesTheLoop(t *testing.T) {
 		providerStep{kind: toolsCall, text: "Let me find the blocked issues.", toolCalls: []llm.ToolCall{
 			toolCall("call_search", "jira_search_issues", `{"q":"project = ATLAS AND status = Blocked"}`),
 		}},
-		// Iteration 2: two comment reads in one turn, so the reconstruction has
-		// to keep several tool messages in the right order against the right ids.
+		// Iteration 2: two reads in one turn, to check tool message order and ids.
 		providerStep{kind: toolsCall, toolCalls: []llm.ToolCall{
 			toolCall("call_c1", "jira_get_comments", `{"key":"ATLAS-1"}`),
 			toolCall("call_c2", "jira_get_comments", `{"key": "ATLAS-2"}`),
@@ -69,16 +60,12 @@ func TestReconstructTranscriptMatchesTheLoop(t *testing.T) {
 	if err := o.Run(context.Background(), seeded.runID); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	// Three loop turns plus the citation pass. The citation pass is the last
-	// generation, so the transcript compared below is the one it saw — which is
-	// the strictest version of this test: its injected turns have to be
-	// reconstructable too.
+	// Three loop turns plus the citation pass, the last and strictest transcript.
 	if provider.callCount() != 5 {
 		t.Fatalf("provider calls = %d, want 5", provider.callCount())
 	}
 
-	// The transcript the loop actually used is the request behind its last
-	// generation — every earlier turn is a prefix of it.
+	// The last request holds the full transcript; earlier turns are prefixes.
 	final := provider.lastCall(t)
 
 	events := loadEvents(t, pool, seeded.runID)
@@ -93,25 +80,15 @@ func TestReconstructTranscriptMatchesTheLoop(t *testing.T) {
 	}
 	assertSameTranscript(t, messages, final.messages)
 
-	// Sanity: the transcript is the real thing, not two empty slices matching.
-	// 2 history turns + the question + (assistant, observation) + (assistant,
-	// observation, observation) = 8, plus the draft answer and the completeness
-	// check injected before that answer is accepted = 10, plus the accepted
-	// answer and the citation instruction injected by the citation pass =
-	// 12. All four of those injected turns are turns the model saw, so a replay
-	// that omits them resumes from a conversation that never happened.
+	// Sanity: 2 history + question + 2 tool turns (5 msgs) = 8, + draft and
+	// completeness check = 10, + accepted answer and citation instruction = 12.
 	if len(messages) != 12 {
 		t.Errorf("reconstructed %d messages, want 12: %s", len(messages), describeTranscript(messages))
 	}
 }
 
-// A run cut off by the iteration cap must be reconstructable too.
-//
-// The cap path appends a "best effort from evidence so far" user instruction
-// to the transcript before the final Generate call, and
-// run_events payloads must be "complete enough to reconstruct the loop
-// transcript". That instruction is a turn the model saw, so a replay that omits
-// it continues from a conversation that never happened.
+// A run cut off by the iteration cap must be reconstructable, including the
+// injected best-effort instruction.
 func TestReconstructTranscriptCoversForcedAnswerRun(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "why is everything late?")
@@ -141,8 +118,7 @@ func TestReconstructTranscriptCoversForcedAnswerRun(t *testing.T) {
 	assertSameTranscript(t, messages, final.messages)
 }
 
-// A malformed payload must be reported, not silently produce a short transcript
-// that a resume would then continue from.
+// A malformed payload must error, not yield a short transcript to resume from.
 func TestReconstructTranscriptRejectsCorruptPayload(t *testing.T) {
 	events := []store.RunEvent{{
 		Seq:     1,
@@ -175,11 +151,7 @@ func TestReconstructTranscriptIgnoresNonTranscriptEvents(t *testing.T) {
 	}
 }
 
-// assertSameTranscript compares a rebuilt transcript with the one the loop used.
-//
-// Tool-call arguments are compared canonically rather than byte for byte: the
-// model's own spacing is not part of the conversation's meaning, and a resume
-// only needs the same arguments, not the same whitespace.
+// assertSameTranscript compares tool-call arguments canonically, ignoring whitespace.
 func assertSameTranscript(t *testing.T, got, want []llm.Message) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -223,7 +195,6 @@ func assertSameTranscript(t *testing.T, got, want []llm.Message) {
 	}
 }
 
-// describeTranscript renders a transcript compactly for failure output.
 func describeTranscript(messages []llm.Message) string {
 	parts := make([]string, 0, len(messages))
 	for _, m := range messages {

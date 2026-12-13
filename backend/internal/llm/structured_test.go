@@ -11,14 +11,8 @@ import (
 	"cortex/internal/llm"
 )
 
-// llm.Provider gains GenerateStructured, implemented on the OpenAI provider
-// through response_format: {type: json_schema, strict: true}.
-//
-// The citation pass decodes the result into a fixed shape, so strict
-// mode is the whole point: a model that wraps its JSON in prose or renames a
-// field turns a recoverable step into a parse error. That the request actually
-// carries the schema, and carries strict:true, is a wire contract worth pinning
-// — nothing downstream can tell the difference until a model starts drifting.
+// GenerateStructured must send response_format json_schema with strict:true;
+// the citation pass decodes into a fixed shape, so non-strict output breaks it.
 
 // structuredFormat is the response_format the provider must send.
 type structuredFormat struct {
@@ -60,7 +54,6 @@ func TestGenerateStructuredRequestsAStrictSchema(t *testing.T) {
 		t.Fatalf("GenerateStructured: %v", err)
 	}
 
-	// The response is handed back verbatim: the caller unmarshals it.
 	if resp.Text != payload {
 		t.Errorf("text = %q, want the model's JSON %q", resp.Text, payload)
 	}
@@ -98,22 +91,19 @@ func TestGenerateStructuredRequestsAStrictSchema(t *testing.T) {
 		t.Errorf("schema sent = %v\nwant %v", body.ResponseFormat.JSONSchema.Schema, want)
 	}
 
-	// The conversation still travels normally: system prompt plus the turns.
 	if len(rec.request.Messages) != 2 {
 		t.Fatalf("messages = %d, want 2 (system + user)", len(rec.request.Messages))
 	}
 	if rec.request.Messages[0].Role != "system" {
 		t.Errorf("messages[0].role = %q, want system", rec.request.Messages[0].Role)
 	}
-	// No tools: a structured call must not also offer the model an escape into
-	// another tool call.
+	// No tools: a structured call must not let the model escape into a tool call.
 	if len(rec.request.Tools) != 0 {
 		t.Errorf("tools = %d, want none on a structured call", len(rec.request.Tools))
 	}
 }
 
-// A schema the provider cannot send is a caller error, and it must be caught
-// before the request goes out — the alternative is paying for a 400 from OpenAI.
+// An unsendable schema is caught before the request, not as a 400 from OpenAI.
 func TestGenerateStructuredRejectsAnUnusableSchema(t *testing.T) {
 	tests := []struct {
 		name   string

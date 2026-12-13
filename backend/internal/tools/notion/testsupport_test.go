@@ -15,13 +15,8 @@ import (
 	"cortex/internal/tools/notion"
 )
 
-// Test support: a fake Notion workspace.
-//
-// No test in this package may touch the network — the fixtures under testdata/
-// are recorded response shapes, and every request is served by httptest. The
-// requests are recorded too, because the contract constrains them: the pinned
-// Notion-Version header, the bearer token, and the `object=page` search filter
-// are all properties of what we send, not of what we parse.
+// Test support: a fake Notion workspace serving testdata/ fixtures via httptest
+// and recording requests, so tests can assert on what the client sends.
 
 const testToken = "secret_not-a-real-notion-token"
 
@@ -44,10 +39,8 @@ type response struct {
 	body string
 }
 
-// route is the scripted response sequence for one path: the first request gets
-// responses[0], the second responses[1], and so on. A request past the end is a
-// test failure, which is what makes "how many times did the client call this?"
-// assertable.
+// route is the scripted response sequence for one path, one per request. A
+// request past the end fails the test, so call counts are assertable.
 type route struct {
 	responses []response
 }
@@ -104,8 +97,7 @@ func (f *fakeNotion) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	if rt == nil {
-		// An unrouted path is a test failure: it means the client called an
-		// endpoint the test did not expect.
+		// An unrouted path is an unexpected call.
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"object":"error","status":404,"code":"object_not_found",` +
 			`"message":"fakeNotion: no route for ` + r.URL.Path + `"}`))
@@ -156,11 +148,7 @@ func (f *fakeNotion) requestCount() int {
 	return len(f.requests)
 }
 
-// client builds a Client pointed at the fake workspace.
-//
-// MinInterval is negative to disable the request throttle: it exists to keep
-// the seeder under Notion's three-requests-per-second budget, and paying it per
-// request here would only slow the suite down.
+// client builds a Client pointed at the fake workspace, with throttling off.
 func (f *fakeNotion) client() *notion.Client {
 	f.t.Helper()
 	c, err := notion.NewClient(notion.Config{

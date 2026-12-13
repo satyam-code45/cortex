@@ -11,34 +11,18 @@ import (
 	"cortex/internal/tools"
 )
 
-// The indexing crawl.
-//
-// It lives here, not in internal/rag, so it can reuse searchIssues and the
-// comment fetch the tools already use. The indexed copy of an issue is built
-// from the same fields and the same ADF flattening the live tool returns, which
-// is what stops the archive and the live read from disagreeing about what a
-// ticket says.
+// The indexing crawl. It lives here to share the live tools' comment fetch and
+// ADF flattening, so the indexed copy matches what the agent reads live.
 
 const (
 	// IndexMaxIssues is the default ceiling on one crawl.
 	IndexMaxIssues = 400
 
-	// indexFieldSet is what the crawl requests per issue. It is wider than
-	// searchFields because an indexed document is read for meaning, not scanned
-	// as a list: the description is the whole point of indexing an issue.
+	// indexFieldSet is wider than searchFields: it needs the description.
 	indexFieldSet = "key,summary,description,status,assignee,reporter,priority,issuetype,resolution,project,parent,duedate,created,updated,labels"
 
-	// indexOrder sorts the crawl. Most-recently-updated first means a crawl cut
-	// off by the cap keeps the live end of the project rather than its archive.
-	//
-	// It is only the ORDER BY half: a JQL query that is *nothing but* a sort is
-	// rejected outright by Atlassian —
-	//
-	//     HTTP 400: Unbounded JQL queries are not allowed here.
-	//               Please add a search restriction to your query.
-	//
-	// — which is what this crawl shipped with, so every Jira index job failed its
-	// five attempts and indexed nothing. buildJQL supplies the restriction.
+	// indexOrder puts recent issues first so a capped crawl keeps the live end.
+	// Atlassian rejects a sort-only JQL as unbounded; buildJQL adds the restriction.
 	indexOrder = "ORDER BY updated DESC"
 )
 
@@ -46,22 +30,15 @@ const (
 type Source struct {
 	client *Client
 	limit  int
-	// projects restricts the crawl. Empty means "every project this account can
-	// see", which is discovered at crawl time rather than assumed.
+	// projects restricts the crawl; empty means every visible project.
 	projects []string
 	logger   *slog.Logger
 }
 
 var _ tools.DocumentSource = (*Source)(nil)
 
-// NewSource builds the indexing source. limit <= 0 uses IndexMaxIssues.
-//
-// projects scopes the crawl to those project keys. Empty is the default and
-// means every visible project: this is a system that reads real data, so the
-// crawl reaches everything the account does unless someone narrows it
-// deliberately — the same shape as GMAIL_QUERY_SCOPE. Narrowing it is how an
-// unrelated project (a site's pre-existing sample project, say) is kept out of
-// the vector store.
+// NewSource builds the indexing source. limit <= 0 uses IndexMaxIssues; empty
+// projects means every project the account can see.
 func NewSource(c *Client, limit int, projects []string, logger *slog.Logger) *Source {
 	if limit <= 0 {
 		limit = IndexMaxIssues
@@ -76,16 +53,8 @@ func NewSource(c *Client, limit int, projects []string, logger *slog.Logger) *So
 func (s *Source) Name() string { return sourceJira }
 
 // FetchAll crawls issues and folds each one's comment thread into its document.
-//
-// One document per issue, comments included, rather than one per comment. A
-// comment is rarely self-contained — "agreed, let's push to the 14th" means
-// nothing without the ticket it is on — so embedding them separately produces
-// chunks that retrieve well and explain nothing. Keeping the thread with the
-// issue also means a citation points at the ticket, which is the thing a reader
-// can actually open.
-//
-// This is the expensive crawl: one extra request per issue for its comments. It
-// is bounded by the document cap, and by the throttle in internal/tools/httpx.
+// Comments are rarely self-contained, so they stay with their issue rather than
+// being embedded separately. Costs one extra request per issue.
 func (s *Source) FetchAll(ctx context.Context) ([]tools.Document, error) {
 	jql, err := s.buildJQL(ctx)
 	if err != nil {
@@ -105,8 +74,7 @@ func (s *Source) FetchAll(ctx context.Context) ([]tools.Document, error) {
 
 		comments, _, err := s.client.fetchComments(ctx, iss.Key)
 		if err != nil {
-			// One unreadable thread must not cost the crawl: the issue itself is
-			// still worth indexing, and the next run picks the comments up.
+			// Index the issue anyway; the next run picks the comments up.
 			s.logger.Warn("jira: indexing an issue without its comments",
 				"issue", iss.Key, "error", err)
 		}
@@ -131,17 +99,9 @@ func (s *Source) FetchAll(ctx context.Context) ([]tools.Document, error) {
 	return documents, nil
 }
 
-// buildJQL produces the crawl query.
-//
-// The restriction is a project list rather than a date window. Both satisfy
-// Atlassian's "unbounded query" rule, but a project list says what it means —
-// "everything in the projects we index" — where `updated >= -520w` is a
-// stand-in for "everything" that silently starts dropping issues the day the
-// data outlives the window. It also gives the scoping in NewSource somewhere to
-// land.
-//
-// When no projects are configured the list is discovered from the site, so the
-// default is still every project this account can see.
+// buildJQL produces the crawl query, bounded by a project list (discovered from
+// the site when none is configured) rather than a date window that would
+// eventually drop old issues.
 func (s *Source) buildJQL(ctx context.Context) (string, error) {
 	keys := s.projects
 	if len(keys) == 0 {
@@ -154,9 +114,7 @@ func (s *Source) buildJQL(ctx context.Context) (string, error) {
 		}
 	}
 
-	// Keys are interpolated into JQL, so they are validated rather than escaped.
-	// A configured key comes from a human editing .env and a discovered one from
-	// the API, but neither is a reason to build a query out of unchecked input.
+	// Keys are interpolated into JQL, so they are validated.
 	valid := make([]string, 0, len(keys))
 	for _, key := range keys {
 		normalized := strings.ToUpper(strings.TrimSpace(key))
@@ -171,19 +129,15 @@ func (s *Source) buildJQL(ctx context.Context) (string, error) {
 	}
 
 	if len(valid) == 0 {
-		// Better than falling back to an unbounded query, which the API rejects
-		// anyway: this names the actual problem — the account can see no projects,
-		// or every configured key was malformed.
+		// An unbounded query would be rejected anyway; name the real problem.
 		return "", fmt.Errorf("jira: no valid projects to index (configured: %d)", len(s.projects))
 	}
 
 	return fmt.Sprintf("project IN (%s) %s", strings.Join(valid, ", "), indexOrder), nil
 }
 
-// searchForIndex runs the crawl query with the wider field set.
-//
-// searchIssues is not reused directly because it requests searchFields, which
-// omits the description — the single most valuable thing on the issue to index.
+// searchForIndex runs the crawl query with indexFieldSet, which unlike
+// searchIssues includes the description.
 func (s *Source) searchForIndex(ctx context.Context, jql string) ([]issue, error) {
 	var (
 		collected []issue
@@ -215,10 +169,7 @@ func (s *Source) searchForIndex(ctx context.Context, jql string) ([]issue, error
 }
 
 // renderIssueDocument flattens an issue and its thread into indexable text.
-//
-// The header carries the structured fields as prose rather than as a table:
-// they are embedded along with everything else, and "Status: Blocked" retrieves
-// for a question about blocked work in a way a bare column value does not.
+// Fields are written as prose ("Status: Blocked") so they embed and retrieve well.
 func renderIssueDocument(iss issue, comments []comment) string {
 	var b strings.Builder
 
@@ -253,8 +204,7 @@ func renderIssueDocument(iss issue, comments []comment) string {
 			if body == "" {
 				continue
 			}
-			// A blank line before each comment so the chunker's paragraph
-			// preference splits between comments rather than through one.
+			// Leading blank line so the chunker splits between comments.
 			fmt.Fprintf(&b, "\n%s — %s:\n%s\n",
 				formatDate(c.Created), c.Author.display("unknown"), body)
 		}

@@ -11,11 +11,7 @@ import (
 	"cortex/internal/tools"
 )
 
-// The two read-only Gmail tools.
-//
-// Read-only is the same boundary the Jira and Notion tools draw: the agent
-// searches and reads, never sends, replies, labels, or deletes. The seeder
-// writes, but it is a CLI the operator runs — not something the model can reach.
+// The two read-only Gmail tools: search and get message.
 
 const (
 	// sourceGmail labels evidence produced by this package.
@@ -23,8 +19,7 @@ const (
 
 	// defaultSearchResults is used when the model omits max_results.
 	defaultSearchResults = 10
-	// maxSearchResults caps one search. Each hit costs its own metadata fetch,
-	// so the ceiling bounds both latency and prompt budget.
+	// maxSearchResults caps one search; each hit costs a metadata fetch.
 	maxSearchResults = 25
 )
 
@@ -100,10 +95,7 @@ func (t *searchTool) Execute(ctx context.Context, args json.RawMessage) (tools.R
 	}
 	query := strings.TrimSpace(in.Query)
 	if query == "" {
-		// "Summarize my last 5 emails" has nothing to search for, and the model
-		// sends an empty query for it. Read that as the newest inbox mail —
-		// exactly what was meant — rather than refusing and leaving the model to
-		// ask the user for keywords. max_results still bounds it.
+		// An empty query ("summarize my last 5 emails") means the newest inbox mail.
 		query = "in:inbox"
 	}
 	limit := in.MaxResults
@@ -118,10 +110,8 @@ func (t *searchTool) Execute(ctx context.Context, args json.RawMessage) (tools.R
 	}
 
 	if len(messages) == 0 {
-		// The same trap as an empty Jira search, sharpened by Gmail's syntax:
-		// an unknown operator or a malformed date silently matches nothing
-		// rather than erroring, so zero results is at least as often a broken
-		// query as an empty mailbox.
+		// Gmail silently matches nothing on a bad operator or date, so zero
+		// results often means a broken query.
 		return tools.Result{
 			Content: fmt.Sprintf("No messages matched the Gmail query: %s\n\n"+
 				"Note: this does not establish that no such mail exists, and an empty result is "+
@@ -160,15 +150,13 @@ func (t *searchTool) Execute(ctx context.Context, args json.RawMessage) (tools.R
 		fmt.Fprintf(&b, "(result limit of %d reached — there may be more matches)\n", limit)
 	}
 	if unavailable > 0 {
-		// Stated rather than swallowed: a silently short list reads to the model
-		// as the complete set of matches.
+		// Say so, or the model reads a short list as complete.
 		fmt.Fprintf(&b, "(%d further match(es) could not be retrieved and are not shown)\n", unavailable)
 	}
 
 	return tools.Result{Content: strings.TrimRight(b.String(), "\n"), Evidence: evidence}, nil
 }
 
-// formatMessageLine renders one message as a single compact line.
 func formatMessageLine(msg *message) string {
 	return fmt.Sprintf("%s [%s] from: %s — %s | %s",
 		msg.ID,
@@ -179,11 +167,8 @@ func formatMessageLine(msg *message) string {
 	)
 }
 
-// searchMessages lists matching ids and then fetches each one's metadata.
-//
-// Two round trips per result is Gmail's shape, not a choice: the list endpoint
-// returns bare ids, and an id is useless to the model — it cannot tell which of
-// ten results is worth opening without a sender, a subject, and a date.
+// searchMessages lists matching ids, then fetches each one's metadata (the
+// list endpoint returns bare ids).
 func (c *Client) searchMessages(ctx context.Context, query string, limit int) ([]message, int, error) {
 	scoped, err := c.scopedQuery(query)
 	if err != nil {
@@ -206,11 +191,8 @@ func (c *Client) searchMessages(ctx context.Context, query string, limit int) ([
 		}
 		msg, err := c.getMessage(ctx, ref.ID, "metadata")
 		if err != nil {
-			// A single unreadable message must not cost the whole hop. list
-			// returns ids and each is then fetched separately, so a message
-			// deleted between the two calls 404s — and a 404 is permanent, so
-			// failing here would lose nine good results to one stale id, and the
-			// agent would report the whole source as unavailable.
+			// Skip one unreadable (e.g. just-deleted) message rather than failing
+			// the whole search.
 			if ctx.Err() != nil {
 				return nil, 0, err
 			}
@@ -222,14 +204,11 @@ func (c *Client) searchMessages(ctx context.Context, query string, limit int) ([
 	return messages, unavailable, nil
 }
 
-// getMessage fetches one message in the given format.
 func (c *Client) getMessage(ctx context.Context, id, format string) (*message, error) {
 	query := url.Values{}
 	query.Set("format", format)
 	if format == "metadata" {
-		// Without this Gmail returns every header — forty-odd lines of
-		// Received:, DKIM-Signature: and X-Google-* per message, none of which
-		// the model has any use for.
+		// Otherwise Gmail returns every header (Received:, DKIM-Signature: etc.).
 		query["metadataHeaders"] = []string{"From", "To", "Subject", "Date"}
 	}
 
@@ -289,8 +268,7 @@ func (t *getMessageTool) Execute(ctx context.Context, args json.RawMessage) (too
 
 	body, fromHTML := extractBody(msg.Payload)
 	if strings.TrimSpace(body) == "" {
-		// Saying so beats returning an empty string, which reads to the model
-		// as an empty email rather than as a body it could not extract.
+		// Say so; an empty string reads as an empty email.
 		body = "(no plain-text body could be extracted from this message; it may be an " +
 			"attachment-only or calendar message)"
 	}
@@ -304,8 +282,7 @@ func (t *getMessageTool) Execute(ctx context.Context, args json.RawMessage) (too
 	fmt.Fprintf(&b, "Subject: %s\n", msg.subject())
 	fmt.Fprintf(&b, "(Gmail message %s)\n", msg.ID)
 	if fromHTML {
-		// Flagged, not hidden: the words below are a lossy rendering of markup,
-		// so a quote drawn from them is a paraphrase of the original.
+		// Flag it: HTML-extracted text is a lossy rendering.
 		b.WriteString("(this message had no plain-text part; the body below was extracted from HTML)\n")
 	}
 	b.WriteString("\n")

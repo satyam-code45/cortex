@@ -39,10 +39,7 @@ type InsertToolCallParams struct {
 	Error         *string   `json:"error"`
 }
 
-// seq is computed inside the statement, exactly as InsertRunEvent does: a run
-// retried after a worker crash has no in-process memory of how many tool calls
-// it already recorded, and guessing would collide with the unique
-// (agent_run_id, seq) constraint.
+// seq computed here, as in InsertRunEvent: a retried run doesn't know its count.
 func (q *Queries) InsertToolCall(ctx context.Context, arg InsertToolCallParams) (ToolCall, error) {
 	row := q.db.QueryRow(ctx, insertToolCall,
 		arg.AgentRunID,

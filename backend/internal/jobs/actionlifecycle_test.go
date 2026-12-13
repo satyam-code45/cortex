@@ -16,17 +16,11 @@ import (
 	"cortex/internal/store"
 )
 
-// The lifecycle as the database enforces it.
-//
-// Every status change is a conditional UPDATE guarded on the status the caller
-// expected to find, so the database — not any Go code — decides who wins a race.
-// These tests assert that from the outside: an illegal move matches no row, two
-// simultaneous approvals resolve to exactly one, and a proposal past its time
-// limit can no longer be approved.
+// The action lifecycle as the database enforces it: every transition is a
+// conditional UPDATE, so the database decides races.
 
 const sendPayload = `{"from":"me@example.com","to":["ines@example.com"],"subject":"Sandbox notice","body":"Received."}`
 
-// transitionCase is one guarded query, named by the move it performs.
 type transitionCase struct {
 	name string
 	to   string
@@ -104,8 +98,6 @@ func transitionCases(decider uuid.UUID) []transitionCase {
 }
 
 // Every move the lifecycle does not allow must match no row, from every status.
-// The decider is the database: a Go-side check would be one more place the two
-// halves of the gate could disagree.
 func TestGuardedTransitionsRefuseEveryIllegalMove(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -143,8 +135,6 @@ func TestGuardedTransitionsRefuseEveryIllegalMove(t *testing.T) {
 	}
 }
 
-// allActionStatuses is every value a row may hold, as the lifecycle tests walk
-// through them.
 func allActionStatuses() []string {
 	return []string{
 		actions.StatusPending, actions.StatusApproved, actions.StatusRejected,
@@ -153,8 +143,7 @@ func allActionStatuses() []string {
 	}
 }
 
-// Two people (or two double-clicks) approving at the same instant must produce
-// one approval and one execution, not two emails.
+// Simultaneous approvals produce one approval and one execution.
 func TestConcurrentApprovalsResolveToOneWinner(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -207,8 +196,7 @@ func TestConcurrentApprovalsResolveToOneWinner(t *testing.T) {
 		t.Errorf("approvals refused = %d, want %d", losers, racers-1)
 	}
 
-	// And the same race one step further down: the winner's execution claim is
-	// also exactly-once, which is what makes a retried job harmless.
+	// The execution claim is exactly-once too, so a retried job is harmless.
 	var claims, refused int
 	start = make(chan struct{})
 	for i := 0; i < racers; i++ {
@@ -242,9 +230,8 @@ func TestConcurrentApprovalsResolveToOneWinner(t *testing.T) {
 	}
 }
 
-// A proposal older than the time limit can no longer be approved: the age check
-// shares one predicate with the status check, so nothing can expire in the gap
-// between them.
+// The age check shares a predicate with the status check, so nothing can
+// expire in the gap.
 func TestApprovalRefusesAProposalPastItsTimeLimit(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -283,8 +270,6 @@ func TestApprovalRefusesAProposalPastItsTimeLimit(t *testing.T) {
 	}
 }
 
-// An expired proposal can never execute: it is terminal, so the execution
-// claim matches nothing.
 func TestAnExpiredProposalCanNeverExecute(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -307,8 +292,7 @@ func TestAnExpiredProposalCanNeverExecute(t *testing.T) {
 	}
 }
 
-// The rate-limit count includes writes that are still in flight, so a burst of
-// approvals cannot slip past a count that only sees finished ones.
+// The rate-limit count includes in-flight writes.
 func TestExecutedWriteCountIncludesInFlightWrites(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -338,15 +322,13 @@ func TestExecutedWriteCountIncludesInFlightWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("count executed actions: %v", err)
 	}
-	// Two executing plus three executed. Nothing pending, rejected, expired or
-	// failed counts: none of those reached anybody.
+	// Two executing plus three executed.
 	if count != 5 {
 		t.Errorf("writes counted against the hourly limit = %d, want 5 (executing + executed)", count)
 	}
 }
 
-// A run resumes only when nothing on it is outstanding, and "outstanding"
-// includes an approved write that has not landed yet.
+// An approved but unfinished write still blocks resume.
 func TestUnsettledCountWaitsForWritesStillInFlight(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -383,8 +365,6 @@ func TestUnsettledCountWaitsForWritesStillInFlight(t *testing.T) {
 	}
 }
 
-// A terminal row is immutable: no query in the set moves it, and its recorded
-// facts survive.
 func TestTerminalRowsKeepTheirRecord(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

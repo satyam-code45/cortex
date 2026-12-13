@@ -1,8 +1,6 @@
 package jira
 
-// Test-only access to the unexported confinement, so the fuzz target can drive
-// it directly instead of through an HTTP round trip per input.
+// Test-only access to scopedJQL so the fuzz target skips the HTTP round trip.
 
-// ExportScopedJQL exposes (*Client).scopedJQL to tests in this package's
-// external test package.
+// ExportScopedJQL exposes (*Client).scopedJQL to the external test package.
 func ExportScopedJQL(c *Client, jql string) (string, error) { return c.scopedJQL(jql) }

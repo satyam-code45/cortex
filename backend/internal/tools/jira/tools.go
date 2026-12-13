@@ -12,51 +12,34 @@ import (
 	"cortex/internal/tools"
 )
 
-// The four read-only Jira tools.
-//
-// Read-only is a deliberate boundary: the agent gets search and retrieval,
-// never create/update/delete, so no question a user asks can mutate Jira. The
-// seeder writes, but it is a CLI the operator runs — not something the model
-// can reach.
+// The read-only Jira tools. Writes go through writetools.go and need approval.
 
 const (
-	// sourceJira labels evidence produced by this package.
 	sourceJira = "jira"
 
-	// searchFields is the exact field set jira_search_issues requests. Asking
-	// for everything and discarding most of it still pays the transfer cost and
-	// invites a future edit to accidentally leak it all into the prompt.
+	// searchFields is the exact field set jira_search_issues requests.
 	searchFields = "key,summary,status,assignee,duedate,updated"
 
-	// issueFieldSet is what jira_get_issue requests: the search fields plus the
-	// ones only worth fetching for a single issue.
+	// issueFieldSet is what jira_get_issue requests.
 	issueFieldSet = "key,summary,description,status,assignee,reporter,priority,issuetype,resolution,project,parent,duedate,created,updated,labels"
 
 	// defaultSearchResults is used when the model omits max_results.
 	defaultSearchResults = 25
-	// maxSearchResults caps a single search. The ceiling is about prompt budget,
-	// not about what Jira will serve: 50 compact lines is already ~1.5k tokens
-	// carried on every later iteration of the loop.
+	// maxSearchResults caps a search for prompt budget (~1.5k tokens at 50).
 	maxSearchResults = 50
 	// searchPageSize is how many issues are requested per API page.
 	searchPageSize = 50
 
-	// maxCommentsFetched caps comments per issue. Long threads are real, but the
-	// most recent ones carry the current state of a blocker discussion.
+	// maxCommentsFetched caps comments per issue.
 	maxCommentsFetched = 50
 	// maxChangelogFetched caps changelog entries per issue.
 	maxChangelogFetched = 100
 
-	// maxJQLBytes caps one JQL query. Real JQL is tens of bytes; this is orders
-	// of magnitude above anything a question produces. It exists because the
-	// query is written by the model out of text the agent has read — a Jira
-	// comment, an email — so its length is not something Cortex chooses, and
-	// every byte is walked by the confinement scan before any request is made.
+	// maxJQLBytes caps one model-written JQL query, far above real use, so the
+	// confinement scan never walks unbounded input.
 	maxJQLBytes = 4096
 
-	// maxProjectsListed caps jira_list_projects. The seeded site has three; the
-	// cap is there so an unfamiliar site cannot spend the prompt budget on a
-	// project directory.
+	// maxProjectsListed caps jira_list_projects to protect the prompt budget.
 	maxProjectsListed = 50
 )
 
@@ -71,18 +54,10 @@ func NewTools(c *Client) []tools.Tool {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // jira_list_projects
-// ---------------------------------------------------------------------------
 
-// listProjectsTool exists because a guessed project key is unrecoverable.
-//
-// Observed in run a3b7a833: asked about "the payment integration", the model
-// opened with `project = PAYMENT AND text ~ "integration"` — a key invented from
-// the wording of the question. Jira answers an unknown key with zero results,
-// which is indistinguishable from "no such issues", so the investigation
-// collapsed to an empty answer after four calls without ever touching a real
-// project. Listing costs one cheap call and removes the whole failure class.
+// listProjectsTool lets the model find real keys instead of guessing: Jira
+// answers an unknown key with zero results, not an error.
 type listProjectsTool struct{ client *Client }
 
 func (t *listProjectsTool) Name() string { return "jira_list_projects" }
@@ -136,9 +111,7 @@ func (t *listProjectsTool) Execute(ctx context.Context, _ json.RawMessage) (tool
 	return tools.Result{Content: b.String(), Evidence: evidence}, nil
 }
 
-// ---------------------------------------------------------------------------
 // jira_search_issues
-// ---------------------------------------------------------------------------
 
 type searchIssuesTool struct{ client *Client }
 
@@ -184,16 +157,13 @@ func (t *searchIssuesTool) Execute(ctx context.Context, args json.RawMessage) (t
 	}
 	jql := strings.TrimSpace(in.JQL)
 	if len(jql) > maxJQLBytes {
-		// Wrapped so the loop reports it rather than retrying: the query is
-		// just as long the second time.
+		// Invalid argument, so the loop does not retry it.
 		return tools.Result{}, fmt.Errorf("the JQL is %d bytes, over the %d-byte limit; "+
 			"narrow the query rather than enumerating values: %w",
 			len(jql), maxJQLBytes, tools.ErrInvalidArgument)
 	}
 	if jql == "" {
-		// Wrapped so the loop does not retry it: Validate cannot express minLength,
-		// so a whitespace-only jql passes schema validation and fails here — and
-		// re-running an identical deterministic failure just burns latency.
+		// Schema validation cannot express minLength, so whitespace lands here.
 		return tools.Result{}, fmt.Errorf("jql must not be empty: %w", tools.ErrInvalidArgument)
 	}
 	limit := in.MaxResults
@@ -210,13 +180,8 @@ func (t *searchIssuesTool) Execute(ctx context.Context, args json.RawMessage) (t
 	}
 
 	if len(issues) == 0 {
-		// An empty result is the most dangerous thing this tool can return. It
-		// reads like an answer ("there are none") when far more often it means
-		// the query assumed something that does not exist — a status the project
-		// does not use, a label spelled differently. A bare "no matches" invites
-		// the model to answer "there are none" after one query, which is a
-		// confident falsehood. So the observation says what zero results does and
-		// does not prove, and names the ways out.
+		// Zero results usually means a wrong key or value, not absence; say so
+		// to stop the model concluding "there are none" after one query.
 		return tools.Result{
 			Content: fmt.Sprintf("No issues matched the JQL query: %s\n\n"+
 				"Note: this does not establish that no such issues exist. Two causes are far more "+
@@ -251,8 +216,7 @@ func (t *searchIssuesTool) Execute(ctx context.Context, args json.RawMessage) (t
 		})
 	}
 	if len(issues) == limit {
-		// Without this the model cannot tell a complete answer from a truncated
-		// one, and "there are 25 blocked issues" would be a fabrication.
+		// Otherwise a truncated list reads as complete.
 		fmt.Fprintf(&b, "(result limit of %d reached — there may be more matches)\n", limit)
 	}
 
@@ -272,13 +236,9 @@ func formatIssueLine(iss issue) string {
 }
 
 // searchIssues runs a JQL search, following the cursor until limit is reached.
-//
-// GET /rest/api/3/search/jql replaced the removed /rest/api/3/search. It is
-// cursor-paginated and reports no total, so the loop terminates on an absent
-// nextPageToken rather than on a count.
+// /search/jql reports no total, so it stops on an absent nextPageToken.
 func (c *Client) searchIssues(ctx context.Context, jql string, limit int) ([]issue, error) {
-	// Confinement is applied here rather than in the tool, so that every
-	// caller of searchIssues gets it whether or not it remembered to ask.
+	// Confined here so every caller gets it.
 	jql, err := c.scopedJQL(jql)
 	if err != nil {
 		return nil, err
@@ -318,9 +278,7 @@ func (c *Client) searchIssues(ctx context.Context, jql string, limit int) ([]iss
 	return collected, nil
 }
 
-// ---------------------------------------------------------------------------
 // jira_get_issue
-// ---------------------------------------------------------------------------
 
 type getIssueTool struct{ client *Client }
 
@@ -391,9 +349,7 @@ func (t *getIssueTool) Execute(ctx context.Context, args json.RawMessage) (tools
 	}, nil
 }
 
-// ---------------------------------------------------------------------------
 // jira_get_issue_history
-// ---------------------------------------------------------------------------
 
 type getIssueHistoryTool struct{ client *Client }
 
@@ -447,12 +403,8 @@ func (t *getIssueHistoryTool) Execute(ctx context.Context, args json.RawMessage)
 			b.WriteString("\n")
 			evidence = append(evidence, tools.EvidenceItem{
 				Source: sourceJira,
-				// Distinct per change, so each keeps its own snippet. Evidence
-				// dedupes per run on (source, external_id) with first-snippet-
-				// wins; a bare key here made every change — and the issue row
-				// itself — collapse into one row, and a citation could then
-				// never point at the specific transition that supports a
-				// claim like "the due date moved twice".
+				// Distinct per change: evidence dedupes on (source, external_id),
+				// and each change must stay citable.
 				ExternalID: fmt.Sprintf("%s#change-%s-%s", key, entry.ID, item.Field),
 				Title:      fmt.Sprintf("%s change history: %s", key, item.Field),
 				URL:        t.client.BrowseURL(key),
@@ -468,9 +420,7 @@ func (t *getIssueHistoryTool) Execute(ctx context.Context, args json.RawMessage)
 	return tools.Result{Content: strings.TrimRight(b.String(), "\n"), Evidence: evidence}, nil
 }
 
-// ---------------------------------------------------------------------------
 // jira_get_comments
-// ---------------------------------------------------------------------------
 
 type getCommentsTool struct{ client *Client }
 
@@ -516,10 +466,7 @@ func (t *getCommentsTool) Execute(ctx context.Context, args json.RawMessage) (to
 		fmt.Fprintf(&b, "[%d] %s | %s\n%s\n", i+1, date, author, body)
 		evidence = append(evidence, tools.EvidenceItem{
 			Source: sourceJira,
-			// Distinct per comment for the same reason the changelog entries
-			// are: with a bare key, only the first comment's snippet survived
-			// the per-run dedupe, so a decision made in comment five could
-			// never be cited.
+			// Distinct per comment so each survives evidence dedupe.
 			ExternalID: fmt.Sprintf("%s#comment-%s", key, c.ID),
 			Title:      fmt.Sprintf("%s comment by %s", key, author),
 			URL:        t.client.BrowseURL(key),
@@ -534,17 +481,9 @@ func (t *getCommentsTool) Execute(ctx context.Context, args json.RawMessage) (to
 	return tools.Result{Content: strings.TrimRight(b.String(), "\n"), Evidence: evidence}, nil
 }
 
-// fetchComments reads one issue's comment thread, oldest first, and reports the
-// thread's true length alongside the page it fetched.
-//
-// Shared with the indexing crawl (index.go), which folds the same thread into
-// the issue's indexed document. Two implementations would mean the archived copy
-// of a discussion could differ from the one the agent reads live.
-//
-// The total is returned rather than inferred from len(comments) == maxResults:
-// the model is told "one message is not the thread" and asked to keep reading,
-// so the difference between "50 comments" and "50 of 214" is a fact it acts on,
-// and a thread of exactly 50 must not be reported as truncated.
+// fetchComments reads one issue's comment thread, oldest first, with the
+// thread's true total so "50 of 214" is distinguishable from exactly 50.
+// Shared with the indexing crawl.
 func (c *Client) fetchComments(ctx context.Context, key string) ([]comment, int, error) {
 	query := url.Values{}
 	query.Set("maxResults", strconv.Itoa(maxCommentsFetched))
@@ -558,9 +497,7 @@ func (c *Client) fetchComments(ctx context.Context, key string) ([]comment, int,
 	return resp.Comments, resp.Total, nil
 }
 
-// ---------------------------------------------------------------------------
 // shared helpers
-// ---------------------------------------------------------------------------
 
 // issueKeySchema builds the argument schema for the three single-issue tools.
 func issueKeySchema(description string) json.RawMessage {
@@ -572,7 +509,7 @@ func issueKeySchema(description string) json.RawMessage {
 		"required": []string{"key"},
 	})
 	if err != nil {
-		// Built from literals, so unreachable.
+		// Unreachable: built from literals.
 		panic("jira: building issue key schema: " + err.Error())
 	}
 	return encoded
@@ -580,10 +517,6 @@ func issueKeySchema(description string) json.RawMessage {
 
 // decodeIssueKey pulls the issue key out of the arguments, validates its shape,
 // and refuses a key outside the projects this client is confined to.
-//
-// A method rather than a free function so that the confinement check cannot be
-// forgotten by a tool that only remembers to validate the shape: every
-// key-addressed read goes through here.
 func (c *Client) decodeIssueKey(args json.RawMessage) (string, error) {
 	var in struct {
 		Key string `json:"key"`
@@ -601,13 +534,8 @@ func (c *Client) decodeIssueKey(args json.RawMessage) (string, error) {
 	return key, nil
 }
 
-// changelogValue renders one side of a field change.
-//
-// It prefers the item's display string over its raw ID, and renders an absent
-// value as "none" rather than an empty gap the model has to guess at. Date
-// fields are collapsed to a bare date: Jira reports a due-date change as
-// "2026-06-15 00:00:00.0", and that midnight suffix is pure noise repeated on
-// every changelog line the model reads.
+// changelogValue renders one side of a field change: display string over raw
+// ID, "none" when absent, and dates trimmed of Jira's "00:00:00.0" suffix.
 func changelogValue(display, raw string) string {
 	value := strings.TrimSpace(display)
 	if value == "" {
@@ -631,7 +559,6 @@ var changelogDateLayouts = []string{
 }
 
 // asBareDate returns value as YYYY-MM-DD if it parses as a date, else "".
-// Anything that is not a date (a status name, a person) is left untouched.
 func asBareDate(value string) string {
 	for _, layout := range changelogDateLayouts {
 		if parsed, err := time.Parse(layout, value); err == nil {
@@ -641,7 +568,6 @@ func asBareDate(value string) string {
 	return ""
 }
 
-// firstNonEmpty returns the first non-empty string.
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {

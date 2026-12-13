@@ -9,11 +9,7 @@ import (
 	"cortex/internal/eval"
 )
 
-// Case loading and validation.
-//
-// A case file is the ground-truth contract the whole harness grades against, so
-// a typoed field or a contradictory case must fail loading loudly rather than
-// silently grading against a default forever.
+// Case loading and validation: bad cases must fail loudly.
 
 // validCaseYAML is the canonical example case, verbatim in shape.
 const validCaseYAML = `id: atlas-original-deadline
@@ -41,8 +37,7 @@ category: negative
 max_tool_calls: 4
 `)
 	writeCaseFile(t, dir, "a-deadline.yaml", validCaseYAML)
-	// Hidden files (an editor's swap file, .DS_Store) are not cases and are
-	// skipped; any other non-YAML file is an error — see the rejection test.
+	// Hidden files are skipped; other non-YAML files are an error.
 	writeCaseFile(t, dir, ".hidden.swp", "not a case")
 
 	cases, err := eval.LoadCases(dir)
@@ -80,13 +75,11 @@ func TestLoadCasesRejectsInvalidCases(t *testing.T) {
 	tests := []struct {
 		name string
 		yaml string
-		// wantIn are substrings the error must carry so the author can find
-		// the mistake.
+		// wantIn are substrings the error must carry.
 		wantIn []string
 	}{
 		{
-			// A typoed field silently becoming a default would grade
-			// efficiency against zero forever.
+			// A typoed field must not silently become a default.
 			name: "unknown field is rejected",
 			yaml: `id: x
 question: "q?"
@@ -149,8 +142,7 @@ category: single-hop
 			wantIn: []string{"max_tool_calls"},
 		},
 		{
-			// A negative case asks about something absent from the data;
-			// expecting sources for it makes source overlap unpassable.
+			// Expected sources would make source overlap unpassable.
 			name: "negative case with expected_sources",
 			yaml: `id: x
 question: "q?"
@@ -221,9 +213,7 @@ func TestLoadCasesRequiresAtLeastOneCase(t *testing.T) {
 	}
 }
 
-// A stray non-YAML file in the cases directory is an error, not a skip: a
-// case saved with the wrong extension would otherwise drop out of the suite
-// with nothing but the printed case count to show for it.
+// A stray non-YAML file is an error, so a misnamed case can't silently drop out.
 func TestLoadCasesRejectsUnexpectedFiles(t *testing.T) {
 	dir := t.TempDir()
 	writeCaseFile(t, dir, "a-deadline.yaml", validCaseYAML)
@@ -250,8 +240,7 @@ func TestLoadCasesAcceptsYMLExtension(t *testing.T) {
 	}
 }
 
-// The repository's real case set is itself a fixture the acceptance test runs,
-// so it must load, validate, and meet the required size and category mix.
+// The real case set must load and meet the required size and category mix.
 func TestRepositoryCasesAreValid(t *testing.T) {
 	dir := filepath.Join("..", "..", "..", "evals", "cases")
 	if _, err := os.Stat(dir); err != nil {

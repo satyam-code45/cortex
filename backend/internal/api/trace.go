@@ -13,18 +13,9 @@ import (
 	"cortex/internal/store"
 )
 
-// handleGetRunTrace returns everything one run did.
-//
-// GET /api/runs/{id}/trace → 200 {query, status, totals, timeline, tool_calls,
-// evidence, citations}
-//
-// This is the observability endpoint and the backend half of
-// the live trace panel: it answers "why did the agent say that?" with the
-// transcript, the tool arguments and latencies, the evidence, and the mapping
-// from each [n] marker in the answer to the source behind it.
-//
-// The assembly lives in internal/agent (agent.AssembleTrace) because the event
-// payload shapes are defined there; this handler only loads rows.
+// handleGetRunTrace returns everything one run did (GET /api/runs/{id}/trace):
+// transcript, tool calls, evidence and citation mapping. Assembly lives in
+// agent.AssembleTrace.
 func (s *Server) handleGetRunTrace(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	ctx := r.Context()
@@ -43,8 +34,7 @@ func (s *Server) handleGetRunTrace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Ownership is part of the lookup, exactly as in handleGetRun: the run id is
-	// caller-supplied, and a trace exposes far more than the answer does.
+	// Ownership is part of the lookup: run ids are caller-supplied.
 	run, err := q.GetAgentRunForUser(ctx, store.GetAgentRunForUserParams{
 		ID:     runID,
 		UserID: user.ID,
@@ -59,9 +49,7 @@ func (s *Server) handleGetRunTrace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Four reads rather than one join: they return different cardinalities, and
-	// a single query would multiply the transcript by the evidence count. The
-	// ownership check above has already gated all of them.
+	// Separate reads, not a join: a join would multiply events by evidence rows.
 	events, err := q.ListRunEventsByRun(ctx, runID)
 	if err != nil {
 		logger.Error("trace: failed to load run events", "run_id", runID, "error", err)

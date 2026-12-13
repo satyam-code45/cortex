@@ -1,7 +1,6 @@
 package main
 
-// The Jira half of the seeder: projects, issues, and the history replayed onto
-// them. Split out of main.go when Notion and Gmail joined it.
+// Jira seeding: projects, issues, and their replayed history.
 
 import (
 	"context"
@@ -20,8 +19,7 @@ import (
 
 const seedTimeout = 30 * time.Minute
 
-// person is one of the synthetic employees. Only the name is load-bearing: it is
-// what appears in issue descriptions, comment attributions, and owner labels.
+// person is a synthetic employee; only the name is used.
 type person struct {
 	Name string `json:"name"`
 	Role string `json:"role"`
@@ -65,9 +63,7 @@ type commentFixture struct {
 
 // mutations counts the API calls this fixture will make, for the dry run.
 func (f issueFixture) mutations() int {
-	// 1 create + one per comment + one per due-date change + two per transition
-	// (the available transitions have to be read before each move, because their
-	// ids are per-project and depend on the current status).
+	// Two per transition: available transitions must be read before each move.
 	return 1 + len(f.Comments) + len(f.DueChanges) + 2*len(f.Transitions)
 }
 func runJira(logger *slog.Logger, confirm bool, fixturesDir, only string, limit int) error {
@@ -115,14 +111,9 @@ func runJira(logger *slog.Logger, confirm bool, fixturesDir, only string, limit 
 		BaseURL:  cfg.JiraBaseURL,
 		Email:    cfg.JiraEmail,
 		APIToken: cfg.JiraAPIToken,
-		// The seeder creates the demo projects, so it cannot be confined to
-		// them: it runs before they exist. It is an operator CLI, not something
-		// a signed-in user can reach.
+		// Operator CLI that creates the projects, so it can't be scoped to them.
 		AllowUnscoped: true,
-		// Bulk writes are exactly the workload Jira throttles hardest, and it
-		// answers a throttled one with a Retry-After of 30-60s. The agent-path
-		// default of 8s would clamp that and burn the whole retry budget inside
-		// the window Jira asked us to wait; the seed has the time to honour it.
+		// Jira throttles bulk writes with Retry-After of 30-60s; honour it.
 		MaxRetryDelay: 90 * time.Second,
 		Logger:        logger,
 	})
@@ -158,28 +149,22 @@ type seeder struct {
 	logger        *slog.Logger
 	leadAccountID string
 
-	// existing maps a summary to the key of an issue already in Jira. It is the
-	// idempotency check: one search per project up front rather than a lookup
-	// per issue, because JQL `summary ~ "..."` is a fuzzy text match and would
-	// be both 99 extra requests and wrong.
+	// existing maps summary to issue key, for idempotency. One search per project,
+	// since JQL `summary ~` is fuzzy and per-issue lookups would be wrong.
 	existing map[string]string
 
 	created int
 	skipped int
 	failed  int
 
-	// partialKey is set by seedIssue as soon as the issue exists, so a failure
-	// during history replay can name what was left behind.
+	// partialKey is set once the issue exists so a replay failure can name it.
 	partialKey string
 	// partial collects the keys of issues that exist with incomplete history.
 	partial []string
 }
 
-// ensureProjects creates any project that does not exist yet.
-//
-// A project that is already there is left completely alone. That matters beyond
-// idempotency: the site has a pre-existing project (KAN) that is not ours, and
-// nothing here may touch it.
+// ensureProjects creates missing projects and never touches existing ones
+// (the site has a pre-existing KAN project that isn't ours).
 func (s *seeder) ensureProjects(ctx context.Context, projects []project) error {
 	for _, p := range projects {
 		found, err := s.client.GetProject(ctx, p.Key)
@@ -199,9 +184,7 @@ func (s *seeder) ensureProjects(ctx context.Context, projects []project) error {
 		if err != nil {
 			return err
 		}
-		// The name comes from the fixture, not from `created`: POST
-		// /rest/api/3/project echoes back only self/id/key, so reading it off the
-		// response logs an empty name for a project that was created correctly.
+		// The create response has no name, so log the fixture's.
 		s.logger.Info("project created", "key", created.Key, "name", p.Name)
 	}
 	return nil
@@ -223,12 +206,8 @@ func (s *seeder) loadExisting(ctx context.Context, projects []project) error {
 	return nil
 }
 
-// seedIssues creates each missing issue and replays its history.
-//
-// A failure on one issue is logged and the seed continues. Aborting the whole
-// run because issue 58 of 99 hit a transient Jira error would waste the 57
-// before it — and since the seed is idempotent, the fix is simply to run it
-// again.
+// seedIssues creates each missing issue and replays its history. Per-issue
+// failures are logged and skipped; the seed is idempotent.
 func (s *seeder) seedIssues(ctx context.Context, fixtures []issueFixture) error {
 	for i, f := range fixtures {
 		if ctx.Err() != nil {
@@ -241,13 +220,8 @@ func (s *seeder) seedIssues(ctx context.Context, fixtures []issueFixture) error 
 		}
 		if err := s.seedIssue(ctx, f); err != nil {
 			s.failed++
-			// A partial failure needs the issue key in the log, because it is NOT
-			// self-healing. If CreateIssue succeeded and a later comment or
-			// transition failed, the issue now exists with incomplete history — and
-			// the next run's existence check will skip it, so re-running silently
-			// reports success over a ticket that is missing the very blocker
-			// discussion the evals assert. Naming the key is what lets an operator
-			// delete it and re-run.
+			// Partial issues are not self-healing: a re-run skips them. Log the key
+			// so an operator can delete it and re-run.
 			s.logger.Error("failed to seed issue",
 				"project", f.Project, "summary", f.Summary,
 				"partial_key", s.partialKey, "error", err)
@@ -265,8 +239,7 @@ func (s *seeder) seedIssues(ctx context.Context, fixtures []issueFixture) error 
 	s.logger.Info("seed complete",
 		"created", s.created, "skipped", s.skipped, "failed", s.failed)
 	if len(s.partial) > 0 {
-		// Deliberately explicit rather than "just re-run": these issues exist, so
-		// a re-run skips them and looks clean while the data stays incomplete.
+		// A re-run skips these and looks clean, so say so explicitly.
 		s.logger.Error("issues exist with INCOMPLETE history and will be skipped on a re-run; "+
 			"delete them in Jira, then re-run to rebuild them",
 			"keys", strings.Join(s.partial, ", "))
@@ -294,23 +267,19 @@ func (s *seeder) seedIssue(ctx context.Context, f issueFixture) error {
 	if err != nil {
 		return err
 	}
-	// From here on the issue exists, so any later failure leaves it partial.
+	// The issue exists now; later failures leave it partial.
 	s.partialKey = key
 
-	// Comments before the field changes, so the discussion reads as the reason
-	// the dates moved rather than as an afterthought.
+	// Comments first, so they read as the reason the dates moved.
 	for _, comment := range f.Comments {
-		// Every comment is posted by the single account the API token owns, so
-		// the intended author is named in the body. That prefix is what the
-		// agent actually reads to attribute a statement to a person.
+		// One API account posts everything, so the author is named in the body.
 		body := fmt.Sprintf("%s: %s", comment.Author, comment.Body)
 		if err := s.client.AddComment(ctx, key, body); err != nil {
 			return fmt.Errorf("comment on %s: %w", key, err)
 		}
 	}
 
-	// One PUT per recorded change: each is a changelog row, and those rows are
-	// the only evidence that a deadline ever moved.
+	// One PUT per change so each lands as a changelog row.
 	for _, due := range f.DueChanges {
 		if err := s.client.SetDueDate(ctx, key, due); err != nil {
 			return fmt.Errorf("due date change on %s: %w", key, err)
@@ -331,11 +300,8 @@ func (s *seeder) seedIssue(ctx context.Context, f issueFixture) error {
 	return nil
 }
 
-// ownerLabels adds the intended owner as a label alongside the fixture's own.
-//
-// The free site has exactly one real user, so `assignee` cannot carry the owner.
-// Recording it as a label makes it filterable in JQL, and the description names
-// the person in prose — which is what the agent reads.
+// ownerLabels adds the owner as a label, since the free site has one real user
+// and `assignee` can't carry it.
 func ownerLabels(f issueFixture) []string {
 	labels := make([]string, 0, len(f.Labels)+1)
 	labels = append(labels, f.Labels...)
@@ -377,8 +343,6 @@ func reportPlan(logger *slog.Logger, projects []project, fixtures []issueFixture
 	fmt.Println("A real run skips any issue whose exact summary already exists, so re-running is safe.")
 	fmt.Println("To apply:  make seed        (which passes --confirm)")
 
-	// A handful of concrete examples: a plan that only shows totals does not let
-	// you check that the history is actually going to be replayed.
 	fmt.Println()
 	fmt.Println("Sample of the history that will be replayed:")
 	shown := 0

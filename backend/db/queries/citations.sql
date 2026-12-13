@@ -4,9 +4,6 @@ VALUES ($1, $2, $3, $4)
 RETURNING *;
 
 -- name: ListCitationsByRun :many
--- Joined with evidence because a citation is only meaningful alongside what it
--- points at: the trace endpoint renders the marker, the claim, and the source's
--- title and URL together.
 SELECT c.id,
        c.marker,
        c.claim_text,
@@ -22,8 +19,5 @@ SELECT c.id,
 FROM citations c
          JOIN evidence e ON e.id = c.evidence_id
 WHERE c.agent_run_id = $1
--- Ordered by the marker's number, not by evidence.seq: the markers are what a
--- reader follows through the answer ([1], [2], [3]), while evidence.seq is
--- discovery order and does not match. A plain text sort would put [10] before
--- [2], hence the cast.
+-- Numeric marker order ([2] before [10]), not evidence.seq discovery order.
 ORDER BY nullif(regexp_replace(c.marker, '\D', '', 'g'), '')::int NULLS LAST, c.marker;

@@ -13,12 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// The conversation endpoints.
-//
-// GET /api/conversations lists the dev user's conversations newest-updated
-// first; GET /api/conversations/{id}/messages returns the thread in order with
-// each message's agent_run_id (null for user messages and pre-migration rows);
-// unknown and foreign conversations 404 identically.
+// Conversation endpoints: list newest-updated first, thread in order with
+// agent_run_id, and unknown or foreign ids 404 identically.
 
 // conversationBody mirrors one row of the GET /api/conversations response.
 type conversationBody struct {
@@ -50,8 +46,7 @@ func seedUserID(t *testing.T, pool *pgxpool.Pool, email string) uuid.UUID {
 	return id
 }
 
-// seedConversationAt inserts a conversation with a controlled updated_at, so
-// ordering assertions do not depend on insert timing.
+// seedConversationAt inserts a conversation with a controlled updated_at.
 func seedConversationAt(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, title string, updatedAt time.Time) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -63,8 +58,7 @@ func seedConversationAt(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, titl
 	return id
 }
 
-// seedMessageAt inserts one message with a controlled created_at and an
-// optional run link.
+// seedMessageAt inserts one message with a controlled created_at and optional run link.
 func seedMessageAt(t *testing.T, pool *pgxpool.Pool, conversationID uuid.UUID, role, content string, agentRunID *uuid.UUID, createdAt time.Time) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -77,8 +71,7 @@ func seedMessageAt(t *testing.T, pool *pgxpool.Pool, conversationID uuid.UUID, r
 	return id
 }
 
-// seedAgentRun inserts a completed run in the conversation, for messages to
-// link to.
+// seedAgentRun inserts a completed run in the conversation.
 func seedAgentRun(t *testing.T, pool *pgxpool.Pool, conversationID uuid.UUID) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -99,9 +92,7 @@ func getPath(t *testing.T, h http.Handler, path string) *httptest.ResponseRecord
 	return rec
 }
 
-// The list is the dev user's conversations only, newest updated_at first —
-// updated_at, not created_at, so the conversation touched by the latest
-// message sorts to the top.
+// Only the caller's conversations, ordered by updated_at desc.
 func TestListConversationsOrdersByUpdatedAtDesc(t *testing.T) {
 	pool := testPool(t)
 	userID := seedUserID(t, pool, devUserEmail)
@@ -145,8 +136,7 @@ func TestListConversationsOrdersByUpdatedAtDesc(t *testing.T) {
 	}
 }
 
-// No conversations is an empty JSON array, never null: the frontend iterates
-// the body directly.
+// No conversations is [], never null.
 func TestListConversationsEmptyIsAnArray(t *testing.T) {
 	pool := testPool(t)
 	h := newChatRouter(pool, &stubEnqueuer{})
@@ -160,10 +150,7 @@ func TestListConversationsEmptyIsAnArray(t *testing.T) {
 	}
 }
 
-// The thread comes back in chronological order, and each assistant message
-// carries the agent_run_id that produced it (A2) — that link is how a
-// re-opened conversation resolves its citation chips. User messages and
-// pre-migration assistant rows carry null.
+// Messages are chronological; assistant messages carry agent_run_id, others null.
 func TestListConversationMessagesCarriesAgentRunID(t *testing.T) {
 	pool := testPool(t)
 	userID := seedUserID(t, pool, devUserEmail)
@@ -213,8 +200,7 @@ func TestListConversationMessagesCarriesAgentRunID(t *testing.T) {
 	}
 }
 
-// Unknown and foreign conversations are the same 404 — the endpoint must not
-// confirm which ids exist for other users. A malformed id is a 400.
+// Unknown and foreign conversations are the same 404; a malformed id is 400.
 func TestListConversationMessagesRejectsBadUnknownAndForeign(t *testing.T) {
 	pool := testPool(t)
 
@@ -248,9 +234,8 @@ func TestListConversationMessagesRejectsBadUnknownAndForeign(t *testing.T) {
 	}
 }
 
-// A question still being worked on must be findable from the list, so a page
-// that reopens the conversation can reattach to it instead of showing a
-// question with no answer. Finished runs, and runs abandoned long ago, are not.
+// The list reports a run still in progress so a reopened page can reattach.
+// Finished and long-abandoned runs are not reported.
 func TestListConversationsReportsTheRunStillInProgress(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

@@ -8,12 +8,8 @@ import (
 	"cortex/internal/llm"
 )
 
-// estimateTokens, the pure function the context guard is built on.
-//
-// It is deliberately an estimator with no provider: the guard's trigger has to
-// be deterministic and testable. It must count everything that is re-sent to
-// the model on every iteration — the system prompt, each message's content,
-// and tool-call names and arguments.
+// estimateTokens must count everything re-sent each iteration: system prompt,
+// message content, and tool-call names and arguments.
 func TestEstimateTokens(t *testing.T) {
 	tests := []struct {
 		name     string

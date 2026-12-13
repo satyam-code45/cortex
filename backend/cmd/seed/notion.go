@@ -1,11 +1,6 @@
 package main
 
-// The Notion half of the seeder.
-//
-// Notion pages carry what Jira deliberately does not: the vendor's name, the
-// contacts, the plan the dates were promised against, and the retro that says
-// the delay notice arrived by email. Without these pages the multi-hop chain
-// has no middle.
+// Notion seeding: the pages carrying what Jira omits (vendor name, plan, retro).
 
 import (
 	"context"
@@ -22,8 +17,7 @@ import (
 	"cortex/internal/tools/notion"
 )
 
-// notionSeedTimeout bounds the Notion seed. Each page is one create plus a
-// handful of throttled appends, so this is generous.
+// notionSeedTimeout bounds the Notion seed.
 const notionSeedTimeout = 10 * time.Minute
 
 // notionFile is the shape of notion.json.
@@ -32,8 +26,7 @@ type notionFile struct {
 	Pages []notionPageSpec `json:"pages"`
 }
 
-// notionPageSpec is one page to create, its body written in the markdown
-// subset internal/tools/notion understands.
+// notionPageSpec is one page, its body in the markdown subset internal/tools/notion parses.
 type notionPageSpec struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
@@ -114,20 +107,15 @@ func runNotion(logger *slog.Logger, confirm bool, fixturesDir string, replace bo
 
 	logger.Info("notion seed complete", "created", created, "updated", updated, "skipped", skipped)
 	if skipped > 0 && !replace {
-		// Said explicitly because it is the case that looks clean and is not:
-		// a fixture edited after the first seed is silently not applied.
+		// Edited fixtures are not applied to existing pages without --replace.
 		logger.Info("pages that already existed were left unchanged; " +
 			"re-run with --replace to rewrite them from the fixtures")
 	}
 	return nil
 }
 
-// resolveParentPage decides which page the fixtures are created under.
-//
-// Configuration wins. Falling back to discovery is what makes the very first
-// run work with nothing but a token: a fresh integration can see exactly the
-// pages it has been shared with, and in the intended setup that is one page.
-// Guessing between several would be worse than refusing.
+// resolveParentPage picks the parent page: config first, else the single page
+// the integration is shared with. Several candidates is an error.
 func resolveParentPage(ctx context.Context, client *notion.Client, configured string) (string, error) {
 	if strings.TrimSpace(configured) != "" {
 		return configured, nil
@@ -142,9 +130,7 @@ func resolveParentPage(ctx context.Context, client *notion.Client, configured st
 			"open the page you want the fixtures under, use Share to add the integration, then re-run")
 	}
 
-	// Children of an already-shared page are not candidates: after the first
-	// seed the integration can see the fixtures it created, and those must not
-	// become parents for the next run.
+	// Skip our own seeded children, which become visible after the first run.
 	roots := notion.RootSharedPages(shared)
 	if len(roots) == 1 {
 		return roots[0].ID, nil

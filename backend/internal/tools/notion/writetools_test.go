@@ -12,18 +12,6 @@ import (
 	"cortex/internal/tools/notion"
 )
 
-// The Notion write tools.
-//
-// Two tools, neither of which changes anything when called. They read the target
-// page — which doubles as the access check, because for an integration token a
-// missing page almost always means the page was never shared with it — and hand
-// back the finished markdown as a proposal.
-//
-// Notion is also the source with no capability endpoint: nothing reports whether
-// the integration may insert content, so the refusal can only surface at
-// execution. That makes the error mapping part of the feature, not cosmetics: a
-// 403 restricted_resource has to come back naming the checkbox to tick.
-
 // notionWriteRoutes is the read surface the write tools use at proposal time.
 func notionWriteRoutes() map[string]*route {
 	return map[string]*route{
@@ -153,8 +141,7 @@ func TestNotionWriteToolsProposeWithoutChangingAnything(t *testing.T) {
 	}
 }
 
-// Validation happens at proposal time, as a correctable argument
-// error, so a malformed request never reaches a person to approve.
+// Malformed requests fail at proposal time, before anyone approves them.
 func TestNotionWriteToolsRefuseAnInvalidRequest(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -208,9 +195,7 @@ func TestNotionWriteToolsRefuseAnInvalidRequest(t *testing.T) {
 	}
 }
 
-// A page the integration cannot see is a dead end at proposal time, not after
-// an approval: for an integration token a 404 almost always means the page was
-// never shared with it.
+// An unshared page (404) fails at proposal time, not after approval.
 func TestAppendRefusesAPageTheIntegrationCannotRead(t *testing.T) {
 	f := newFakeNotion(t, map[string]*route{
 		pathPage: bodyRoute(http.StatusNotFound, `{"object":"error","status":404,`+
@@ -230,8 +215,7 @@ func TestAppendRefusesAPageTheIntegrationCannotRead(t *testing.T) {
 // the executors
 // ---------------------------------------------------------------------------
 
-// The executor performs the approved payload — here an edited body —
-// and reports what landed so the resumed run can say it precisely.
+// The executor writes the approved (edited) payload and reports what landed.
 func TestNotionWritersPerformTheApprovedPayload(t *testing.T) {
 	t.Run("append", func(t *testing.T) {
 		f := newFakeNotion(t, map[string]*route{
@@ -288,9 +272,7 @@ func TestNotionWritersPerformTheApprovedPayload(t *testing.T) {
 	})
 }
 
-// Notion's 403 restricted_resource is mapped to an instruction naming
-// the capability to grant. It is the one source whose permission problem can
-// only surface at execution, so the message is the whole recourse.
+// A 403 restricted_resource must name the capability to grant.
 func TestARestrictedResourceRefusalNamesTheMissingCapability(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -330,9 +312,7 @@ func TestARestrictedResourceRefusalNamesTheMissingCapability(t *testing.T) {
 	}
 }
 
-// Every Notion write tool has an executor, and appending is the only way the
-// agent path can change a page: replacing content would destroy text somebody
-// else wrote, which no approval dialog makes safe.
+// Every write tool has an executor, and none can replace page content.
 func TestNotionWriteToolsAndWritersMatch(t *testing.T) {
 	f := newFakeNotion(t, nil)
 	client := f.client()

@@ -18,42 +18,20 @@ import (
 	"cortex/internal/store"
 )
 
-// The SSE stream: GET /api/runs/{id}/events.
-//
-// The worker is already writing every step of a run to run_events; this handler
-// replays that table to the browser as it grows. Polling the table — rather
-// than LISTEN/NOTIFY or an in-process channel — is a deliberate trade: the
-// events are durable rows either way, a 400ms poll is invisible next to
-// multi-second LLM calls, and the handler works identically for a run executing
-// on another process's worker.
-//
-// Variables rather than constants so tests can shorten them; the timings
-// themselves are not configuration anyone tunes in production.
+// SSE stream for GET /api/runs/{id}/events. Polls run_events instead of
+// LISTEN/NOTIFY: rows are durable anyway, 400ms is invisible next to LLM calls,
+// and it works for runs on another process's worker. Vars so tests can shorten them.
 var (
-	// ssePollInterval is how often the handler checks for new events.
 	ssePollInterval = 400 * time.Millisecond
-	// sseHeartbeatInterval is how often a comment line keeps the connection
-	// from looking idle to proxies and to EventSource's reconnect logic.
+	// Heartbeat keeps proxies and EventSource from treating the stream as idle.
 	sseHeartbeatInterval = 15 * time.Second
-	// sseMaxStreamAge caps a stream that never reaches a terminal event — an
-	// abandoned run must not hold a connection and a poll loop forever.
+	// sseMaxStreamAge caps a stream that never reaches a terminal event.
 	sseMaxStreamAge = 5 * time.Minute
 )
 
-// handleRunEvents streams a run's events as Server-Sent Events.
-//
-// GET /api/runs/{id}/events → text/event-stream of
-//
-//	id: <seq>
-//	event: <type>
-//	data: <payload JSON>
-//
-// The id field carries the run_events seq, which is what makes reconnects
-// cheap: EventSource re-sends the last id it saw as the Last-Event-ID header,
-// and the stream resumes from seq > that instead of replaying the transcript.
-//
-// The stream closes after run_finished or run_failed — the transcript is
-// complete then and the browser switches to GET /api/runs/{id}/trace.
+// handleRunEvents streams a run's events as SSE. The id field is the run_events
+// seq, so a reconnect's Last-Event-ID resumes from there. Closes after
+// run_finished or run_failed.
 func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 
@@ -63,9 +41,7 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Ownership before any SSE headers, exactly as in handleGetRun: the stream
-	// exposes the full transcript, so an unknown or foreign run must 404 as a
-	// plain JSON error while that is still possible.
+	// Ownership before SSE headers, so a foreign run still gets a JSON 404.
 	q := store.New(s.deps.DB)
 	user, ok := auth.UserFrom(r.Context())
 	if !ok {
@@ -88,8 +64,7 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		// Streaming needs per-event flushes; without them every event would sit
-		// in the buffer until the run ended, which is polling with extra steps.
+		// Without per-event flushes nothing would arrive until the run ended.
 		logger.Error("events: response writer does not support flushing")
 		writeError(w, logger, http.StatusInternalServerError, "streaming unsupported")
 		return
@@ -97,30 +72,13 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 
 	lastSeq := lastEventID(r)
 
-	// A run that is already terminal can gain no more events: the terminal
-	// event and the status commit in one transaction, and StartAgentRun refuses
-	// to restart a terminal run. So this stream drains what exists and closes —
-	// without this, a reconnect that had already seen the terminal event
-	// (lastSeq past it) would idle against a finished run until the 5-min cap.
-	// awaiting_approval counts as settled for streaming purposes, even though the
-	// run is very much not finished. Nothing further will be written to this run
-	// until a person decides, and that can take hours — far longer than
-	// sseMaxStreamAge, and much longer than a connection and a poll loop should
-	// be held open for. So a paused run drains and closes, and the browser keeps
-	// the approval cards on screen and opens a fresh stream once it posts a
-	// decision.
-	//
-	// That reopened stream replays the run from the beginning: Last-Event-ID is
-	// sent by EventSource only on its own automatic reconnect, and a new
-	// EventSource cannot set a header. Harmless — the client already dedupes by
-	// seq, because an automatic reconnect can replay too — and it means a
-	// browser that was closed while a run was paused gets the whole transcript
-	// back when it returns.
+	// A terminal run gains no more events, so drain and close. awaiting_approval is
+	// treated the same: a decision can take hours, and the client reopens a stream
+	// after posting one (replaying from seq 0, which it dedupes).
 	runSettled := run.Status == "completed" || run.Status == "failed" ||
 		run.Status == agent.RunStatusAwaitingApproval
 	if run.Status == agent.RunStatusAwaitingApproval {
-		// Except while an approved action is executing: a delegation streams
-		// its progress for minutes, and that is worth holding a stream for.
+		// Unless an approved action is executing: its outcome is still to come.
 		busy, err := actionsInFlight(r.Context(), q, runID)
 		if err != nil {
 			logger.Error("events: failed to count in-flight actions", "run_id", runID, "error", err)
@@ -133,13 +91,12 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
-	// Tells nginx-style proxies not to buffer the stream; harmless elsewhere.
+	// Stop nginx-style proxies from buffering.
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	// The cap is on the stream, not the run: hitting it closes this connection,
-	// and a client that still cares reconnects with Last-Event-ID.
+	// Caps the stream, not the run; clients reconnect with Last-Event-ID.
 	ctx, cancel := context.WithTimeout(r.Context(), sseMaxStreamAge)
 	defer cancel()
 
@@ -154,9 +111,7 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 			Seq:        lastSeq,
 		})
 		if err != nil {
-			// The status line is long gone, so an error can only end the
-			// stream; the client's reconnect will surface a real HTTP error if
-			// the problem persists.
+			// Headers already sent, so an error can only end the stream.
 			if ctx.Err() == nil {
 				logger.Error("events: failed to list run events", "run_id", runID, "error", err)
 			}
@@ -173,8 +128,7 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if event.Type == agent.EventRunPaused {
-				// A pause ends the stream unless something approved is still
-				// running — then its progress and outcome follow the pause.
+				// A pause ends the stream unless an approved action is still running.
 				busy, err := actionsInFlight(ctx, q, runID)
 				if err != nil || !busy {
 					flusher.Flush()
@@ -194,7 +148,7 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-poll.C:
 		case <-heartbeat.C:
-			// A comment line: ignored by EventSource, but traffic on the wire.
+			// Comment line: ignored by EventSource, but keeps traffic on the wire.
 			if _, err := fmt.Fprint(w, ": hb\n\n"); err != nil {
 				return
 			}
@@ -203,16 +157,13 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// actionsInFlight reports whether the run has an approved action that has not
-// settled yet.
 func actionsInFlight(ctx context.Context, q store.Querier, runID uuid.UUID) (bool, error) {
 	n, err := q.CountInFlightActionsByRun(ctx, runID)
 	return n > 0, err
 }
 
-// lastEventID reads the seq the client saw last, from the Last-Event-ID header
-// EventSource sends on reconnect. Zero — start from the beginning — for a first
-// connect or an unparseable value.
+// lastEventID reads the Last-Event-ID header EventSource sends on reconnect;
+// 0 if absent or invalid.
 func lastEventID(r *http.Request) int32 {
 	raw := strings.TrimSpace(r.Header.Get("Last-Event-ID"))
 	if raw == "" {
@@ -225,12 +176,8 @@ func lastEventID(r *http.Request) int32 {
 	return int32(seq)
 }
 
-// writeSSEEvent renders one run_events row in the SSE wire format.
-//
-// Each data line is prefixed separately: the payload is jsonb and jsonb never
-// contains a raw newline, but the wire format must stay correct even if that
-// assumption breaks, because a stray newline inside a data field desynchronizes
-// every event after it.
+// writeSSEEvent renders one run_events row in SSE wire format. Each line is
+// prefixed separately so a stray newline can't desync the stream.
 func writeSSEEvent(w http.ResponseWriter, event store.RunEvent) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "id: %d\n", event.Seq)

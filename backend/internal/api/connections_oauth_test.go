@@ -16,10 +16,8 @@ import (
 	"cortex/internal/keys"
 )
 
-// One-click "Connect Notion" and "Connect Jira", against a fake Notion and a
-// fake Atlassian on one test server. The flows must refuse a forged state
-// before any token exchange, store only what was proven to work, and never put
-// a token in a response.
+// One-click Notion and Jira connect against fakes: forged state is refused before
+// token exchange, and tokens never appear in responses.
 
 const (
 	oauthNotionAccess    = "ntn_fake-oauth-access-token"
@@ -144,8 +142,7 @@ func newOAuthConnectRouter(t *testing.T, db api.DB, f *fakeOAuthProviders, confi
 	return api.NewRouter(withTestAuth(deps))
 }
 
-// startOAuthConnect drives the connect leg and returns the consent URL and the
-// state cookie.
+// startOAuthConnect drives the connect leg and returns the consent URL and state cookie.
 func startOAuthConnect(t *testing.T, h http.Handler, source string) (*url.URL, *http.Cookie) {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -183,8 +180,7 @@ func finishOAuthConnect(t *testing.T, h http.Handler, source, query string, cook
 	return rec
 }
 
-// storedCredentials decrypts the one stored connection for source into creds
-// and returns its identity JSON.
+// storedCredentials decrypts the stored connection into creds and returns its identity JSON.
 func storedCredentials(t *testing.T, pool api.DB, source string, creds any) string {
 	t.Helper()
 	var ciphertext []byte
@@ -262,8 +258,7 @@ func TestJiraOneClickConnectStoresSiteAndRefreshToken(t *testing.T) {
 	if creds != want {
 		t.Errorf("stored jira credentials = %+v, want %+v", creds, want)
 	}
-	// The site only: the Atlassian app is declared as storing no personal
-	// data, so neither the account's name nor its email may be kept.
+	// The Atlassian app declares no personal data, so only the site is kept.
 	if !strings.Contains(identity, oauthJiraSite) || strings.Contains(identity, "Asha Rao") || strings.Contains(identity, "asha@") {
 		t.Errorf("identity = %s, want the site and no name or email", identity)
 	}

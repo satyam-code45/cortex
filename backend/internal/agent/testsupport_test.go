@@ -22,26 +22,14 @@ import (
 	"cortex/internal/tools"
 )
 
-// Test support for the agent loop.
-//
-// The scripted fake Provider is the key test asset: every loop
-// behaviour worth asserting (an answer, a tool call, the iteration cap, a bad
-// argument, a failing tool, an oversized result) is a property of what the model
-// returns, so the model is the thing that has to be scriptable. Everything here
-// is hand-written — the locked stack carries no test dependencies.
-//
-// The orchestrator writes its whole transcript through store.Querier, so these
-// tests need a real Postgres and skip when TEST_DATABASE_URL is unset, exactly
-// like the API package's integration tests.
+// Test support for the agent loop. The scripted fake Provider drives every loop
+// behaviour; the transcript goes through store.Querier, so tests need Postgres
+// and skip when TEST_DATABASE_URL is unset.
 
-// ---------------------------------------------------------------------------
-// scripted provider
-// ---------------------------------------------------------------------------
+// --- scripted provider ---
 
-// callKind distinguishes the three provider entry points the loop uses:
-// GenerateWithTools for a reasoning turn, Generate for the utility-model
-// summary and for the forced final answer, and GenerateStructured for the
-// citation pass.
+// callKind names the provider entry point: GenerateWithTools (reasoning turn),
+// Generate (summary, forced final answer) or GenerateStructured (citation pass).
 type callKind int
 
 const (
@@ -68,8 +56,7 @@ func (k callKind) String() string {
 type providerStep struct {
 	// kind, when not anyCall, asserts which provider method the loop reached.
 	kind callKind
-	// assert runs extra checks on the request that triggered this step. The
-	// summarization tests use it to assert that call's shape from inside the fake.
+	// assert runs extra checks on the request that triggered this step.
 	assert func(t *testing.T, call recordedCall)
 
 	text         string
@@ -90,8 +77,7 @@ type recordedCall struct {
 	schema *llm.Schema
 }
 
-// fakeProvider replays a queued sequence of responses and records every request
-// it was asked to answer.
+// fakeProvider replays queued responses and records every request.
 type fakeProvider struct {
 	t *testing.T
 
@@ -141,11 +127,8 @@ func (p *fakeProvider) Embed(_ context.Context, _ []string) ([][]float32, error)
 	return nil, errors.New("fakeProvider: Embed is not scripted")
 }
 
-// respond hands back the next scripted step.
-//
-// An exhausted script is a test failure rather than a silent zero response: it
-// means the loop made a call the test did not predict, which is precisely the
-// kind of drift these tests exist to catch.
+// respond hands back the next scripted step. An exhausted script fails the test:
+// the loop made a call the test did not predict.
 func (p *fakeProvider) respond(call recordedCall) (llm.Response, error) {
 	p.mu.Lock()
 	index := p.next
@@ -158,19 +141,12 @@ func (p *fakeProvider) respond(call recordedCall) (llm.Response, error) {
 	}
 	p.mu.Unlock()
 
-	// The loop asks a model to re-read its own draft answer against the question
-	// before accepting it, so every scripted run that ends in an answer takes one
-	// more call than its script has steps for. A script that runs out at exactly
-	// that call is satisfied here by repeating the draft — which is the real
-	// "nothing was missing" path — so a test about dedupe or truncation does not
-	// have to carry a step about answer-checking. A script that runs out anywhere
-	// else is still the drift these tests exist to catch.
+	// Every answered run takes one extra completeness-check call. If the script runs
+	// out exactly there, echo the draft (the real "nothing missing" path) so
+	// unrelated tests need not script it.
 	if exhausted {
-		// The citation pass runs after every answered run, and its shape
-		// is the same for every test that is not about citations: echo the draft
-		// back with nothing cited. Scripting it into thirty unrelated tests would
-		// be noise, so the default is supplied here and a citation test overrides
-		// it with an explicit step.
+		// The citation pass defaults to echoing the draft with nothing cited;
+		// citation tests override it with an explicit step.
 		if call.schema != nil {
 			return llm.Response{Text: uncitedResponse(call)}, nil
 		}
@@ -198,23 +174,19 @@ func (p *fakeProvider) respond(call recordedCall) (llm.Response, error) {
 	}, nil
 }
 
-// completenessCheckMarker is a distinctive phrase from the injected
-// completeness-check instruction (see completenessCheckInstruction in prompt.go).
+// completenessCheckMarker is a phrase from completenessCheckInstruction in prompt.go.
 const completenessCheckMarker = "Before that answer is accepted"
 
-// answerUnderReview reports whether this call is the completeness check, and if
-// so returns the draft answer it is reviewing — the assistant turn immediately
-// before the injected instruction.
+// answerUnderReview reports whether this call is the completeness check and, if
+// so, returns the draft (the assistant turn just before the instruction).
 func answerUnderReview(call recordedCall) (string, bool) {
 	n := len(call.messages)
 	if n < 2 {
 		return "", false
 	}
 	last := call.messages[n-1]
-	// Matched by content, not by identity: this file is an external test package
-	// and cannot see the unexported instruction. The marker must stay in sync with
-	// completenessCheckInstruction in prompt.go — if it drifts, these tests fail
-	// loudly with "unscripted call" rather than quietly passing.
+	// Matched by content because this external test package cannot see the
+	// instruction. If it drifts from prompt.go, tests fail with "unscripted call".
 	if last.Role != llm.RoleUser || !strings.Contains(last.Content, completenessCheckMarker) {
 		return "", false
 	}
@@ -225,8 +197,7 @@ func answerUnderReview(call recordedCall) (string, bool) {
 	return draft.Content, true
 }
 
-// uncitedResponse builds the citation pass's "nothing to cite" reply: the draft
-// answer, unchanged, with an empty citation list.
+// uncitedResponse is the citation pass's "nothing to cite" reply.
 func uncitedResponse(call recordedCall) string {
 	draft := ""
 	for i := len(call.messages) - 1; i >= 0; i-- {
@@ -287,13 +258,10 @@ func cloneMessages(in []llm.Message) []llm.Message {
 	return out
 }
 
-// ---------------------------------------------------------------------------
-// scripted tool
-// ---------------------------------------------------------------------------
+// --- scripted tool ---
 
-// fakeTool is a Tool whose behaviour the test dictates. It counts executions,
-// which is how dedupe (executed once for two identical calls) and the retry
-// policy (executed twice for one transient failure) are observed.
+// fakeTool is a Tool whose behaviour the test dictates. Its execution count
+// is how dedupe and retry are observed.
 type fakeTool struct {
 	name        string
 	description string
@@ -358,24 +326,20 @@ func newRegistry(t *testing.T, list ...tools.Tool) *tools.Registry {
 	return r
 }
 
-// ---------------------------------------------------------------------------
-// database fixtures
-// ---------------------------------------------------------------------------
+// --- database fixtures ---
 
-// fixedNow pins the clock so the system prompt (which embeds today's date) is
-// stable across runs.
+// fixedNow pins the clock so the system prompt's date is stable.
 var fixedNow = time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
 
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// testDatabaseLockID namespaces the advisory lock that serializes database-backed
-// tests across packages. Any stable constant works; this one spells "cortex".
+// testDatabaseLockID namespaces the advisory lock serializing DB tests across
+// packages (spells "cortex").
 const testDatabaseLockID = int64(0x636F72746578)
 
-// testPool connects to TEST_DATABASE_URL and truncates. Integration tests SKIP
-// (never fail) when the variable is unset.
+// testPool connects to TEST_DATABASE_URL and truncates; skips when unset.
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -393,10 +357,8 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	if err := pool.Ping(ctx); err != nil {
 		t.Fatalf("ping TEST_DATABASE_URL: %v", err)
 	}
-	// `go test ./...` runs packages in parallel, and every database-backed test
-	// in this repository truncates. A session-level advisory lock serializes
-	// them across packages: without it, another package's TRUNCATE lands in the
-	// middle of this test and the failures look random.
+	// Every DB-backed package truncates and `go test ./...` runs packages in
+	// parallel, so a session advisory lock serializes them.
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire test database connection: %v", err)
@@ -418,8 +380,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// assertNotDevDatabase refuses to run against the development database, which
-// testPool would truncate.
+// assertNotDevDatabase refuses to truncate the development database.
 func assertNotDevDatabase(t *testing.T, dsn string) {
 	t.Helper()
 	name, err := databaseName(dsn)
@@ -436,14 +397,11 @@ func assertNotDevDatabase(t *testing.T, dsn string) {
 	}
 }
 
-// databaseName extracts the database name from a DSN without ever echoing the
-// DSN (it carries the password).
+// databaseName extracts the database name without echoing the DSN (it has the password).
 func databaseName(dsn string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		// Deliberately not %w: url.Parse returns *url.Error, whose Error()
-		// formats the raw URL — password included — and the caller t.Fatalf's
-		// this into captured test output.
+		// Not %w: *url.Error formats the raw URL, password included, into test output.
 		return "", errors.New("invalid DSN")
 	}
 	name := strings.TrimPrefix(u.Path, "/")
@@ -467,11 +425,9 @@ type seededRun struct {
 	query          string
 }
 
-// seedRun inserts a user, a conversation, the prior turns, the user's question
-// and a pending agent_run — the exact state POST /api/chat commits.
-//
-// Written as raw SQL rather than through sqlc so the fixture does not depend on
-// the same generated code the orchestrator is being tested on.
+// seedRun inserts a user, conversation, prior turns, question and pending
+// agent_run, as POST /api/chat does. Raw SQL so the fixture does not share
+// generated code with the code under test.
 func seedRun(t *testing.T, pool *pgxpool.Pool, query string, history ...historyMessage) seededRun {
 	t.Helper()
 	ctx := context.Background()
@@ -548,7 +504,7 @@ func loadEvents(t *testing.T, pool *pgxpool.Pool, runID uuid.UUID) []store.RunEv
 	return events
 }
 
-// eventTypes lists the event types in order, which is the SSE streaming contract.
+// eventTypes lists the event types in order (the SSE streaming contract).
 func eventTypes(events []store.RunEvent) []string {
 	out := make([]string, 0, len(events))
 	for _, e := range events {
@@ -557,9 +513,8 @@ func eventTypes(events []store.RunEvent) []string {
 	return out
 }
 
-// decodePayload decodes one event payload into a generic map so assertions read
-// the stored JSON, not a Go struct the production code could have changed in
-// lockstep with the test.
+// decodePayload decodes a payload into a generic map so assertions read the
+// stored JSON, not a Go struct that could change with the code.
 func decodePayload(t *testing.T, event store.RunEvent) map[string]any {
 	t.Helper()
 	var payload map[string]any

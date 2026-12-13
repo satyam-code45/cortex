@@ -146,12 +146,8 @@ type SwapUserConnectionCredentialsParams struct {
 	OldCiphertext []byte    `json:"old_ciphertext"`
 }
 
-// Replaces a credential only if it is still the one the caller read: a
-// compare-and-swap on the ciphertext. Used when a provider rotates a refresh
-// token mid-run. Zero rows means the connection was replaced, disconnected or
-// already rotated by another run in the meantime, and the caller's copy must
-// not overwrite it. Status, identity and updated_at are deliberately left
-// alone: nothing the user would see has changed.
+// Compare-and-swap on the ciphertext for refresh-token rotation. Zero rows means
+// someone else changed it first; don't overwrite.
 func (q *Queries) SwapUserConnectionCredentials(ctx context.Context, arg SwapUserConnectionCredentialsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, swapUserConnectionCredentials,
 		arg.NewCiphertext,
@@ -184,8 +180,7 @@ type UpsertUserConnectionParams struct {
 	Identity              []byte    `json:"identity"`
 }
 
-// One connection per (user, source): reconnecting replaces the credential and
-// clears any error state in the same write.
+// Reconnecting replaces the credential and clears any error state.
 func (q *Queries) UpsertUserConnection(ctx context.Context, arg UpsertUserConnectionParams) (UserConnection, error) {
 	row := q.db.QueryRow(ctx, upsertUserConnection,
 		arg.UserID,

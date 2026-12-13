@@ -14,16 +14,8 @@ import (
 	"cortex/internal/llm"
 )
 
-// The run executes on its OWNER's key.
-//
-// ProviderForUser is how the worker builds each run's completion provider from
-// the owner's stored key. These tests assert the ownership cut from outside:
-// the resolver is asked for exactly the run's owner, the provider it returns
-// makes every completion call, and the server-wide provider — the server's own
-// key — is never touched by a user's run, not even as a fallback when the
-// user's key is unusable.
+// A run executes on its owner's key; the server provider is never used, even as a fallback.
 
-// newBYOKOrchestrator builds an orchestrator with a per-user provider resolver.
 func newBYOKOrchestrator(
 	t *testing.T,
 	pool *pgxpool.Pool,
@@ -51,9 +43,7 @@ func TestRunUsesTheOwnersProviderNotTheServers(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
 
-	// The server provider is scripted with nothing: any call it receives is
-	// flagged as an unscripted-call failure — the exact regression this test
-	// exists to catch (a user run billing the server's key).
+	// The server provider is unscripted: any call to it fails the test.
 	serverProvider := newFakeProvider(t)
 	ownerProvider := newFakeProvider(t,
 		providerStep{kind: toolsCall, text: "answered on the owner's key"},
@@ -89,10 +79,7 @@ func TestRunUsesTheOwnersProviderNotTheServers(t *testing.T) {
 	}
 }
 
-// A run whose key is gone for good (deleted between enqueue and execution, or
-// the encryption secret rotated — the resolver marks these
-// agent.ErrLLMKeyUnavailable) fails with the settings pointer — it must never
-// fall back to the server's provider.
+// A permanently unusable key fails the run with the settings pointer, never falling back to the server key.
 func TestRunWithoutAUsableKeyFailsAndNeverBorrowsTheServers(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
@@ -123,9 +110,7 @@ func TestRunWithoutAUsableKeyFailsAndNeverBorrowsTheServers(t *testing.T) {
 	}
 }
 
-// A transient resolver failure (a database blip while loading the key) is a
-// job error, not a run failure: River retries it, and the user must NOT see
-// "add your API key" over a connection hiccup while holding a valid key.
+// A transient resolver failure is a job error for River to retry, not a run failure.
 func TestRunWithATransientKeyLoadErrorIsRetriedNotFailed(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
@@ -144,7 +129,6 @@ func TestRunWithATransientKeyLoadErrorIsRetriedNotFailed(t *testing.T) {
 			return ownerProvider, nil
 		})
 
-	// First attempt: the transient error surfaces as a job error for River.
 	if err := o.Run(context.Background(), seeded.runID); err == nil {
 		t.Fatal("Run returned nil for a transient key-load failure, want an error so River retries")
 	}
@@ -153,8 +137,7 @@ func TestRunWithATransientKeyLoadErrorIsRetriedNotFailed(t *testing.T) {
 		t.Fatalf("run was permanently failed on a transient error (error %v)", run.errText)
 	}
 
-	// The retry (StartAgentRun reclaims a 'running' row) succeeds on the
-	// owner's key.
+	// The retry reclaims the 'running' row and succeeds on the owner's key.
 	if err := o.Run(context.Background(), seeded.runID); err != nil {
 		t.Fatalf("Run retry: %v", err)
 	}
@@ -167,8 +150,7 @@ func TestRunWithATransientKeyLoadErrorIsRetriedNotFailed(t *testing.T) {
 	}
 }
 
-// With no resolver configured (cmd/eval, the server-initiated path), every run
-// uses the orchestrator-wide provider — the server key funds server work only.
+// With no resolver (cmd/eval, server-initiated runs), the orchestrator-wide provider is used.
 func TestRunWithoutResolverUsesTheServerProvider(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "eval question")

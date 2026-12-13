@@ -3,9 +3,7 @@ SELECT * FROM documents
 WHERE source = $1 AND external_id = $2;
 
 -- name: UpsertDocument :one
--- Called only for documents whose content_hash actually changed (the indexer
--- short-circuits before this on an unchanged hash), so the update branch always
--- has work to do.
+-- Only called when content_hash changed; the indexer skips unchanged docs.
 INSERT INTO documents (source, external_id, title, url, content, metadata,
                        content_hash, source_timestamp)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -20,9 +18,7 @@ ON CONFLICT (source, external_id) DO UPDATE
 RETURNING *;
 
 -- name: ListDocuments :many
--- The Sources view listing. Both filters are optional (NULL disables them);
--- ILIKE over title/content is deliberate — 121 docs need no FTS index, and the
--- snippet windowing happens in Go where it can be rune-safe.
+-- NULL disables a filter. ILIKE is enough at this corpus size; snippets are cut in Go.
 SELECT id, source, external_id, title, url, content, source_timestamp, updated_at
 FROM documents
 WHERE (sqlc.narg('source')::text IS NULL OR source = sqlc.narg('source')::text)
@@ -33,8 +29,7 @@ ORDER BY source_timestamp DESC NULLS LAST, id
 LIMIT sqlc.arg('limit_') OFFSET sqlc.arg('offset_');
 
 -- name: CountDocumentsFiltered :many
--- Per-source tab counts under the same filters as ListDocuments, so the tabs
--- and the list never disagree.
+-- Same filters as ListDocuments so tab counts match the list.
 SELECT source, count(*) AS count
 FROM documents
 WHERE (sqlc.narg('source')::text IS NULL OR source = sqlc.narg('source')::text)
@@ -44,8 +39,7 @@ WHERE (sqlc.narg('source')::text IS NULL OR source = sqlc.narg('source')::text)
 GROUP BY source;
 
 -- name: SourceLastIndexed :many
--- Last content change per source (updated_at only moves when content_hash
--- changes) — distinct from "last refreshed", which comes from River job rows.
+-- Last content change per source; "last refreshed" comes from River jobs instead.
 SELECT source, max(updated_at)::timestamptz AS last_indexed
 FROM documents
 GROUP BY source;
@@ -57,7 +51,5 @@ SELECT * FROM documents WHERE id = $1;
 SELECT count(*) FROM documents WHERE source = $1;
 
 -- name: CountDocuments :one
--- Used to tell "the index is empty" apart from "this query matched nothing",
--- which are different answers for the agent: the first means stop searching the
--- knowledge base, the second means rephrase.
+-- Lets the agent tell an empty index from a query that matched nothing.
 SELECT count(*) FROM documents;

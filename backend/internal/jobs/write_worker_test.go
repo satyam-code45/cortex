@@ -14,17 +14,9 @@ import (
 	"cortex/internal/store"
 )
 
-// The execution job: the only code in the system that can cause a side effect
-// in somebody else's Jira, Notion or mailbox.
-//
-// Everything here is about the number of deliveries. The queue retries jobs —
-// that is what makes it reliable — so the same job body runs more than once by
-// design, and the property that has to hold is that the second run sends
-// nothing. The claim is a compare-and-set that happens BEFORE the upstream
-// call, so a retry finds nothing to claim.
+// The execution job. River retries by design, so the property under test is
+// that a second run delivers nothing.
 
-// Running the execution job twice delivers once. The second attempt finds the
-// row already settled and returns without touching the upstream system.
 func TestExecutingAnApprovedWriteTwiceDeliversOnce(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -70,8 +62,6 @@ func TestExecutingAnApprovedWriteTwiceDeliversOnce(t *testing.T) {
 		t.Errorf("result = %v, want what the upstream system returned", result)
 	}
 
-	// The run's timeline records the write once too — a second event would say
-	// two things happened.
 	types := runEventTypes(t, pool, fixture.runID)
 	executed := 0
 	for _, eventType := range types {
@@ -84,9 +74,8 @@ func TestExecutingAnApprovedWriteTwiceDeliversOnce(t *testing.T) {
 	}
 }
 
-// A worker killed mid-attempt leaves the row 'executing'. The retry must not
-// send again: whether the first attempt reached the upstream system is
-// genuinely unknown, and a second delivery is worse than an honest failure.
+// A worker killed mid-attempt leaves the row 'executing'; the retry must not
+// send again.
 func TestARetryAfterACrashMidExecutionDoesNotDeliverAgain(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -165,8 +154,7 @@ func TestTheEditedPayloadIsWhatExecutes(t *testing.T) {
 		t.Error("the proposed body was delivered; the human's edit was ignored")
 	}
 
-	// The proposal survives beside the approved version: the audit answer to
-	// "did a person change this before it went out?" depends on having both.
+	// Both versions are kept for the audit trail.
 	var proposedStored, finalStored []byte
 	if err := pool.QueryRow(ctx,
 		`SELECT proposed_payload, final_payload FROM agent_actions WHERE id = $1`,
@@ -181,8 +169,6 @@ func TestTheEditedPayloadIsWhatExecutes(t *testing.T) {
 	}
 }
 
-// A write nobody approved is never carried out, however the job is triggered.
-// There is no path from a pending proposal to a delivery.
 func TestAPendingProposalIsNeverExecuted(t *testing.T) {
 	pool := testPool(t)
 	fixture := seedProposedAction(t, pool, "gmail.send", sendPayload)
@@ -190,8 +176,6 @@ func TestAPendingProposalIsNeverExecuted(t *testing.T) {
 	writer := &countingWriter{action: "gmail.send"}
 	worker := newWriteWorker(t, pool, writer)
 
-	// Every attempt number, including a retry: none of them may claim a row
-	// that no person has approved.
 	for attempt := 1; attempt <= 3; attempt++ {
 		if err := executeWrite(t, worker, fixture.actionID, attempt); err != nil {
 			t.Fatalf("execution job on a pending proposal (attempt %d): %v", attempt, err)
@@ -235,8 +219,6 @@ func TestARejectedProposalIsNeverExecuted(t *testing.T) {
 	}
 }
 
-// An upstream refusal is recorded on the row and reported, not retried into a
-// second delivery attempt.
 func TestAnUpstreamFailureIsRecordedRatherThanRetried(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -286,8 +268,7 @@ func TestAnUpstreamFailureIsRecordedRatherThanRetried(t *testing.T) {
 	}
 }
 
-// Switching writes off after an approval revokes it: the executor is simply not
-// there, and the action fails with a reason rather than going out.
+// Disabling writes after approval makes the action fail instead of executing.
 func TestAnApprovalWhoseCapabilityWasRemovedFails(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -304,8 +285,7 @@ func TestAnApprovalWhoseCapabilityWasRemovedFails(t *testing.T) {
 		t.Fatalf("approve: %v", err)
 	}
 
-	// An empty registry is what a user who switched their Gmail writes off
-	// between approving and execution produces.
+	// Empty registry: the user disabled writes after approving.
 	worker := newWriteWorker(t, pool)
 	if err := executeWrite(t, worker, fixture.actionID, 1); err != nil {
 		t.Fatalf("execution job: %v", err)

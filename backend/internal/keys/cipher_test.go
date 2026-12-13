@@ -8,11 +8,7 @@ import (
 	"cortex/internal/keys"
 )
 
-// Encryption at rest for stored keys.
-//
-// The stored blob must never be the plaintext key, must round-trip back to it
-// under the same secret, and must be useless under any other secret: rotation
-// means re-adding keys, not silently decrypting garbage.
+// Stored blobs must not be the plaintext, must round-trip, and must fail under another secret.
 
 const (
 	testSecretHex  = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
@@ -43,12 +39,8 @@ func TestCipherRoundTripsWithoutStoringPlaintext(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Encrypt: %v", err)
 			}
-			// The ciphertext is what lands in user_llm_keys.key_ciphertext; a
-			// database dump must not contain the key. Contains is only a sound
-			// assertion for plaintexts long enough that a chance match in
-			// effectively-random bytes is negligible — for a 1-byte key, any
-			// correct cipher's output "contains" it ~10% of the time (28
-			// non-nonce bytes × 1/256), which made this test flaky as written.
+			// Contains is only meaningful for longer keys: a 1-byte key appears in random
+			// bytes about 10% of the time.
 			if len(tt.key) >= 8 && bytes.Contains(blob, []byte(tt.key)) {
 				t.Errorf("ciphertext contains the plaintext key")
 			}
@@ -67,9 +59,7 @@ func TestCipherRoundTripsWithoutStoringPlaintext(t *testing.T) {
 	}
 }
 
-// Two encryptions of the same key must not produce the same blob — a repeated
-// nonce under GCM breaks the whole scheme, and identical blobs would also let
-// a database reader spot two users sharing one key.
+// Repeated nonces break GCM, and identical blobs would reveal shared keys.
 func TestCipherUsesAFreshNoncePerCall(t *testing.T) {
 	t.Parallel()
 
@@ -90,8 +80,7 @@ func TestCipherUsesAFreshNoncePerCall(t *testing.T) {
 	}
 }
 
-// A rotated secret must fail loudly (the stored key is unusable and must be
-// re-added), never return wrong plaintext.
+// A rotated secret fails loudly instead of returning wrong plaintext.
 func TestCipherRejectsForeignAndCorruptBlobs(t *testing.T) {
 	t.Parallel()
 
@@ -124,8 +113,7 @@ func TestCipherRejectsForeignAndCorruptBlobs(t *testing.T) {
 	}
 }
 
-// LLM_KEY_ENCRYPTION_SECRET's format (exactly 64 hex chars = 32 bytes) is
-// enforced here as well as in config.Load, so the package is safe on its own.
+// The secret format (64 hex chars) is enforced here as well as in config.Load.
 func TestNewCipherRejectsMalformedSecrets(t *testing.T) {
 	t.Parallel()
 

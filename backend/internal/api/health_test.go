@@ -51,8 +51,7 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
-// NewRouter must tolerate a nil logger; it falls back to the
-// default slog logger rather than panicking on the first request.
+// NewRouter falls back to the default logger when given nil.
 func TestNewRouterWithNilLogger(t *testing.T) {
 	h := api.NewRouter(withTestAuth(api.Deps{DB: &stubDB{}, Enqueuer: &stubEnqueuer{}, Model: testModel}))
 

@@ -1,15 +1,7 @@
 // Command rivermigrate applies River's own database schema.
 //
-// River's tables live outside goose on purpose. Its DDL contains a
-// CREATE TYPE ... AS ENUM, CREATE OR REPLACE FUNCTION bodies quoted with $$,
-// triggers, UNLOGGED tables, and /* TEMPLATE: schema */ placeholders that River
-// resolves at apply time. Vendoring that into db/migrations/ would mean
-// hand-wrapping every function body in -- +goose StatementBegin, feeding all of
-// it to sqlc (whose schema: points at that directory), and freezing a copy that
-// drifts from the River version in go.mod the first time it is upgraded.
-//
-// So goose owns application schema and River owns River's. Upgrading River then
-// means bumping go.mod and re-running this — which is what `make migrate` does.
+// River's schema stays outside goose so it tracks the River version in go.mod
+// and stays out of sqlc's input.
 package main
 
 import (

@@ -14,15 +14,11 @@ import (
 // ErrNoKey is returned when a user has no stored LLM key.
 var ErrNoKey = errors.New("keys: no llm key on file")
 
-// ErrUnusableKey is returned when a stored key exists but cannot be decrypted
-// (the encryption secret rotated, or the blob is corrupt). Like ErrNoKey it
-// does not heal on retry — the user must re-add their key — which is what
-// separates both from a transient database failure.
+// ErrUnusableKey is returned when a stored key cannot be decrypted (rotated
+// secret or corrupt blob). The user must re-add the key.
 var ErrUnusableKey = errors.New("keys: stored llm key is unusable")
 
-// Service is the one path to the user_llm_keys table. Everything above it
-// handles either ciphertext or short-lived plaintext; nothing else touches
-// the cipher.
+// Service is the only path to the user_llm_keys table and the cipher.
 type Service struct {
 	db     store.DBTX
 	cipher *Cipher
@@ -56,8 +52,7 @@ func (s *Service) Save(ctx context.Context, userID uuid.UUID, provider, apiKey s
 	return last4, nil
 }
 
-// Get decrypts a user's stored key. The plaintext exists only in the caller's
-// memory for the duration of one request or run: decrypt → use → discard.
+// Get decrypts a user's stored key. Keep the plaintext only for one request or run.
 func (s *Service) Get(ctx context.Context, userID uuid.UUID) (provider, apiKey string, err error) {
 	row, err := store.New(s.db).GetUserLLMKey(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -73,8 +68,8 @@ func (s *Service) Get(ctx context.Context, userID uuid.UUID) (provider, apiKey s
 	return row.Provider, apiKey, nil
 }
 
-// Info reports what the API may show about a stored key: provider and last4,
-// never the key. ErrNoKey when none is stored.
+// Info returns the provider and last4 of a stored key, never the key itself.
+// ErrNoKey when none is stored.
 func (s *Service) Info(ctx context.Context, userID uuid.UUID) (provider, last4 string, err error) {
 	row, err := store.New(s.db).GetUserLLMKey(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {

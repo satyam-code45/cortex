@@ -17,14 +17,8 @@ import (
 	"cortex/internal/api"
 )
 
-// The approval endpoints — the human half of the write gate.
-//
-// These are the only routes through which a write can ever be authorized, so
-// the properties under test are the ones an auditor would ask about: a decision
-// can only be made by the row's owner, only once, only while the proposal is
-// still decidable, and approving enqueues execution rather than performing it.
-// Rows are read back with raw SQL so the assertions do not run through the same
-// generated queries the handlers write with.
+// Approval endpoints: only the owner decides, only once, only while decidable,
+// and approving enqueues execution rather than performing it.
 
 // seededAction is a pending proposal belonging to the bearer-authenticated user.
 type seededAction struct {
@@ -36,9 +30,7 @@ type seededAction struct {
 const proposedEmail = `{"from":"me@example.com","to":["ines@example.com"],` +
 	`"subject":"Sandbox notice","body":"We received it."}`
 
-// insertActionUser creates (or reuses) a user by email and returns its id. The
-// bearer middleware upserts on the same email, so seeding devUserEmail here is
-// what makes the seeded action belong to the caller.
+// insertActionUser creates or reuses a user by email and returns its id.
 func insertActionUser(t *testing.T, pool *pgxpool.Pool, email string) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -51,9 +43,7 @@ func insertActionUser(t *testing.T, pool *pgxpool.Pool, email string) uuid.UUID 
 	return id
 }
 
-// seedPendingAction inserts a paused run with one pending action on it.
-//
-// age backdates proposed_at, which is how a proposal past its TTL is staged.
+// seedPendingAction inserts a paused run with one pending action. age backdates proposed_at.
 func seedPendingAction(t *testing.T, pool *pgxpool.Pool, email, action, payload string, age time.Duration) seededAction {
 	t.Helper()
 	ctx := context.Background()
@@ -167,13 +157,9 @@ func decodeAction(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	return out
 }
 
-// ---------------------------------------------------------------------------
-// approving
-// ---------------------------------------------------------------------------
+// --- approving ---
 
-// Approving records the decision and queues exactly one
-// execution — the endpoint never performs the write itself, which is what makes
-// exactly-once achievable at all.
+// Approving records the decision and queues exactly one execution.
 func TestApprovingAProposalQueuesExactlyOneExecution(t *testing.T) {
 	pool := testPool(t)
 	h, enq := newActionsRouter(t, pool, time.Hour)
@@ -188,8 +174,7 @@ func TestApprovingAProposalQueuesExactlyOneExecution(t *testing.T) {
 	if row.status != "approved" {
 		t.Errorf("status = %q, want approved", row.status)
 	}
-	// The payload that will execute defaults to the proposal, so an unedited
-	// approval does not depend on the client echoing it back.
+	// An unedited approval executes the proposal as-is.
 	if !jsonEqual(t, row.finalPayload, row.proposedPayload) {
 		t.Errorf("final_payload = %s, want the proposal %s", row.finalPayload, row.proposedPayload)
 	}
@@ -203,8 +188,7 @@ func TestApprovingAProposalQueuesExactlyOneExecution(t *testing.T) {
 	if queued := enq.queuedWrites(); len(queued) != 1 || queued[0] != seeded.actionID {
 		t.Errorf("queued writes = %v, want exactly [%s]", queued, seeded.actionID)
 	}
-	// Approval alone must not resume the run: the answer has to report what
-	// actually happened, which is only known once the write job has run.
+	// Approval alone must not resume the run; the write job's outcome comes first.
 	if resumed := enq.queuedResumes(); len(resumed) != 0 {
 		t.Errorf("queued resumes = %v, want none until the write has executed", resumed)
 	}
@@ -222,8 +206,7 @@ func TestApprovingAProposalQueuesExactlyOneExecution(t *testing.T) {
 	}
 }
 
-// The edited payload is what gets stored for execution, and the
-// proposal is kept beside it so the audit trail shows both.
+// The edited payload is stored for execution, with the proposal kept beside it.
 func TestApprovingWithAnEditedPayloadStoresTheEditedOne(t *testing.T) {
 	pool := testPool(t)
 	h, enq := newActionsRouter(t, pool, time.Hour)
@@ -254,9 +237,7 @@ func TestApprovingWithAnEditedPayloadStoresTheEditedOne(t *testing.T) {
 	}
 }
 
-// A payload that is valid JSON but not an object is refused before anything is
-// recorded: every write payload is an object, and storing a bare value would
-// only fail to decode after a person had already approved it.
+// A non-object JSON payload is refused before anything is recorded.
 func TestApproveRejectsAPayloadThatIsNotAnObject(t *testing.T) {
 	pool := testPool(t)
 	h, enq := newActionsRouter(t, pool, time.Hour)
@@ -276,17 +257,13 @@ func TestApproveRejectsAPayloadThatIsNotAnObject(t *testing.T) {
 	}
 }
 
-// Two concurrent approvals resolve to one winner — one 200, one 409,
-// and exactly one execution queued. The guard is the conditional UPDATE, so the
-// database decides the race rather than the handler.
+// Concurrent approvals: one 200, one 409, one execution queued.
 func TestConcurrentApprovalsOverHTTPResolveToOneWinner(t *testing.T) {
 	pool := testPool(t)
 	h, enq := newActionsRouter(t, pool, time.Hour)
 	seeded := seedPendingAction(t, pool, devUserEmail, "gmail.send", proposedEmail, 0)
 
-	// One session, minted before the goroutines start: both requests are the
-	// same person clicking twice, and creating the session inside the race would
-	// be testing the session insert rather than the approval.
+	// One session minted up front: the same person clicking twice.
 	cookie, _ := createSessionForEmail(t, pool, devUserEmail)
 
 	const attempts = 2
@@ -329,8 +306,7 @@ func TestConcurrentApprovalsOverHTTPResolveToOneWinner(t *testing.T) {
 	}
 }
 
-// A decided proposal cannot be decided again, in either direction. Approving
-// after a rejection would execute a write a person declined.
+// A decided proposal cannot be decided again, in either direction.
 func TestADecidedProposalCannotBeDecidedAgain(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -378,9 +354,7 @@ func TestADecidedProposalCannotBeDecidedAgain(t *testing.T) {
 	}
 }
 
-// A proposal past its TTL cannot be approved. The refusal is what
-// stops a stale proposal executing, and the reason is spelled out — "already
-// decided" and "expired yesterday" are different situations.
+// A proposal past its TTL cannot be approved, and the reason says so.
 func TestApprovingAProposalPastItsTTLIsRefused(t *testing.T) {
 	pool := testPool(t)
 	h, enq := newActionsRouter(t, pool, time.Hour)
@@ -401,10 +375,7 @@ func TestApprovingAProposalPastItsTTLIsRefused(t *testing.T) {
 	}
 }
 
-// The approve endpoint must refuse — and mark expired — any pending row
-// already past its TTL. The marking is the half that makes the refusal
-// permanent: a row left pending is a row the next sweep, or a clock skew, could
-// still find decidable.
+// Approving an expired pending row marks it expired so it stays undecidable.
 func TestApprovingAnExpiredProposalMarksItExpired(t *testing.T) {
 	pool := testPool(t)
 	h, _ := newActionsRouter(t, pool, time.Hour)
@@ -418,12 +389,9 @@ func TestApprovingAnExpiredProposalMarksItExpired(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// rejecting
-// ---------------------------------------------------------------------------
+// --- rejecting ---
 
-// A rejection needs a reason, because the reason is the only thing
-// the agent has to work with when it resumes.
+// A rejection needs a reason: it is all the agent has when it resumes.
 func TestRejectingRequiresAReason(t *testing.T) {
 	tests := []struct {
 		name string
@@ -453,8 +421,7 @@ func TestRejectingRequiresAReason(t *testing.T) {
 	}
 }
 
-// A rejection is terminal for the action, never
-// executed, and resumes the run so the agent can answer without it.
+// A rejection is terminal and resumes the run.
 func TestRejectingRecordsTheReasonAndResumesTheRun(t *testing.T) {
 	pool := testPool(t)
 	h, enq := newActionsRouter(t, pool, time.Hour)
@@ -488,8 +455,7 @@ func TestRejectingRecordsTheReasonAndResumesTheRun(t *testing.T) {
 	}
 }
 
-// A run may propose several writes and waits for all of them, so
-// deciding one of two must not resume the run.
+// Rejecting one of two proposals must not resume the run.
 func TestRejectingOneOfTwoProposalsDoesNotResumeTheRun(t *testing.T) {
 	pool := testPool(t)
 	h, enq := newActionsRouter(t, pool, time.Hour)
@@ -514,13 +480,9 @@ func TestRejectingOneOfTwoProposalsDoesNotResumeTheRun(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// ownership
-// ---------------------------------------------------------------------------
+// --- ownership ---
 
-// An action row is permission to send mail from somebody's account, so it must
-// be invisible and undecidable to anybody else — and indistinguishable from a
-// row that never existed.
+// Another user's action is invisible and undecidable, indistinguishable from a missing row.
 func TestAnotherUsersActionCannotBeSeenOrDecided(t *testing.T) {
 	pool := testPool(t)
 	h, enq := newActionsRouter(t, pool, time.Hour)
@@ -568,15 +530,8 @@ func TestActionIDMustBeAUUID(t *testing.T) {
 	}
 }
 
-// A write can only be decided by a person, so the static operator token is
-// refused even though it is an admin credential.
-//
-// The token is what scripts carry: it sits in shell history, in a Makefile, in
-// CI config. Admitting it here would mean a token holder could enable writes,
-// drive a proposal onto the queue and approve it with a payload of their choice,
-// recorded as the owner's own decision — with no human having read anything.
-// That is the one property the approval gate is not allowed to lose, so it is
-// checked separately from whether the caller is an admin.
+// The operator token is refused for write decisions even though it is an admin
+// credential: a script token must not be able to approve a write as the owner.
 func TestTheOperatorTokenCannotDecideAWrite(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -612,12 +567,9 @@ func TestTheOperatorTokenCannotDecideAWrite(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// the audit list
-// ---------------------------------------------------------------------------
+// --- the audit list ---
 
-// The Actions page is the audit view: every action across runs, newest first,
-// with both payloads in full, the decision and who made it.
+// The audit list returns every action newest first, with both payloads and the decision.
 func TestTheAuditListReportsEveryActionWithBothPayloads(t *testing.T) {
 	pool := testPool(t)
 	h, _ := newActionsRouter(t, pool, time.Hour)
@@ -688,8 +640,7 @@ func TestTheAuditListReportsEveryActionWithBothPayloads(t *testing.T) {
 	}
 }
 
-// A pending row past its TTL is reported as no longer actionable, so the browser
-// does not have to guess from a timestamp.
+// An expired pending row is reported as not actionable.
 func TestTheAuditListMarksAnExpiredProposalUneditable(t *testing.T) {
 	pool := testPool(t)
 	h, _ := newActionsRouter(t, pool, time.Hour)
@@ -717,8 +668,7 @@ func TestTheAuditListMarksAnExpiredProposalUneditable(t *testing.T) {
 	}
 }
 
-// The list is read-only: there is no route that mutates an action other than the
-// two decision endpoints, and an executed write cannot be undone from here.
+// The audit list is read-only.
 func TestTheAuditListOffersNoMutation(t *testing.T) {
 	pool := testPool(t)
 	h, _ := newActionsRouter(t, pool, time.Hour)
@@ -738,8 +688,7 @@ func TestTheAuditListOffersNoMutation(t *testing.T) {
 	}
 }
 
-// The decision endpoints require authentication like everything else: an
-// anonymous approve must not reach the database.
+// Decision endpoints reject anonymous requests before the database.
 func TestDecisionsRequireAuthentication(t *testing.T) {
 	pool := testPool(t)
 	h, enq := newActionsRouter(t, pool, time.Hour)
@@ -761,8 +710,7 @@ func TestDecisionsRequireAuthentication(t *testing.T) {
 	}
 }
 
-// jsonEqual compares two JSON documents structurally, so key ordering and
-// whitespace do not decide the assertion.
+// jsonEqual compares two JSON documents structurally.
 func jsonEqual(t *testing.T, a, b []byte) bool {
 	t.Helper()
 	var av, bv any

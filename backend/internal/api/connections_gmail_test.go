@@ -16,15 +16,8 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// Connect Gmail via OAuth, tested against a fake Google.
-//
-// The connect leg must ask for exactly gmail.readonly with
-// access_type=offline and prompt=consent; the callback must validate state,
-// prove the token reads its mailbox before storing anything, store the
-// refresh token encrypted, and record the mailbox address as identity. A
-// declined consent or a missing refresh token stores nothing. (The
-// refresh-failure → status=error → gmail-drops-out-of-the-registry half of
-// this behaviour lives with the RegistryBuilder tests in internal/connections.)
+// Gmail OAuth connect against a fake Google. The callback validates state, proves the
+// token reads the mailbox, then stores the refresh token encrypted.
 
 const (
 	testGmailRefreshToken = "1//fake-refresh-token-from-consent-0042"
@@ -32,20 +25,14 @@ const (
 	testMailboxAddress    = "satyam.owner@gmail.example"
 )
 
-// fakeGoogleGmail fakes the two remote surfaces the connect flow touches: the
-// token endpoint (code exchange) and the Gmail profile endpoint (mailbox
-// validation).
+// fakeGoogleGmail fakes the token endpoint and the Gmail profile endpoint.
 type fakeGoogleGmail struct {
 	server *httptest.Server
 
 	mu sync.Mutex
-	// omitRefreshToken scripts Google withholding the refresh token (a
-	// lingering prior grant).
+	// omitRefreshToken makes Google withhold the refresh token (a lingering prior grant).
 	omitRefreshToken bool
-	// grantedScope is the scope string Google reports having granted. It
-	// defaults to gmail.readonly and is scripted by the write-escalation tests,
-	// where what matters is what the user actually ticked on the consent screen
-	// rather than what was asked for.
+	// grantedScope is the scope Google reports granted; defaults to gmail.readonly.
 	grantedScope  string
 	tokenCalls    int
 	profileCalls  int
@@ -96,8 +83,7 @@ func newFakeGoogleGmail(t *testing.T) *fakeGoogleGmail {
 	return f
 }
 
-// newGmailConnectRouter wires a router whose Google and Gmail endpoints are
-// the fake's.
+// newGmailConnectRouter points Google and Gmail endpoints at the fake.
 func newGmailConnectRouter(t *testing.T, db api.DB, g *fakeGoogleGmail) http.Handler {
 	t.Helper()
 	return api.NewRouter(withTestAuth(api.Deps{
@@ -123,8 +109,7 @@ func newGmailConnectRouter(t *testing.T, db api.DB, g *fakeGoogleGmail) http.Han
 	}))
 }
 
-// startGmailConnect drives GET /api/connections/gmail/connect and returns the
-// state Google would echo back plus the connect-state cookie.
+// startGmailConnect drives the connect leg and returns the state and state cookie.
 func startGmailConnect(t *testing.T, h http.Handler) (string, *http.Cookie, *url.URL) {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -292,7 +277,7 @@ func TestGmailCallbackStoresTheRefreshTokenEncryptedWithMailboxIdentity(t *testi
 		t.Errorf("identity %q does not record the mailbox address", identityJSON)
 	}
 
-	// The overview now shows gmail connected, mode user — token still nowhere.
+	// The overview now shows gmail connected, mode user, token still nowhere.
 	getRec, overview := getConnections(t, h)
 	if overview.Mode != "user" || overview.Sources["gmail"].Status != "connected" {
 		t.Errorf("overview = mode %q gmail %q, want user/connected", overview.Mode, overview.Sources["gmail"].Status)

@@ -13,20 +13,11 @@ import (
 	"cortex/internal/tools"
 )
 
-// A three-hop investigation across Jira, Notion and Gmail.
-//
-// This is the cross-source acceptance test in miniature, with the model replaced
-// by a script. The designed chain is the point: Jira records that the refunds
-// integration is "blocked on the provider" and never names it; the Notion plan
-// names Nordwind Payments; and only the Gmail thread carries Nordwind's own
-// delay announcement, its reason, and the date the launch moved to. No single
-// source answers the question, so what is being asserted is that the loop
-// carries each observation forward into the next turn and that the final answer
-// is built out of all three.
+// A three-hop investigation across Jira, Notion and Gmail where no single
+// source answers: each hop depends on the previous observation.
 
-// hopTool builds a scripted tool that returns one source's fact plus its
-// evidence. Evidence is mandatory on every result because citations
-// are a join back onto these rows.
+// hopTool builds a scripted tool returning one source's fact plus evidence,
+// which citations join back onto.
 func hopTool(name, argument, content string, evidence tools.EvidenceItem) *fakeTool {
 	return &fakeTool{
 		name: name,
@@ -82,9 +73,7 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 		URL:        "https://mail.google.com/mail/u/0/#all/18f2a3b4c5d6e7f8",
 	})
 
-	// assertToolsOffered checks that every iteration is handed the whole
-	// inventory: all three sources are registered, and a loop that narrows
-	// the tool list after the first hop can never make the second one.
+	// Every iteration must see all three sources, or hop 2 could never happen.
 	assertToolsOffered := func(t *testing.T, call recordedCall) {
 		t.Helper()
 		offered := make([]string, 0, len(call.tools))
@@ -99,7 +88,7 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 	}
 
 	provider := newFakeProvider(t,
-		// Hop 1 — Jira. The ticket says "blocked on the provider" and stops.
+		// Hop 1, Jira: "blocked on the provider", no name.
 		providerStep{
 			kind:      toolsCall,
 			toolCalls: []llm.ToolCall{toolCall("call_jira", "jira_search_issues", `{"jql":"project = ATLAS AND status = Blocked"}`)},
@@ -113,8 +102,7 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 			inputTokens:  100,
 			outputTokens: 10,
 		},
-		// Hop 2 — Notion. Only reachable because the Jira observation is in
-		// context and named no provider.
+		// Hop 2, Notion: names the provider.
 		providerStep{
 			kind:      toolsCall,
 			toolCalls: []llm.ToolCall{toolCall("call_notion", "notion_get_page", `{"page_id":"3c34fab1-2b9b-80d6-8cfb-c64d5b8cebe0"}`)},
@@ -128,8 +116,7 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 			inputTokens:  200,
 			outputTokens: 20,
 		},
-		// Hop 3 — Gmail. The vendor's name came from Notion, so the search for
-		// its mail could not have been written before hop 2.
+		// Hop 3, Gmail: searches for the vendor named in hop 2.
 		providerStep{
 			kind:      toolsCall,
 			toolCalls: []llm.ToolCall{toolCall("call_gmail", "gmail_get_message", `{"message_id":"18f2a3b4c5d6e7f8"}`)},
@@ -143,7 +130,7 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 			inputTokens:  300,
 			outputTokens: 30,
 		},
-		// Synthesis. All three observations must still be in context.
+		// Synthesis.
 		providerStep{
 			kind: toolsCall,
 			text: finalAnswer,
@@ -173,22 +160,17 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// All three sources were actually consulted, exactly once each.
 	for _, tool := range []*fakeTool{jiraTool, notionTool, gmailTool} {
 		if n := tool.executions(); n != 1 {
 			t.Errorf("%s executions = %d, want 1", tool.name, n)
 		}
 	}
-	// Three hops, the synthesis, the completeness check that re-reads the
-	// synthesis before it is accepted, and the citation pass.
+	// Three hops, synthesis, completeness check, citation pass.
 	if provider.callCount() != 6 {
 		t.Errorf("provider calls = %d, want 6 (three hops, the synthesis, the completeness check, the citation pass)",
 			provider.callCount())
 	}
 
-	// The answer synthesizes all three observations: the ticket, the vendor
-	// name that exists only in Notion, and the cause and dates that exist only
-	// in email.
 	run := loadRun(t, pool, seeded.runID)
 	if run.status != "completed" {
 		t.Fatalf("status = %q, want completed", run.status)
@@ -209,9 +191,7 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 		}
 	}
 
-	// The transcript records three tool calls, in source order, each with its
-	// observation and its evidence — that is what the citation pass cites and
-	// what a resume replays.
+	// Three tool calls in source order, each with observation and evidence.
 	events := loadEvents(t, pool, seeded.runID)
 	want := []string{
 		agent.EventRunStarted,
@@ -225,10 +205,9 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 		agent.EventToolCallStarted,
 		agent.EventToolCallFinished,
 		agent.EventLLMCall,
-		// The completeness check is a second generation with no tool calls,
-		// between the draft answer and the accepted one.
+		// Completeness check: a tool-free generation between draft and accepted answer.
 		agent.EventLLMCall,
-		// The citation pass: a third tool-free generation, then its outcome.
+		// Citation pass.
 		agent.EventLLMCall,
 		agent.EventCitations,
 		agent.EventAnswer,
@@ -250,9 +229,6 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 		}
 	}
 
-	// Evidence covers all three sources: the acceptance criterion is a run
-	// whose events show tool calls to ≥2 of the 3 sources, and a citation can
-	// only be built from evidence that was actually recorded.
 	finished := eventsOfType(events, agent.EventToolCallFinished)
 	if len(finished) != 3 {
 		t.Fatalf("tool_call_finished events = %d, want 3", len(finished))
@@ -279,8 +255,6 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 		t.Errorf("evidence sources = %v, want one from each of jira, notion and gmail", sources)
 	}
 
-	// Token accounting sums every hop, which is what a per-run cost figure is
-	// built from.
 	if run.inputTokens == nil || *run.inputTokens != 1000 {
 		t.Errorf("input_tokens = %v, want 1000 (100+200+300+400)", run.inputTokens)
 	}
@@ -288,7 +262,6 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 		t.Errorf("output_tokens = %v, want 100 (10+20+30+40)", run.outputTokens)
 	}
 
-	// The synthesized answer joins the conversation.
 	msgs := messagesOf(t, pool, seeded.conversationID)
 	if len(msgs) != 2 {
 		t.Fatalf("messages = %d, want 2 (question + answer)", len(msgs))
@@ -298,9 +271,7 @@ func TestRunMultiHopAcrossThreeSources(t *testing.T) {
 	}
 }
 
-// A source that answers nothing must not end the investigation: the system
-// prompt's rule is "try a second source when the first only partially answers",
-// and the loop has to keep going for that to be possible.
+// A source with no answer must not end the investigation.
 func TestRunContinuesToASecondSourceAfterAnEmptyFirstOne(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "who is the payments vendor for Atlas?")

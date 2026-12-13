@@ -45,8 +45,7 @@ type GetConversationParams struct {
 	UserID uuid.UUID `json:"user_id"`
 }
 
-// Scoped by user_id on purpose: keeping the ownership predicate in the query
-// means a future handler cannot forget the Go-side check and open an IDOR.
+// Ownership predicate in the query, not left to the handler.
 func (q *Queries) GetConversation(ctx context.Context, arg GetConversationParams) (Conversation, error) {
 	row := q.db.QueryRow(ctx, getConversation, arg.ID, arg.UserID)
 	var i Conversation

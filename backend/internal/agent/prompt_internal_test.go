@@ -7,12 +7,8 @@ import (
 	"testing"
 )
 
-// A locked design decision: splitting the system prompt into fragments
-// must not change what a demo-mode run sees. The prompt is evidence (run_started
-// stores it verbatim) and the eval baselines were recorded against the
-// pre-split text, so demo mode has to be BYTE-identical to the single constant
-// it replaced. testdata/system_prompt_demo.golden is that constant, extracted
-// from the pre-split prompt.go on main.
+// Demo mode must render a prompt byte-identical to the pre-split constant
+// (testdata/system_prompt_demo.golden): run_started stores it and eval baselines depend on it.
 
 func TestDemoSystemPromptIsByteIdenticalToThePreSplitPrompt(t *testing.T) {
 	golden, err := os.ReadFile("testdata/system_prompt_demo.golden")
@@ -25,10 +21,7 @@ func TestDemoSystemPromptIsByteIdenticalToThePreSplitPrompt(t *testing.T) {
 			len(systemPrompt), len(golden), firstDivergence(systemPrompt, string(golden)))
 	}
 
-	// And buildSystemPrompt in demo mode renders exactly what the pre-split
-	// buildSystemPrompt(today, toolNames) rendered.
-	// canWrite false: the demo registry holds read tools only, so this is the
-	// prompt every demo run gets, and it must stay byte-identical.
+	// canWrite false: the demo registry holds read tools only.
 	got := buildSystemPrompt("2026-08-21", []string{"jira_search_issues", "notion_search"},
 		Sources{Mode: ModeDemo}, false)
 	want := string(golden) + "\n\nToday's date is 2026-08-21." +
@@ -39,8 +32,7 @@ func TestDemoSystemPromptIsByteIdenticalToThePreSplitPrompt(t *testing.T) {
 	}
 }
 
-// firstDivergence renders where two strings first differ, for a readable
-// failure on a 10KB prompt.
+// firstDivergence shows where two strings first differ, for readable failures.
 func firstDivergence(a, b string) string {
 	limit := min(len(a), len(b))
 	for i := range limit {
@@ -53,10 +45,8 @@ func firstDivergence(a, b string) string {
 	return "one is a prefix of the other"
 }
 
-// The user-mode source guide is assembled from the run's connected
-// sources — the agent is promised exactly the systems it has, the demo
-// knowledge base does not exist, and the multi-source hop discipline appears
-// only when there is more than one source to hop between.
+// The user-mode source guide lists only connected sources, never the demo
+// knowledge base, and adds hop discipline only with more than one source.
 func TestBuildSystemPromptUserModeCarriesOnlyConnectedSources(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -70,7 +60,7 @@ func TestBuildSystemPromptUserModeCarriesOnlyConnectedSources(t *testing.T) {
 			wantParts: []string{
 				"For this run you can see JIRA — the system this user connected",
 				"JIRA — the work itself",
-				// Single source: the honest-gap rule replaces the cross-source hops.
+				// Single source: the honest-gap rule replaces cross-source hops.
 				"say so plainly and answer the part your source does hold",
 			},
 			absentParts: []string{
@@ -106,8 +96,7 @@ func TestBuildSystemPromptUserModeCarriesOnlyConnectedSources(t *testing.T) {
 				"NOTION — the written record",
 				"GMAIL — anything that came from outside",
 			},
-			// Even with all three live sources, the knowledge base indexes the
-			// DEMO corpus and must not be promised on a user run.
+			// The knowledge base indexes the demo corpus, so never promise it on a user run.
 			absentParts: []string{"KNOWLEDGE BASE"},
 		},
 	}
@@ -131,9 +120,7 @@ func TestBuildSystemPromptUserModeCarriesOnlyConnectedSources(t *testing.T) {
 	}
 }
 
-// People only ever ask in plain words. A user run must tell the model that
-// translating them into each tool's query language is its job; the demo
-// prompt stays pinned.
+// A user run tells the model to translate plain-word questions into each tool's query language.
 func TestUserPromptMakesTranslatingPlainLanguageTheModelsJob(t *testing.T) {
 	got := buildSystemPrompt("2026-12-11", nil, Sources{Mode: ModeUser, Connected: []string{"gmail"}}, false)
 	for _, want := range []string{"PLAIN LANGUAGE", "is your job,\nnever theirs", "Never ask them for keywords"} {

@@ -11,11 +11,8 @@ import (
 	"cortex/internal/agent"
 )
 
-// ResumeRunWorker continues a run that paused for human approval.
-//
-// As thin as AgentRunWorker, and for the same reason: rebuilding a paused run's
-// transcript from run_events is the orchestrator's business, and it can be
-// tested with a scripted provider and no queue at all.
+// ResumeRunWorker continues a run that paused for human approval. Thin: the
+// orchestrator rebuilds the transcript.
 type ResumeRunWorker struct {
 	river.WorkerDefaults[ResumeRunArgs]
 

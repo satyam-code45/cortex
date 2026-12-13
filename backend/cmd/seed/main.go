@@ -1,39 +1,7 @@
 // Command seed loads the committed Vantage Labs fixtures into Jira, Notion, and
 // Gmail.
 //
-// The fixtures in seeder/fixtures/ are generated once and committed, so seeding
-// is deterministic — the same run produces the same company every time, and the
-// eval ground truth in evals/ground_truth.json stays true.
-//
-// Three targets, one safety contract. `--target jira|notion|gmail|all` selects
-// what to seed; planning is the default and `--confirm` is required to write,
-// because every target makes irreversible changes to a live account and there
-// is no undo short of deleting things by hand.
-//
-// What each target is for, and why it works the way it does:
-//
-//   - jira — projects, issues, and their history. Jira history cannot be
-//     fabricated: the REST API will not backdate `created` and will not accept
-//     injected changelog rows, so a fixture that merely *states* "the due date
-//     moved from June to August" produces an issue with an empty changelog. The
-//     only way the agent can discover that a deadline moved is for this command
-//     to actually move it, one call per recorded change.
-//
-//   - notion — the plan, roadmap, retro, and meeting-note pages. These carry the
-//     facts Jira deliberately omits, above all the name of the payments vendor.
-//
-//   - gmail — ~15 fixture emails, inserted rather than sent so each one keeps
-//     its own date. The vendor's delay notice has to sit in June, before the
-//     launch-date decision it caused; sending would stamp them all with today.
-//
-// Together they are what makes a question multi-hop: the Jira ticket says
-// "blocked on the provider", the Notion plan names Nordwind Payments, and only
-// the email says why and when.
-//
-// Re-running any target is safe. Jira skips an issue whose exact summary
-// already exists, Notion leaves a page it already created alone unless
-// --replace is given, and Gmail skips a message whose exact subject is already
-// in the mailbox.
+// Planning is the default; --confirm is required to write. Re-running is safe.
 package main
 
 import (
@@ -97,12 +65,7 @@ func run(
 		return fmt.Errorf("unknown --target %q; expected jira, notion, gmail, or all", target)
 	}
 
-	// Gmail's credentials are checked before ANY target runs. They are the one
-	// input that configuration cannot supply — cmd/gmail-auth has to have been
-	// run — and the seed order is jira → notion → gmail. Discovering the missing
-	// token last would mean ~450 irreversible Jira mutations and five Notion
-	// pages, then a hard stop; the operator fixes it and re-runs into a
-	// half-seeded account.
+	// Check Gmail credentials first: it seeds last, after irreversible Jira/Notion writes.
 	if target == targetGmail || target == targetAll {
 		if confirm {
 			if err := checkGmailCredentials(); err != nil {
@@ -129,8 +92,7 @@ func run(
 	return nil
 }
 
-// checkGmailCredentials verifies the one-time OAuth flow has been run, without
-// making a request.
+// checkGmailCredentials verifies the one-time OAuth flow has run, offline.
 func checkGmailCredentials() error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -146,9 +108,7 @@ func checkGmailCredentials() error {
 	return nil
 }
 
-// fixtureCandidates are the paths tried when --fixtures is not given. `make
-// seed` runs from backend/, but running the command from the repo root is the
-// obvious thing to try by hand.
+// fixtureCandidates are tried when --fixtures is not given (backend/ or repo root).
 var fixtureCandidates = []string{"../seeder/fixtures", "seeder/fixtures"}
 
 // resolveFixturesDir finds the fixtures directory.
@@ -168,11 +128,8 @@ func resolveFixturesDir(given string) (string, error) {
 		strings.Join(fixtureCandidates, ", "))
 }
 
-// isFixturesDir reports whether dir holds any fixture file we recognize.
-//
-// Deliberately not "holds all of them": seeding only Notion on a checkout
-// without the Jira fixtures is a legitimate thing to do, and each target
-// reports its own missing file with a path when it tries to read it.
+// isFixturesDir reports whether dir holds any known fixture file (not all:
+// targets can be seeded alone).
 func isFixturesDir(dir string) bool {
 	for _, name := range []string{"company.json", "issues.json", "notion.json", "gmail.json"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
@@ -182,8 +139,7 @@ func isFixturesDir(dir string) bool {
 	return false
 }
 
-// readJSON decodes a fixture file, rejecting unknown fields so a typo in a
-// fixture key fails loudly instead of silently seeding an issue with no history.
+// readJSON decodes a fixture file, rejecting unknown fields to catch key typos.
 func readJSON(path string, out any) error {
 	file, err := os.Open(path)
 	if err != nil {

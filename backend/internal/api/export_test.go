@@ -2,13 +2,8 @@ package api
 
 import "time"
 
-// SetSSETimingsForTest overrides the SSE loop timings and returns a restore
-// func for t.Cleanup. The timings are package-level vars precisely so tests
-// can shorten them for the SSE endpoint tests; this file is the only
-// door into them from the external api_test package, and it compiles only
-// under `go test`.
-//
-// Tests that call this must not run in parallel: the vars are shared state.
+// SetSSETimingsForTest overrides the SSE timings and returns a restore func.
+// Callers must not run in parallel.
 func SetSSETimingsForTest(poll, heartbeat, maxAge time.Duration) (restore func()) {
 	prevPoll := ssePollInterval
 	prevHeartbeat := sseHeartbeatInterval

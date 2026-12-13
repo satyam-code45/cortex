@@ -11,20 +11,8 @@ import (
 	"cortex/internal/config"
 )
 
-// The seeder's Gmail client must be UNSCOPED, and that is a correctness
-// requirement rather than a convenience.
-//
-// Its duplicate check asks "is this fixture already in the mailbox?" before
-// inserting. A client pinned to the fixture label can only see messages that
-// already carry the label, so a fixture seeded before the label existed looks
-// absent and gets inserted a second time. Whole-mailbox visibility is what
-// makes re-running `make seed` idempotent.
-//
-// Two ways this has broken, both covered below: the constructor rejected the
-// unscoped client outright because the caller never opted in (it failed the
-// moment a real seed ran), and — the quieter failure — a caller "fixing" that
-// by passing a QueryScope instead, which constructs happily and silently
-// reintroduces duplicate inserts.
+// The seeder's Gmail client must be unscoped: a label-scoped duplicate check
+// misses unlabelled fixtures and inserts them twice.
 func TestBuildGmailClientIsUnscoped(t *testing.T) {
 	dir := t.TempDir()
 
@@ -53,9 +41,7 @@ func TestBuildGmailClientIsUnscoped(t *testing.T) {
 			},
 		},
 		{
-			// The agent's scope pin must not leak into the seeder: even with
-			// GMAIL_QUERY_SCOPE set (it is required for the server to start,
-			// so it is always set in practice), the seeder stays unscoped.
+			// GMAIL_QUERY_SCOPE (the agent's pin) must not leak into the seeder.
 			name: "even when a query scope is configured",
 			cfg: &config.Config{
 				GmailCredentialsPath: credentialsPath,
@@ -85,7 +71,6 @@ func TestBuildGmailClientIsUnscoped(t *testing.T) {
 	}
 }
 
-// writeJSONFile writes v as JSON to path, failing the test on any error.
 func writeJSONFile(t *testing.T, path string, v any) {
 	t.Helper()
 	raw, err := json.Marshal(v)

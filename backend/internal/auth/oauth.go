@@ -1,12 +1,5 @@
-// Package auth holds the OAuth 2.0 / OIDC primitives Cortex hand-rolls:
-// the authorization-code flow shared by Gmail authorization (cmd/gmail-auth)
-// and Google sign-in, ID-token verification against Google's JWKS,
-// and the session-token helpers behind the API's cookie auth.
-//
-// Hand-rolled for the same reasons the Gmail flow was (it started there and
-// was extracted for sign-in): the flow is small enough to own outright, owning it
-// keeps the locked stack intact, and every path stays testable against
-// httptest — which a vendored SDK's internal transport is not.
+// Package auth holds the hand-rolled OAuth 2.0 / OIDC primitives: the auth-code
+// flow (Gmail and Google sign-in), ID-token verification and session-token helpers.
 package auth
 
 import (
@@ -26,8 +19,7 @@ import (
 	"cortex/internal/tools/httpx"
 )
 
-// Client is an OAuth client registration: the id/secret pair plus the
-// provider's two endpoints.
+// Client is an OAuth client registration and the provider's endpoints.
 type Client struct {
 	ID       string
 	Secret   string
@@ -64,12 +56,8 @@ func RandomState() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// AuthCodeParams parameterizes one consent URL.
-//
-// Extra is where a flow's provider-specific knobs go — the Gmail authorization
-// flow passes access_type=offline&prompt=consent because it needs a refresh
-// token re-issued every run; a plain sign-in passes nothing, because asking
-// for offline access it will never use only widens the consent screen.
+// AuthCodeParams parameterizes one consent URL. Extra carries provider knobs,
+// e.g. access_type=offline&prompt=consent for Gmail's refresh token.
 type AuthCodeParams struct {
 	RedirectURI string
 	State       string
@@ -104,8 +92,7 @@ type Token struct {
 	RefreshToken string
 	TokenType    string
 	Scope        string
-	// IDToken is the OIDC identity assertion (a signed JWT). Present when the
-	// flow requested the openid scope; the Gmail flow never sees one.
+	// IDToken is the OIDC ID token, present only when openid was requested.
 	IDToken string
 	Expiry  time.Time
 }
@@ -115,14 +102,11 @@ type ExchangeOptions struct {
 	// HTTPClient is optional; tests point it at an httptest server.
 	HTTPClient *http.Client
 	// RequireRefreshToken makes a response without a refresh token an error.
-	// The Gmail authorization flow requires one (it is the whole point of the
-	// flow); a plain sign-in never receives one and must not demand it.
 	RequireRefreshToken bool
 }
 
 // ErrNoRefreshToken is returned when RequireRefreshToken is set and the
-// provider omitted the refresh token. Callers wrap it with flow-specific
-// recovery instructions.
+// provider omitted the refresh token.
 var ErrNoRefreshToken = errors.New("auth: token response carried no refresh token")
 
 // ExchangeCode swaps an authorization code for a token.
@@ -179,8 +163,8 @@ type TokenResponse struct {
 	IDToken      string `json:"id_token"`
 }
 
-// PostTokenForm posts a form-encoded body to a token endpoint. Exported so the
-// gmail package's refresh path shares the exact wire behavior.
+// PostTokenForm posts a form-encoded body to a token endpoint. Shared with
+// the gmail refresh path.
 func PostTokenForm(ctx context.Context, client *httpx.Client, path string, form url.Values) (*TokenResponse, error) {
 	var response TokenResponse
 	err := client.Do(ctx, httpx.Request{
@@ -216,9 +200,8 @@ func (e *OAuthError) Error() string {
 	}
 }
 
-// Permanent reports whether retrying is pointless. An invalid_grant means the
-// refresh token has been revoked or expired, and no number of retries will
-// bring it back — only re-running the auth flow will.
+// Permanent reports whether retrying is pointless (e.g. invalid_grant:
+// revoked or expired refresh token).
 func (e *OAuthError) Permanent() bool { return httpx.PermanentStatus(e.StatusCode) }
 
 // ParseOAuthError extracts the standard OAuth error shape.
@@ -238,8 +221,7 @@ func ParseOAuthError(status int, raw []byte) error {
 	return oauthErr
 }
 
-// SplitEndpoint splits a full URL into an origin and a path, which is the
-// shape httpx.Client wants.
+// SplitEndpoint splits a URL into origin and path, the shape httpx.Client wants.
 func SplitEndpoint(endpoint string) (base, path string, err error) {
 	parsed, err := url.Parse(strings.TrimSpace(endpoint))
 	if err != nil {

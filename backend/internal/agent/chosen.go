@@ -8,18 +8,15 @@ import (
 	"cortex/internal/tools"
 )
 
-// ErrNoChosenSources marks a run whose question was limited to sources the
-// run's workspace does not have (say, only Gmail, for a user with no Gmail
-// connected). Permanent for the life of the job, like ErrNoSources.
+// ErrNoChosenSources marks a run limited to sources its workspace does not
+// have. Permanent for the job, like ErrNoSources.
 var ErrNoChosenSources = errors.New("agent: none of the chosen sources is available")
 
-// knowledgeBaseTool searches the indexed corpus across every source at once,
-// so it cannot honour a choice that leaves a source out.
+// knowledgeBaseTool spans every source, so it cannot honour a subset.
 const knowledgeBaseTool = "search_knowledge_base"
 
-// toolSource names the source a tool reaches by its prefix ("jira_search_issues"
-// is jira), or "" for a tool that belongs to no source (the Claude Code
-// delegate, the knowledge base).
+// toolSource returns the source a tool belongs to by name prefix, or "" for
+// none (the knowledge base).
 func toolSource(name string) string {
 	for _, s := range []string{"jira", "notion", "gmail"} {
 		if strings.HasPrefix(name, s+"_") {
@@ -29,13 +26,9 @@ func toolSource(name string) string {
 	return ""
 }
 
-// restrictSources limits a run to the sources chosen for its question.
-//
-// A nil choice, or one that covers every source the registry reaches, changes
-// nothing: the registry and sources come back as they are, so an unrestricted
-// demo run keeps its byte-identical prompt. Otherwise the excluded sources'
-// tools (reads and writes alike) leave the registry, and so does the knowledge
-// base, which cannot be held to a subset.
+// restrictSources limits a run to the chosen sources. A nil or all-covering
+// choice returns reg and src unchanged so the prompt stays byte-identical;
+// otherwise excluded sources' tools and the knowledge base are dropped.
 //
 // ponytail: the knowledge base is dropped whole; filtering its SQL by
 // source = ANY($sources) would keep it for restricted runs.

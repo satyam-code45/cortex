@@ -18,21 +18,7 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// The Gmail token store.
-//
-// The cached file holds a *refresh* token, which does not expire: it is a
-// long-lived credential to a real mailbox. Three things therefore have to hold,
-// and each is checked here against an httptest stand-in for Google — no test in
-// this package touches the network.
-//
-//   - The refresh exchange sends what Google requires and adopts what it
-//     returns, keeping the refresh token when Google (as it normally does) does
-//     not resend one.
-//   - Expiry is honoured: a still-valid access token is reused rather than
-//     re-bought, and one that is about to expire is renewed *before* it is
-//     handed to a request that would then fail mid-flight.
-//   - The file is 0600. Not chmod'ed to 0600 after a world-readable create —
-//     that leaves a window in which any local process can read it.
+// Token store tests, against an httptest stand-in for Google's token endpoint.
 
 // fakeOAuth is an httptest stand-in for Google's token endpoint.
 type fakeOAuth struct {
@@ -115,9 +101,7 @@ func (f *fakeOAuth) credentials() *gmail.Credentials {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // refresh-token exchange
-// ---------------------------------------------------------------------------
 
 func TestTokenSourceRefreshesExpiredToken(t *testing.T) {
 	fake := newFakeOAuth(t, oauthResponse{body: `{
@@ -165,8 +149,7 @@ func TestTokenSourceRefreshesExpiredToken(t *testing.T) {
 		}
 	}
 
-	// The refreshed token is cached in memory: a second call must not buy
-	// another one, or every tool call in a run pays a round trip.
+	// A second call must reuse the cached token.
 	if _, err := source.AccessToken(context.Background()); err != nil {
 		t.Fatalf("second AccessToken: %v", err)
 	}
@@ -175,7 +158,7 @@ func TestTokenSourceRefreshesExpiredToken(t *testing.T) {
 	}
 }
 
-// A still-valid access token must be reused rather than re-bought.
+// A still-valid access token must be reused.
 func TestTokenSourceReusesValidToken(t *testing.T) {
 	fake := newFakeOAuth(t) // no response scripted: a refresh here is a failure
 
@@ -205,10 +188,7 @@ func TestTokenSourceReusesValidToken(t *testing.T) {
 	}
 }
 
-// Expiry handling, table-driven. A token that expires in a handful of seconds
-// is treated as already expired: the request it authorizes has to travel, and
-// a token that dies in flight surfaces as an unexplained 401 in the middle of
-// an agent run.
+// A token about to expire is treated as expired, so it cannot die in flight.
 func TestTokenSourceExpiryHandling(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -265,9 +245,7 @@ func TestTokenSourceExpiryHandling(t *testing.T) {
 	}
 }
 
-// Google does not resend the refresh token on a refresh, so the stored one must
-// survive — losing it would silently turn a durable authorization into a
-// one-hour one.
+// Google omits the refresh token on refresh; the stored one must survive.
 func TestTokenSourceKeepsRefreshTokenWhenGoogleOmitsIt(t *testing.T) {
 	fake := newFakeOAuth(t, oauthResponse{body: `{
 	  "access_token":"ya29.freshly-minted","expires_in":3599,"token_type":"Bearer"
@@ -305,8 +283,7 @@ func TestTokenSourceKeepsRefreshTokenWhenGoogleOmitsIt(t *testing.T) {
 	}
 }
 
-// A rotated refresh token must be adopted, or the next refresh uses a token
-// Google has already retired.
+// A rotated refresh token must be adopted.
 func TestTokenSourceAdoptsRotatedRefreshToken(t *testing.T) {
 	fake := newFakeOAuth(t, oauthResponse{body: `{
 	  "access_token":"ya29.freshly-minted",
@@ -341,8 +318,7 @@ func TestTokenSourceAdoptsRotatedRefreshToken(t *testing.T) {
 	}
 }
 
-// A revoked refresh token is permanent: no retry brings it back, only re-running
-// the auth flow. And the failure must not echo the client secret or the token.
+// A revoked refresh token is permanent, and the error must not leak secrets.
 func TestTokenSourceRefreshFailureIsPermanentAndSecretFree(t *testing.T) {
 	fake := newFakeOAuth(t, oauthResponse{
 		status: http.StatusBadRequest,
@@ -383,8 +359,7 @@ func TestTokenSourceRefreshFailureIsPermanentAndSecretFree(t *testing.T) {
 	}
 }
 
-// A TokenSource without a refresh token is unusable, and saying so at
-// construction beats discovering it on the first tool call of a run.
+// A TokenSource without a refresh token fails at construction.
 func TestNewTokenSourceRequiresRefreshToken(t *testing.T) {
 	fake := newFakeOAuth(t)
 
@@ -407,9 +382,7 @@ func TestNewTokenSourceRequiresRefreshToken(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // the cached token file
-// ---------------------------------------------------------------------------
 
 // The cached token file must be mode 0600.
 func TestSaveTokenIsOwnerOnly(t *testing.T) {
@@ -445,8 +418,7 @@ func TestSaveTokenIsOwnerOnly(t *testing.T) {
 	}
 }
 
-// Rewriting an existing token must narrow it: os.WriteFile leaves the mode of
-// an existing file alone, so a file that was once world-readable would stay so.
+// Rewriting a world-readable token file must narrow it to 0600.
 func TestSaveTokenNarrowsAnExistingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".gmail-token.json")
 	if err := os.WriteFile(path, []byte(`{"refresh_token":"old"}`), 0o644); err != nil {
@@ -466,8 +438,7 @@ func TestSaveTokenNarrowsAnExistingFile(t *testing.T) {
 	}
 }
 
-// A missing token file must name the one-time command that creates it, rather
-// than surfacing a bare ENOENT during a run.
+// A missing token file must name the command that creates it.
 func TestLoadTokenMissingFileNamesTheAuthCommand(t *testing.T) {
 	path := filepath.Join(t.TempDir(), gmail.DefaultTokenPath)
 
@@ -483,8 +454,7 @@ func TestLoadTokenMissingFileNamesTheAuthCommand(t *testing.T) {
 	}
 }
 
-// A token file holding no refresh token is worse than none: it would authorize
-// for an hour and then fail with no way to renew.
+// A token file without a refresh token is rejected.
 func TestLoadTokenRejectsFileWithoutRefreshToken(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".gmail-token.json")
 	if err := os.WriteFile(path, []byte(`{"access_token":"ya29.only"}`), 0o600); err != nil {
@@ -496,13 +466,9 @@ func TestLoadTokenRejectsFileWithoutRefreshToken(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // the one-time authorization flow
-// ---------------------------------------------------------------------------
 
-// The consent URL carries PKCE (S256), a state value, and
-// access_type=offline — the last is what makes Google issue a refresh token at
-// all.
+// The consent URL carries PKCE (S256), state and access_type=offline.
 func TestAuthCodeURLCarriesPKCEAndOfflineAccess(t *testing.T) {
 	creds := &gmail.Credentials{
 		ClientID:     testClientID,
@@ -552,8 +518,7 @@ func TestAuthCodeURLCarriesPKCEAndOfflineAccess(t *testing.T) {
 			t.Errorf("consent URL scope = %q, want it to include %q", scope, want)
 		}
 	}
-	// The verifier is the secret half of PKCE; it is never sent to the
-	// authorization endpoint.
+	// The PKCE verifier is secret and must not appear in the URL.
 	if strings.Contains(raw, pkce.Verifier) {
 		t.Error("consent URL leaks the PKCE verifier")
 	}
@@ -604,9 +569,7 @@ func TestExchangeCodeSendsVerifierAndReturnsRefreshToken(t *testing.T) {
 	}
 }
 
-// A code exchange that yields no refresh token leaves an authorization that
-// dies in an hour; failing loudly is what sends the operator back through
-// consent instead of into a mystery 401 mid-run.
+// A code exchange that yields no refresh token must fail.
 func TestExchangeCodeRejectsMissingRefreshToken(t *testing.T) {
 	fake := newFakeOAuth(t, oauthResponse{body: `{
 	  "access_token":"ya29.only","expires_in":3599,"token_type":"Bearer"
@@ -623,9 +586,7 @@ func TestExchangeCodeRejectsMissingRefreshToken(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // credential file
-// ---------------------------------------------------------------------------
 
 func TestLoadCredentials(t *testing.T) {
 	dir := t.TempDir()
@@ -671,9 +632,7 @@ func TestDefaultTokenPath(t *testing.T) {
 	}
 }
 
-// A token file must never be readable as JSON that anyone but the owner can
-// open; this belt-and-braces check reads the bytes back to prove the refresh
-// token really is what was persisted.
+// The persisted bytes must round-trip the refresh token exactly.
 func TestSaveTokenPersistsExactly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".gmail-token.json")
 	token := &gmail.Token{
@@ -700,16 +659,10 @@ func TestSaveTokenPersistsExactly(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // the token as an environment variable
 
-// The demo mailbox's refresh token is written by an interactive flow — `make
-// gmail-auth` opens a browser — which cannot run inside a container, while the
-// hosts this deploys to may discard the filesystem on every deploy. The
-// operator pastes the same JSON into GMAIL_TOKEN_JSON instead.
-//
-// Precedence is file-then-environment, deliberately: a developer's local
-// re-authorization must take effect without anyone editing the environment.
+// GMAIL_TOKEN_JSON serves hosts without a persistent filesystem; the file
+// still takes precedence.
 
 const (
 	envRefreshToken  = "1//env-pasted-refresh-token"
@@ -719,8 +672,7 @@ const (
 func TestLoadTokenFallsBackToTheEnvironmentValue(t *testing.T) {
 	tests := []struct {
 		name string
-		// fileContents is written to the token path; empty means no file at
-		// all, which is the deployed case.
+		// fileContents empty means no file at all.
 		fileContents string
 		fallbackJSON string
 
@@ -728,37 +680,32 @@ func TestLoadTokenFallsBackToTheEnvironmentValue(t *testing.T) {
 		wantErrContains  []string
 	}{
 		{
-			// The deployed case: nothing on disk, the token in the
-			// environment.
+			// The deployed case: no file, token in the environment.
 			name:             "no file, a valid GMAIL_TOKEN_JSON",
 			fallbackJSON:     `{"refresh_token":"` + envRefreshToken + `","token_type":"Bearer"}`,
 			wantRefreshToken: envRefreshToken,
 		},
 		{
-			// The workstation case: `make gmail-auth` just wrote a fresh
-			// token, and it wins over whatever is in the environment.
+			// The workstation case: a fresh local file wins.
 			name:             "the file wins when both are present",
 			fileContents:     `{"refresh_token":"` + fileRefreshToken + `"}`,
 			fallbackJSON:     `{"refresh_token":"` + envRefreshToken + `"}`,
 			wantRefreshToken: fileRefreshToken,
 		},
 		{
-			// A truncated paste must say which variable to fix, not report an
-			// anonymous parse failure that looks like a corrupt file.
+			// A truncated paste must name the variable to fix.
 			name:            "a malformed GMAIL_TOKEN_JSON names the variable",
 			fallbackJSON:    `{"refresh_token": "oops`,
 			wantErrContains: []string{"GMAIL_TOKEN_JSON"},
 		},
 		{
-			// Valid JSON carrying no refresh token is worse than none: it
-			// would authorize for an hour and then fail with no way to renew.
+			// Valid JSON without a refresh token is rejected.
 			name:            "GMAIL_TOKEN_JSON without a refresh token names the variable",
 			fallbackJSON:    `{"access_token":"ya29.only"}`,
 			wantErrContains: []string{"GMAIL_TOKEN_JSON", "refresh token"},
 		},
 		{
-			// Neither source: the error has to name both ways in, because
-			// which one applies depends on where this is running.
+			// Neither source: the error names both ways in.
 			name:            "neither a file nor GMAIL_TOKEN_JSON names both ways in",
 			wantErrContains: []string{"gmail-auth", "GMAIL_TOKEN_JSON"},
 		},
@@ -801,11 +748,7 @@ func TestLoadTokenFallsBackToTheEnvironmentValue(t *testing.T) {
 	}
 }
 
-// The environment value is specified to be read when the token path is absent
-// OR UNREADABLE. A read-only secret mount that the process cannot open, or a
-// path that names something other than a readable file, is the case this
-// covers: the durable value in the environment must still get the demo mailbox
-// authenticated rather than the boot failing with an unusable file.
+// The env fallback applies when the token path is unreadable, not just absent.
 func TestLoadTokenFallsBackWhenTheFileIsUnreadable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: an unreadable file is still readable, so the case cannot be staged")

@@ -13,26 +13,13 @@ import (
 	"strings"
 )
 
-// Write operations against Jira.
-//
-// Two callers, with very different trust boundaries, and the distinction is
-// worth keeping straight. cmd/seed calls these directly: seeding is an operator
-// action performed by a human at a CLI. The agent's write tools do NOT — they
-// propose, and a human approves, and only then does the execution job reach this
-// file. Nothing a model can invoke mutates Jira without a person in between.
-//
-// These exist because Jira history cannot be fabricated. The REST API refuses
-// to backdate `created` or to insert changelog rows, so the only way
-// jira_get_issue_history has anything to report is for the seeder to *perform*
-// the edits: set a due date, then change it; move an issue through its statuses
-// one transition at a time. Every mutation here is a fact the agent later
-// discovers.
+// Write operations against Jira. cmd/seed calls these directly; the agent's
+// write tools only reach them after a human approves the proposal.
 
 // projectKeyPattern matches a Jira project key: uppercase, starts with a letter.
 var projectKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,9}$`)
 
-// maxSummaryPages bounds the idempotency scan. Three projects of ~100 issues at
-// 50 per page is 2 pages each; 200 is a runaway backstop, not a real limit.
+// maxSummaryPages is a runaway backstop for the idempotency scan, not a real limit.
 const maxSummaryPages = 200
 
 // KanbanTemplateKey creates a team-managed kanban board, which is what a free
@@ -42,20 +29,13 @@ const (
 	SimpleTemplateKey = "com.pyxis.greenhopper.jira:gh-simplified-basic"
 )
 
-// Project is a Jira project, narrowed to what the seeder needs.
-//
-// ID is a json.Number because Jira is not consistent about it: POST
-// /rest/api/3/project returns it as a JSON number, while GET
-// /rest/api/3/project/{key} returns the same value as a string. Declaring it as
-// either concrete type makes one of the two endpoints fail to decode.
+// Project is a Jira project, narrowed to what the seeder needs. ID is a
+// json.Number because POST /project returns a number and GET returns a string.
 type Project struct {
 	ID   json.Number `json:"id"`
 	Key  string      `json:"key"`
 	Name string      `json:"name"`
-	// IssueTypes is populated by GET /rest/api/3/project/{key} and empty on the
-	// project-search response. It is read at proposal time so an unknown issue
-	// type is caught before a human is asked to approve an issue Jira will
-	// refuse.
+	// IssueTypes is populated by GET /project/{key} only, not by project search.
 	IssueTypes []struct {
 		ID      string `json:"id"`
 		Name    string `json:"name"`
@@ -64,16 +44,15 @@ type Project struct {
 }
 
 // Account describes the account an API token authenticates as. Email may be
-// empty — Atlassian privacy settings can hide it even on /myself.
+// empty: Atlassian privacy settings can hide it even on /myself.
 type Account struct {
 	AccountID   string
 	DisplayName string
 	Email       string
 }
 
-// Myself returns the account the API token authenticates as. It doubles as
-// the live credential check for the paste-a-key connection flow: a
-// bad token surfaces here as an APIError before anything is stored.
+// Myself returns the account the API token authenticates as. It doubles as the
+// live credential check when a user pastes a key.
 func (c *Client) Myself(ctx context.Context) (Account, error) {
 	var user userValue
 	if err := c.get(ctx, "/rest/api/3/myself", nil, &user); err != nil {
@@ -90,10 +69,6 @@ func (c *Client) Myself(ctx context.Context) (Account, error) {
 }
 
 // CurrentUser returns the account the API token authenticates as.
-//
-// The seeder needs it for leadAccountId when creating a project, and as the
-// assignee for every issue: a free site has exactly one real user, so intended
-// owners are recorded in labels and descriptions instead.
 func (c *Client) CurrentUser(ctx context.Context) (accountID, displayName string, err error) {
 	account, err := c.Myself(ctx)
 	if err != nil {
@@ -103,7 +78,7 @@ func (c *Client) CurrentUser(ctx context.Context) (accountID, displayName string
 }
 
 // GetProject looks up a project by key. It returns (nil, nil) when the project
-// does not exist, so the seeder can tell "create it" from "something broke".
+// does not exist.
 func (c *Client) GetProject(ctx context.Context, key string) (*Project, error) {
 	if !projectKeyPattern.MatchString(key) {
 		return nil, fmt.Errorf("jira: %q is not a valid project key", key)
@@ -126,15 +101,9 @@ type projectSearchResponse struct {
 	IsLast bool      `json:"isLast"`
 }
 
-// listProjects returns every project visible to the authenticated account.
-//
-// /project/search rather than the deprecated /project: the latter returns an
-// unbounded array, and a site with hundreds of projects would put all of them
-// into the prompt.
-// A scoped client reports only the projects it is confined to. Returning the
-// whole site here would hand the model the keys it needs to address issues it
-// cannot read, and would tell an unauthorized caller the names of projects
-// whose existence is not theirs to learn.
+// listProjects returns the projects visible to the account, filtered to the pin
+// for a scoped client so it never leaks other project keys. Uses the paged
+// /project/search; the deprecated /project is unbounded.
 func (c *Client) listProjects(ctx context.Context) ([]Project, error) {
 	query := url.Values{}
 	query.Set("maxResults", strconv.Itoa(maxProjectsListed))
@@ -164,11 +133,8 @@ type ProjectSpec struct {
 	LeadAccountID string
 }
 
-// CreateProject creates a team-managed software project.
-//
-// Template keys are the fragile part of project creation — a site can reject
-// one it does not offer — so a rejection falls back to the simpler template
-// before giving up.
+// CreateProject creates a team-managed software project, falling back to the
+// basic template if the site rejects kanban.
 func (c *Client) CreateProject(ctx context.Context, spec ProjectSpec) (*Project, error) {
 	if !projectKeyPattern.MatchString(spec.Key) {
 		return nil, fmt.Errorf("jira: %q is not a valid project key (2-10 uppercase chars)", spec.Key)
@@ -207,8 +173,7 @@ func (c *Client) CreateProject(ctx context.Context, spec ProjectSpec) (*Project,
 		if fallbackErr == nil {
 			return project, nil
 		}
-		// Both causes, not just the first: if the fallback failed for an unrelated
-		// reason, reporting only the original 400 points at the wrong thing.
+		// Join both: the fallback may have failed for an unrelated reason.
 		return nil, fmt.Errorf("create project %s: %w", spec.Key, errors.Join(err, fallbackErr))
 	}
 	return nil, fmt.Errorf("create project %s: %w", spec.Key, err)
@@ -225,12 +190,8 @@ type IssueSpec struct {
 	DueDate     string // YYYY-MM-DD, empty for none
 }
 
-// CreateIssue creates one issue and returns its key.
-//
-// Optional fields are dropped and the request retried once if Jira rejects
-// them: which fields a project exposes depends on its template and screen
-// configuration, and a team-managed board that has no priority field would
-// otherwise fail the entire seed over a field nothing depends on.
+// CreateIssue creates one issue and returns its key. If Jira rejects optional
+// fields (they depend on the project's screens), it retries without them.
 func (c *Client) CreateIssue(ctx context.Context, spec IssueSpec) (string, error) {
 	if spec.Summary == "" {
 		return "", errors.New("jira: issue summary is required")
@@ -245,8 +206,7 @@ func (c *Client) CreateIssue(ctx context.Context, spec IssueSpec) (string, error
 		if spec.Description != "" {
 			fields["description"] = TextToADF(spec.Description)
 		}
-		// Stage 0 is everything. Stage 1 drops priority only. Stage 2 drops the
-		// labels and the due date too.
+		// Stage 0: all fields. 1: no priority. 2: no labels or due date either.
 		if stage < 1 && spec.Priority != "" {
 			fields["priority"] = map[string]string{"name": spec.Priority}
 		}
@@ -266,17 +226,8 @@ func (c *Client) CreateIssue(ctx context.Context, spec IssueSpec) (string, error
 		Key string `json:"key"`
 	}
 
-	// Optional fields are shed in stages if Jira rejects them, because which
-	// fields a project exposes depends on its template and screen configuration —
-	// a team-managed board with no priority field would otherwise fail the whole
-	// seed over a field nothing depends on.
-	//
-	// The ordering matters and is not cosmetic. `priority` is decorative, but the
-	// owner label is the only structured record of the intended assignee
-	// and the due date is the "original deadline" that evals/ground_truth.json
-	// asserts. Shedding those silently would leave the changelog reading
-	// "none → 2026-07-10" and make the eval fact unanswerable, so they go last and
-	// loudly.
+	// Priority is decorative and goes first. Labels (the intended owner) and the
+	// due date (an eval fact) go last, and loudly.
 	firstErr := c.post(ctx, "/rest/api/3/issue", build(0), &created)
 	if firstErr == nil {
 		return created.Key, nil
@@ -315,11 +266,8 @@ func (c *Client) AddComment(ctx context.Context, issueKey, text string) error {
 	return nil
 }
 
-// SetDueDate sets or changes an issue's due date.
-//
-// Called once per recorded change rather than once with the final value: each
-// call is what produces a changelog row, and those rows are the only evidence
-// that a deadline ever moved.
+// SetDueDate sets or changes an issue's due date. Each call writes a changelog
+// row, which is the only evidence a deadline moved.
 func (c *Client) SetDueDate(ctx context.Context, issueKey, dueDate string) error {
 	key, err := normalizeIssueKey(issueKey)
 	if err != nil {
@@ -341,11 +289,8 @@ type Transition struct {
 	} `json:"to"`
 }
 
-// Transitions lists the transitions currently available on an issue.
-//
-// Transition IDs are per-project in a team-managed site, so they cannot be
-// hardcoded — and which are available depends on the issue's current status,
-// which is why this is re-read before each move.
+// Transitions lists the transitions currently available on an issue. IDs are
+// per-project and depend on current status, so re-read before each move.
 func (c *Client) Transitions(ctx context.Context, issueKey string) ([]Transition, error) {
 	key, err := normalizeIssueKey(issueKey)
 	if err != nil {
@@ -361,12 +306,8 @@ func (c *Client) Transitions(ctx context.Context, issueKey string) ([]Transition
 	return resp.Transitions, nil
 }
 
-// TransitionToStatus moves an issue to the named status.
-//
-// The match is on the transition's destination status, not its label: boards
-// name the transition after the action ("Start progress") while the fixture
-// names the state ("In Progress"). Falls back to matching the transition name
-// so an unusual board still works.
+// TransitionToStatus moves an issue to the named status, matching the
+// transition's destination status first and its name as a fallback.
 func (c *Client) TransitionToStatus(ctx context.Context, issueKey, statusName string) error {
 	key, err := normalizeIssueKey(issueKey)
 	if err != nil {
@@ -377,8 +318,7 @@ func (c *Client) TransitionToStatus(ctx context.Context, issueKey, statusName st
 		return err
 	}
 
-	// Both passes compare the same way: trimmed and case-insensitive. They used to
-	// differ, so a fixture value with stray whitespace took the wrong branch.
+	// Both passes compare trimmed and case-insensitively.
 	target := strings.ToLower(strings.TrimSpace(statusName))
 	match := func(candidate string) bool {
 		return strings.ToLower(strings.TrimSpace(candidate)) == target
@@ -415,12 +355,8 @@ func (c *Client) TransitionToStatus(ctx context.Context, issueKey, statusName st
 	return nil
 }
 
-// ListIssueSummaries maps every existing summary in a project to its issue key.
-//
-// This is what makes the seeder idempotent, and it is one paged search rather
-// than a lookup per issue: `summary ~ "..."` is a fuzzy text match in JQL, so
-// per-issue existence checks would be both ~100 extra requests and wrong.
-// Comparing exact summaries in Go is cheaper and precise.
+// ListIssueSummaries maps every existing summary in a project to its issue key,
+// for seeder idempotency. JQL `summary ~` is fuzzy, so exact matching is done here.
 func (c *Client) ListIssueSummaries(ctx context.Context, projectKey string) (map[string]string, error) {
 	if !projectKeyPattern.MatchString(projectKey) {
 		return nil, fmt.Errorf("jira: %q is not a valid project key", projectKey)
@@ -428,10 +364,7 @@ func (c *Client) ListIssueSummaries(ctx context.Context, projectKey string) (map
 
 	byName := make(map[string]string)
 	pageToken := ""
-	// Bounded, and guarded against a stuck cursor: the exit condition is driven
-	// entirely by an external API's response, and a deployment that keeps echoing
-	// the same nextPageToken with a non-empty page would otherwise spin until the
-	// seeder's 30-minute budget expired while the map grew.
+	// Bounded and guarded against a cursor that never advances.
 	for page := 0; page < maxSummaryPages; page++ {
 		query := url.Values{}
 		query.Set("jql", fmt.Sprintf("project = %s ORDER BY created ASC", projectKey))
@@ -446,9 +379,7 @@ func (c *Client) ListIssueSummaries(ctx context.Context, projectKey string) (map
 			return nil, fmt.Errorf("list existing issues in %s: %w", projectKey, err)
 		}
 		for _, iss := range resp.Issues {
-			// First writer wins: if a summary was somehow duplicated by an
-			// interrupted run, keep the oldest and leave the duplicate alone
-			// rather than compounding it.
+			// Keep the oldest if an interrupted run left a duplicate.
 			if _, seen := byName[iss.Fields.Summary]; !seen {
 				byName[iss.Fields.Summary] = iss.Key
 			}
@@ -473,9 +404,8 @@ func issueTypeOr(issueType string) string {
 	return issueType
 }
 
-// sanitizeLabels makes labels acceptable to Jira, which rejects whitespace.
-// Spaces become hyphens rather than being dropped, so "Priya Raman" stays
-// legible as "priya-raman".
+// sanitizeLabels makes labels acceptable to Jira, which rejects whitespace:
+// "Priya Raman" becomes "priya-raman".
 func sanitizeLabels(labels []string) []string {
 	out := make([]string, 0, len(labels))
 	seen := make(map[string]struct{}, len(labels))
@@ -494,12 +424,8 @@ func sanitizeLabels(labels []string) []string {
 	return out
 }
 
-// IssueUpdate is a set of field changes to apply to an existing issue.
-//
-// Every field is a pointer so that "not mentioned" and "set to empty" stay
-// distinguishable. A human editing an approved payload may well want to clear a
-// due date or strip the labels, and a plain string could not express that
-// without also making every unmentioned field a silent clear.
+// IssueUpdate is a set of field changes to apply to an existing issue. Fields
+// are pointers so "unchanged" (nil) differs from "clear" (empty).
 type IssueUpdate struct {
 	Summary     *string
 	Description *string
@@ -512,13 +438,8 @@ func (u IssueUpdate) Empty() bool {
 	return u.Summary == nil && u.Description == nil && u.DueDate == nil && u.Labels == nil
 }
 
-// UpdateIssue applies field changes to one issue.
-//
-// Unlike CreateIssue this does NOT shed fields and retry. Shedding is right when
-// seeding hundreds of fixtures into an unknown project template — losing a
-// decorative priority beats failing the whole run. It is wrong here: a human
-// approved a specific set of changes, and quietly applying some of them is worse
-// than applying none and saying which field the project rejected.
+// UpdateIssue applies field changes to one issue. Unlike CreateIssue it never
+// sheds fields: a human approved the whole set, so partial success is worse.
 func (c *Client) UpdateIssue(ctx context.Context, issueKey string, update IssueUpdate) error {
 	key, err := normalizeIssueKey(issueKey)
 	if err != nil {
@@ -553,11 +474,8 @@ func (c *Client) UpdateIssue(ctx context.Context, issueKey string, update IssueU
 	return nil
 }
 
-// IssueTypeNames lists the issue type names a project accepts, sorted.
-//
-// A read, used at proposal time so an unknown issue type comes back to the model
-// as a correctable observation naming the valid ones — rather than as a 400 after
-// a human has already approved the issue.
+// IssueTypeNames lists the issue type names a project accepts, sorted. Used at
+// proposal time so a bad type is caught before approval.
 func (c *Client) IssueTypeNames(ctx context.Context, projectKey string) ([]string, error) {
 	project, err := c.GetProject(ctx, projectKey)
 	if err != nil {

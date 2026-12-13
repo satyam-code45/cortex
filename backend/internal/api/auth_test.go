@@ -21,21 +21,13 @@ import (
 	"cortex/internal/keys"
 )
 
-// Google OAuth login, tested against an httptest fake Google.
-//
-// The fake serves the two endpoints the callback consults: a JWKS set holding
-// the test's own RSA public key, and a token endpoint returning an ID token the
-// test signed itself. The whole contract is asserted from the outside:
-// state mismatch and bad tokens rejected, the user upserted, the session cookie
-// HttpOnly with only its SHA-256 in the database, the allowlist enforced,
-// logout revoking, /healthz open, and the bearer token accepted.
+// Google OAuth login, tested against a fake Google serving JWKS and a token endpoint.
 
 // testFrontendOrigin is declared in cors_test.go.
 const (
 	testGoogleClientID = "test-client.apps.googleusercontent.com"
 
-	// testKeyEncryptionSecret is a valid LLM_KEY_ENCRYPTION_SECRET (64 hex
-	// chars); the settings tests share it.
+	// testKeyEncryptionSecret is a valid LLM_KEY_ENCRYPTION_SECRET (64 hex chars).
 	testKeyEncryptionSecret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 )
 
@@ -49,30 +41,24 @@ func newTestKeysService(t *testing.T, db api.DB) *keys.Service {
 	return keys.NewService(db, cipher)
 }
 
-// sessionRequest is a request carrying a session cookie and no bearer token —
-// the browser's shape.
+// sessionRequest carries a session cookie and no bearer token, like a browser.
 func sessionRequest(method, target string, body io.Reader, cookie *http.Cookie) *http.Request {
 	req := anonymousRequest(method, target, body)
 	req.AddCookie(cookie)
 	return req
 }
 
-// ---------------------------------------------------------------------------
-// fake Google
-// ---------------------------------------------------------------------------
+// --- fake Google ---
 
-// fakeGoogle is an httptest stand-in for Google's OIDC surface: /jwks serving
-// the test key, /token returning a scripted id_token, /auth never called (the
-// test skips the consent screen by calling the callback directly).
+// fakeGoogle stands in for Google's OIDC: /jwks serves the test key, /token a scripted id_token.
 type fakeGoogle struct {
 	t      *testing.T
 	server *httptest.Server
 	key    *rsa.PrivateKey
 	kid    string
 
-	// idToken, when set, is handed out by the token endpoint verbatim — the
-	// bad-token tests script it. When empty, the endpoint signs claims at
-	// exchange time with this login attempt's nonce injected, like Google.
+	// idToken, when set, is returned verbatim. When empty, the endpoint signs claims
+	// with this attempt's nonce, like Google.
 	idToken string
 	claims  map[string]any
 	// nonce is captured from the login redirect by startLogin.
@@ -143,8 +129,7 @@ func (g *fakeGoogle) oidc() *auth.OIDC {
 	}
 }
 
-// signJWT signs an RS256 JWT by hand — stdlib crypto only, mirroring what
-// Google does rather than what internal/auth verifies.
+// signJWT signs an RS256 JWT with stdlib crypto only.
 func signJWT(t *testing.T, key *rsa.PrivateKey, kid string, claims map[string]any) string {
 	t.Helper()
 	headerJSON, err := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": kid})
@@ -165,8 +150,7 @@ func signJWT(t *testing.T, key *rsa.PrivateKey, kid string, claims map[string]an
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(signature)
 }
 
-// googleClaims is a valid ID-token claim set for this client; tests override
-// individual claims to make it invalid.
+// googleClaims is a valid claim set; tests override fields to break it.
 func googleClaims(email string) map[string]any {
 	return map[string]any{
 		"iss":            "https://accounts.google.com",
@@ -195,10 +179,8 @@ func newOIDCRouter(t *testing.T, db api.DB, oidc *auth.OIDC, allowed []string) h
 	}))
 }
 
-// startLogin drives GET /api/auth/google/login and returns the state Google
-// would echo back plus the state cookie the browser would hold. The redirect's
-// nonce is captured onto the fake, which injects it into lazily-signed tokens
-// the way Google injects it into real ones.
+// startLogin drives the login redirect and returns the state and state cookie.
+// It captures the nonce onto the fake for lazily-signed tokens.
 func startLogin(t *testing.T, h http.Handler, g *fakeGoogle) (string, *http.Cookie) {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -256,9 +238,7 @@ func sessionCookieFrom(rec *httptest.ResponseRecorder) *http.Cookie {
 	return nil
 }
 
-// ---------------------------------------------------------------------------
-// The OAuth callback flow
-// ---------------------------------------------------------------------------
+// --- OAuth callback ---
 
 func TestGoogleCallbackSignsInAndStoresOnlyTheSessionHash(t *testing.T) {
 	pool := testPool(t)
@@ -294,8 +274,7 @@ func TestGoogleCallbackSignsInAndStoresOnlyTheSessionHash(t *testing.T) {
 		t.Errorf("session cookie path = %q, want /", cookie.Path)
 	}
 
-	// Hash-only in the database: the row is found by SHA-256 of the cookie
-	// value, and the raw token itself is stored nowhere.
+	// Only the SHA-256 of the cookie value is stored.
 	if n := queryInt(t, pool, `SELECT count(*) FROM sessions WHERE token_hash = $1`,
 		auth.HashSessionToken(cookie.Value)); n != 1 {
 		t.Errorf("sessions matching SHA-256(cookie) = %d, want 1", n)
@@ -323,8 +302,7 @@ func TestGoogleCallbackSignsInAndStoresOnlyTheSessionHash(t *testing.T) {
 	}
 }
 
-// A state parameter that does not match the cookie — or a missing/mangled
-// cookie — is CSRF and must die at the door.
+// A state that does not match the cookie, or a missing cookie, is rejected (CSRF).
 func TestGoogleCallbackRejectsStateProblems(t *testing.T) {
 	t.Parallel()
 
@@ -374,8 +352,7 @@ func TestGoogleCallbackRejectsStateProblems(t *testing.T) {
 	}
 }
 
-// An ID token that fails verification — wrong signature, wrong audience,
-// expired, wrong issuer, or not RS256 — must never create a session.
+// An ID token that fails verification must never create a session.
 func TestGoogleCallbackRejectsBadIDTokens(t *testing.T) {
 	tests := []struct {
 		name string
@@ -416,11 +393,8 @@ func TestGoogleCallbackRejectsBadIDTokens(t *testing.T) {
 			},
 		},
 		{
-			// Accounts are keyed by email, so an unverified email claim is an
-			// account-takeover primitive: Google asserts addresses it has not
-			// verified for non-Gmail signups, and accepting one would let that
-			// assertion capture an existing user's row — and the stored key
-			// funding their runs.
+			// Accounts are keyed by email, so an unverified email could take over an
+			// existing user's account.
 			name: "email_verified is false",
 			mint: func(t *testing.T, g *fakeGoogle) string {
 				claims := googleClaims("ada@example.com")
@@ -429,9 +403,7 @@ func TestGoogleCallbackRejectsBadIDTokens(t *testing.T) {
 			},
 		},
 		{
-			// A valid token from a different login attempt: signature, aud, exp
-			// all pass, but the nonce does not match this attempt's cookie —
-			// the replay the nonce exists to catch.
+			// Valid token from another login attempt: only the nonce check catches the replay.
 			name: "nonce from another login attempt",
 			mint: func(t *testing.T, g *fakeGoogle) string {
 				claims := googleClaims("ada@example.com")
@@ -466,9 +438,8 @@ func TestGoogleCallbackRejectsBadIDTokens(t *testing.T) {
 	}
 }
 
-// AUTH_ALLOWED_EMAILS restricts sign-in: an authenticated stranger is bounced
-// to the login page with a named reason and leaves no trace; an allowed
-// address (any case) signs in.
+// AUTH_ALLOWED_EMAILS: a stranger is bounced with a reason and leaves no trace;
+// an allowed address signs in, case-insensitively.
 func TestGoogleCallbackEnforcesTheAllowlist(t *testing.T) {
 	allowed := []string{"ada@example.com"}
 
@@ -519,8 +490,7 @@ func TestGoogleCallbackEnforcesTheAllowlist(t *testing.T) {
 	})
 }
 
-// Logout must revoke server-side: the same cookie is dead afterwards, because
-// the session row is gone — not merely because the browser dropped the cookie.
+// Logout deletes the session row, so the same cookie is dead afterwards.
 func TestLogoutRevokesTheSession(t *testing.T) {
 	pool := testPool(t)
 	h := newOIDCRouter(t, pool, newFakeGoogle(t).oidc(), nil)
@@ -549,8 +519,7 @@ func TestLogoutRevokesTheSession(t *testing.T) {
 	}
 }
 
-// /healthz stays open — it is what the deploy's liveness probe hits, with no
-// credentials to give.
+// /healthz stays open for the liveness probe.
 func TestHealthzIsOpenWithoutCredentials(t *testing.T) {
 	t.Parallel()
 
@@ -567,8 +536,7 @@ func TestHealthzIsOpenWithoutCredentials(t *testing.T) {
 	}
 }
 
-// Everything under /api (bar the two auth endpoints) is closed to anonymous
-// callers: curl without auth gets 401 everywhere.
+// Everything under /api except the auth endpoints is 401 for anonymous callers.
 func TestAPIRejectsAnonymousRequests(t *testing.T) {
 	t.Parallel()
 
@@ -606,8 +574,7 @@ func TestAPIRejectsAnonymousRequests(t *testing.T) {
 	}
 }
 
-// The static bearer token (make index, scripts) is accepted and acts as the
-// configured operator user; a wrong token is not.
+// The static bearer token acts as the operator user; a wrong token does not.
 func TestBearerTokenIsAcceptedAndVerified(t *testing.T) {
 	pool := testPool(t)
 	h := newOIDCRouter(t, pool, newFakeGoogle(t).oidc(), nil)

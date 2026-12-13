@@ -14,15 +14,12 @@ import (
 	"cortex/internal/llm"
 )
 
-// SafeErrorMessage is what stands between the provider's raw error and
-// agent_runs.error / the run_events transcript, so its classification of a real
-// *openai.Error is asserted directly — the handler tests only ever reach the
-// default branch.
+// SafeErrorMessage is asserted against a real *openai.Error; handler tests
+// only reach the default branch.
 func TestSafeErrorMessage(t *testing.T) {
 	t.Parallel()
 
-	// A 401 as the API actually returns it: the body echoes a partially-masked
-	// key, and the URL of a proxy-style base URL can carry a credential.
+	// A real 401: the body echoes a masked key and a proxy base URL can carry a credential.
 	apiErr := &openai.Error{
 		Code:       "invalid_api_key",
 		Type:       "invalid_request_error",
@@ -78,8 +75,7 @@ func TestSafeErrorMessage(t *testing.T) {
 	}
 }
 
-// The whole point of the helper: nothing it returns may echo the endpoint or
-// the upstream response body.
+// Nothing returned may echo the endpoint or the upstream body.
 func TestSafeErrorMessageLeaksNothing(t *testing.T) {
 	t.Parallel()
 

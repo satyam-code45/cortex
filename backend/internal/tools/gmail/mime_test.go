@@ -7,28 +7,15 @@ import (
 	"testing"
 )
 
-// Gmail multipart body extraction.
-//
-// The contract: gmail_get_message returns "headers + plain-text body
-// (multipart: prefer text/plain, strip HTML fallback)". Three rules follow, and
-// each is a way a real message breaks a naive reader:
-//
-//   - A multipart/alternative carries the same words twice. Taking the HTML one
-//     spends the prompt budget on markup and risks the agent quoting a
-//     stylesheet as evidence.
-//   - Some senders ship HTML only. Dropping them would make a vendor's
-//     announcement look like an empty email.
-//   - Bodies arrive base64url-encoded, and parts still declare their original
-//     Content-Transfer-Encoding — quoted-printable included, whose soft line
-//     breaks split words in half if left undecoded.
+// Body extraction: prefer text/plain, fall back to stripped HTML, and decode
+// base64url and quoted-printable.
 
 // b64url encodes a body the way the Gmail API does.
 func b64url(s string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(s))
 }
 
-// parsePayload decodes a recorded payload fixture, so the JSON field mapping
-// (mimeType, filename, body.data, parts) is exercised alongside the walk.
+// parsePayload decodes a recorded payload fixture, exercising the JSON mapping too.
 func parsePayload(t *testing.T, data string) *messagePart {
 	t.Helper()
 	var part messagePart
@@ -276,9 +263,7 @@ func TestExtractBodyIgnoresUndecodableData(t *testing.T) {
 	}
 }
 
-// One pathological thread must not blow the prompt budget for every later
-// iteration of the agent loop, and a body that was cut must say so — otherwise
-// the model reads a truncated thread as a complete one.
+// Bodies are capped, and a cut body says so.
 func TestExtractBodyIsBounded(t *testing.T) {
 	long := strings.Repeat("Nordwind delay notice. ", 2000)
 	payload := parsePayload(t, `{
@@ -295,8 +280,7 @@ func TestExtractBodyIsBounded(t *testing.T) {
 	}
 }
 
-// Header lookup is case-insensitive: RFC 5322 header names are, and Gmail
-// echoes whatever the sender wrote.
+// Header lookup is case-insensitive, as RFC 5322 names are.
 func TestHeaderValueIsCaseInsensitive(t *testing.T) {
 	headers := []messageHeader{
 		{Name: "SUBJECT", Value: "  Nordwind v3 refunds sandbox delay  "},

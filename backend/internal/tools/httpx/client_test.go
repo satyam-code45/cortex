@@ -15,13 +15,7 @@ import (
 	"cortex/internal/tools/httpx"
 )
 
-// Transport-level hardening — the shared HTTP core retries throttled
-// and server-side failures with backoff, honours Retry-After, and treats
-// ordinary 4xx as permanent: a 429 is retried, a 400 is not.
-
-// recordingServer scripts a sequence of status codes and records when each
-// request arrived, so a test can assert both the retry count and that a real
-// wait separated the attempts.
+// recordingServer replays scripted status codes and records arrival times.
 type recordingServer struct {
 	t *testing.T
 
@@ -84,8 +78,7 @@ func newClient(t *testing.T, baseURL string, maxRetries int, maxRetryDelay time.
 	client, err := httpx.New(httpx.Config{
 		Name:    "testsvc",
 		BaseURL: baseURL,
-		// Negative disables the inter-request throttle so the only waits the
-		// test observes are the retry backoffs.
+		// Disable throttling so only retry backoffs are observed.
 		MinInterval:   -1,
 		MaxRetries:    maxRetries,
 		MaxRetryDelay: maxRetryDelay,
@@ -135,8 +128,7 @@ func TestDoHonorsRetryAfter(t *testing.T) {
 		},
 		scriptedResponse{status: http.StatusOK, body: `{}`},
 	)
-	// MaxRetryDelay well above the server's ask, so the observed wait can only
-	// have come from Retry-After (the base backoff step is shorter).
+	// Above the server's ask, so the observed wait can only be Retry-After.
 	client := newClient(t, server.URL, 4, 10*time.Second)
 
 	if err := client.Get(context.Background(), "/v1/search", nil, nil); err != nil {
@@ -180,8 +172,7 @@ func TestDoDoesNotRetryPermanentFailures(t *testing.T) {
 			if statusErr.StatusCode != tt.wantStatus {
 				t.Errorf("StatusCode = %d, want %d", statusErr.StatusCode, tt.wantStatus)
 			}
-			// The permanent path must return ParseError's result directly,
-			// not the "failed after N attempts" wrapper.
+			// Permanent errors come back unwrapped from ParseError.
 			if strings.Contains(err.Error(), "attempts") {
 				t.Errorf("error = %q reads like a retries-exhausted failure", err)
 			}
@@ -255,8 +246,6 @@ func TestRetryAfter(t *testing.T) {
 	})
 }
 
-// PermanentStatus is what every integration's Permanent() defers to, and the
-// agent loop's second-attempt decision hangs off it.
 func TestPermanentStatus(t *testing.T) {
 	tests := []struct {
 		status int

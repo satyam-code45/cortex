@@ -8,29 +8,14 @@ import (
 	"cortex/internal/config"
 )
 
-// The demo workspace is optional, one source at a time.
+// The demo workspace is optional, one source at a time: no demo credentials
+// is supported, a half-configured source fails at startup, and each pin is
+// required only with the source it pins.
 //
-// Cortex is a bring-your-own-sources product: every user connects their own
-// Jira, Notion and Gmail, and the demo workspace is a showcase the operator may
-// or may not configure. So:
-//
-//   - no demo credentials at all is a supported deployment — Load succeeds and
-//     HasDemoWorkspace() is false;
-//   - each source is independently present or absent;
-//   - a source is configured whole or not at all: half of one fails at startup
-//     naming the missing field and the source it belongs to;
-//   - GMAIL_QUERY_SCOPE and JIRA_PROJECTS are demanded only alongside the
-//     source they pin. Their rationale is unchanged — they confine the demo to
-//     a slice of a real mailbox and a real site — so the check moved, it did
-//     not weaken.
-//
-// Every case here sets GMAIL_TOKEN_PATH explicitly, because demo Gmail is keyed
-// on a readable token file and the default path resolves against the repository
-// root, where the developer running these tests probably has a real one.
+// Every case sets GMAIL_TOKEN_PATH so a developer's real token file is ignored.
 
-// demolessEnv is the minimum environment of a deployment with no demo
-// workspace: the database, sign-in, the operator token and the key-encryption
-// secret. No Jira, no Notion, no Gmail, and deliberately no OPENAI_API_KEY.
+// demolessEnv is the minimum environment with no demo workspace (and no
+// OPENAI_API_KEY).
 func demolessEnv() map[string]string {
 	return map[string]string{
 		"DATABASE_URL":               testDatabaseURL,
@@ -39,17 +24,11 @@ func demolessEnv() map[string]string {
 		"AUTH_API_TOKEN":             testAuthAPIToken,
 		"LLM_KEY_ENCRYPTION_SECRET":  testEncryptionSecret,
 		"GMAIL_TOKEN_PATH":           testGmailTokenAbsentPath,
-		// Pinned for the same reason as the token path. GMAIL_CREDENTIALS_JSON
-		// has a default that resolves to the repository root, where a developer
-		// running these tests probably has a real OAuth client — so a case that
-		// left it unset would assert demo Gmail's wholeness against a file this
-		// suite does not own, and pass here while failing on a fresh clone.
+		// Pinned so the default path doesn't find a developer's real OAuth client.
 		"GMAIL_CREDENTIALS_JSON": testGmailCredsPath,
 	}
 }
 
-// withDemoless returns demolessEnv with overrides applied, so a case states
-// only the demo credentials it is adding.
 func withDemoless(overrides map[string]string) map[string]string {
 	env := demolessEnv()
 	for k, v := range overrides {
@@ -64,7 +43,7 @@ var demoJiraEnv = map[string]string{
 	"JIRA_EMAIL":     testJiraEmail,
 	"JIRA_API_TOKEN": testJiraAPIToken,
 	"JIRA_PROJECTS":  testJiraProjectsPin,
-	// The server key funds the indexing crawl over whatever demo corpus exists.
+	// Funds the indexing crawl.
 	"OPENAI_API_KEY": testAPIKey,
 }
 
@@ -93,17 +72,13 @@ func TestLoadDemoWorkspaceIsOptionalPerSource(t *testing.T) {
 		wantSources []string
 	}{
 		{
-			// The headline of the day: the product boots with none of the
-			// operator's personal accounts, and says so rather than pretending
-			// a demo exists.
+			// Boots with no demo and says so.
 			name:        "no demo credentials at all loads with no demo workspace",
 			env:         demolessEnv(),
 			wantSources: nil,
 		},
 		{
-			// The pins protect the demo workspace. With no demo workspace they
-			// protect nothing, so their presence is merely inert — it must not
-			// conjure a demo source into existence either.
+			// Pins alone are inert: they must not create a demo source.
 			name: "pins without their sources neither fail nor create a demo",
 			env: withDemoless(map[string]string{
 				"GMAIL_QUERY_SCOPE": testGmailQueryScope,
@@ -118,14 +93,7 @@ func TestLoadDemoWorkspaceIsOptionalPerSource(t *testing.T) {
 			wantSources: []string{"jira"},
 		},
 		{
-			// The server key funds one thing: embedding a corpus over the demo
-			// workspace. Calling the demo's live Jira, Notion and Gmail tools
-			// costs no tokens, and every investigation runs on its owner's own
-			// key, so an operator who declines to fund a searchable corpus
-			// still has a working demo. Refusing to boot would be demanding a
-			// paid credential in order to run the features that do not spend
-			// it. app.Build drops the indexer and the knowledge-base tool and
-			// logs why.
+			// The server key only funds the corpus; live demo tools work without it.
 			name:        "a demo workspace without the server key still loads",
 			env:         merge(demolessEnv(), demoJiraEnv, map[string]string{"OPENAI_API_KEY": ""}),
 			wantJira:    true,
@@ -141,10 +109,7 @@ func TestLoadDemoWorkspaceIsOptionalPerSource(t *testing.T) {
 			wantSources: []string{"notion"},
 		},
 		{
-			// Demo Gmail is configured when its cached refresh token is
-			// readable: GMAIL_CREDENTIALS_JSON has a default and so is never
-			// empty, and it is the token that decides whether the demo mailbox
-			// can authenticate at all.
+			// Demo Gmail is keyed on a readable refresh token.
 			name: "demo Gmail alone, from the token file",
 			env: withDemoless(map[string]string{
 				"GMAIL_TOKEN_PATH":  testGmailTokenPath,
@@ -155,8 +120,7 @@ func TestLoadDemoWorkspaceIsOptionalPerSource(t *testing.T) {
 			wantSources: []string{"gmail"},
 		},
 		{
-			// The same token pasted into the environment instead, for a host
-			// whose filesystem does not survive a deploy.
+			// For hosts whose filesystem does not survive a deploy.
 			name: "demo Gmail alone, from GMAIL_TOKEN_JSON with no file",
 			env: withDemoless(map[string]string{
 				"GMAIL_TOKEN_JSON":  `{"refresh_token":"1//env-refresh-token"}`,
@@ -179,10 +143,7 @@ func TestLoadDemoWorkspaceIsOptionalPerSource(t *testing.T) {
 			wantSources: []string{"jira", "notion", "gmail"},
 		},
 		{
-			// Half a source is the one thing that is NOT optional: a site URL
-			// with no credentials would build a demo Jira client that fails
-			// every call it is asked to make, with nothing at startup to
-			// explain why.
+			// Half a source fails at startup.
 			name:            "a demo Jira with only a site URL names both missing fields",
 			env:             withDemoless(map[string]string{"JIRA_BASE_URL": testJiraBaseURL}),
 			wantErr:         true,
@@ -214,10 +175,7 @@ func TestLoadDemoWorkspaceIsOptionalPerSource(t *testing.T) {
 			wantErrOmits:    []string{"NOTION_TOKEN", "DATABASE_URL"},
 		},
 		{
-			// The pin is required BECAUSE the mailbox is real, so it is
-			// demanded exactly when the mailbox is configured — and the error
-			// must not also demand the Jira pin, which protects a source this
-			// deployment does not have.
+			// Only the Gmail pin is demanded, not the Jira one.
 			name: "demo Gmail without GMAIL_QUERY_SCOPE is rejected",
 			env: withDemoless(map[string]string{
 				"GMAIL_TOKEN_PATH": testGmailTokenPath,
@@ -228,10 +186,7 @@ func TestLoadDemoWorkspaceIsOptionalPerSource(t *testing.T) {
 			wantErrOmits:    []string{"JIRA_PROJECTS", "NOTION_TOKEN"},
 		},
 		{
-			// Gmail's other half. A cached token says which mailbox; the OAuth
-			// client says who is asking, and a refresh needs both. Caught here
-			// rather than deeper in client construction, so the message names
-			// the demo workspace instead of only a missing file.
+			// A refresh needs both the token and the OAuth client.
 			name: "demo Gmail with a token but no OAuth client is rejected",
 			env: withDemoless(map[string]string{
 				"GMAIL_TOKEN_PATH":       testGmailTokenPath,
@@ -251,8 +206,7 @@ func TestLoadDemoWorkspaceIsOptionalPerSource(t *testing.T) {
 			wantErrOmits:    []string{"GMAIL_QUERY_SCOPE", "NOTION_TOKEN"},
 		},
 		{
-			// Notion has one field, so it cannot be half-configured — and its
-			// presence must not drag in either pin.
+			// Notion has one field, so it can't be half-configured or need a pin.
 			name: "demo Notion alone requires neither pin",
 			env: withDemoless(map[string]string{
 				"NOTION_TOKEN":   testNotionToken,

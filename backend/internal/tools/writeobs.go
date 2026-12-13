@@ -6,13 +6,7 @@ import (
 )
 
 // ProposedObservation is the observation a write tool hands back to the model.
-//
-// It has one job beyond politeness: leave the model no room to believe the write
-// happened, and no reason to try again. A model that reads "sent" will tell the
-// user the mail is away, and a model that reads an ambiguous acknowledgement
-// will often re-issue the call — which is how one requested email becomes three
-// pending approvals. So the wording is blunt about all three facts: nothing has
-// happened yet, a person now decides, and repeating the call achieves nothing.
+// It is blunt so the model neither reports the write as done nor re-issues it.
 func ProposedObservation(summary string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "PROPOSED, NOT YET DONE: %s\n", summary)

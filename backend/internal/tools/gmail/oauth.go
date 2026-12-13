@@ -17,61 +17,31 @@ import (
 	"cortex/internal/tools/httpx"
 )
 
-// OAuth against Google.
-//
-// The generic pieces — PKCE, state, the consent URL, the code exchange, the
-// OAuth error shape — live in internal/auth, shared with Google
-// sign-in. What stays here is the Gmail-flow specifics: the credential file
-// format, the on-disk token cache, the refreshing TokenSource, and the two
-// knobs a data-access flow needs that a sign-in must not have
-// (access_type=offline + prompt=consent, and the demand for a refresh token).
-//
-// The security-relevant choices, none of which are defaults:
-//
-//   - PKCE (S256) on a flow that does not strictly require it. The redirect
-//     lands on a loopback port any local process can race for, and the verifier
-//     is what makes an intercepted authorization code useless.
-//   - A random state parameter, checked on return, so a stray request to the
-//     loopback listener cannot inject someone else's code.
-//   - The cached token is written 0600 and holds a *refresh* token, which does
-//     not expire. It is a long-lived credential to the mailbox and is treated
-//     like one: gitignored, never logged, never printed.
+// Gmail OAuth specifics; generic PKCE/state/exchange code lives in internal/auth.
+// PKCE matters because any local process can race for the loopback redirect port.
+// The cached refresh token never expires: keep it 0600, gitignored, out of logs.
 
 const (
-	// ScopeReadonly lets the agent tools read mail. This is all the server ever
-	// needs.
+	// ScopeReadonly lets the agent tools read mail.
 	ScopeReadonly = "https://www.googleapis.com/auth/gmail.readonly"
-	// ScopeInsert lets the seeder place fixture messages in the mailbox. It is
-	// requested by cmd/gmail-auth because the token is shared, but nothing on
-	// the agent path uses it.
+	// ScopeInsert lets the seeder place fixture messages. Unused on the agent path.
 	ScopeInsert = "https://www.googleapis.com/auth/gmail.insert"
-	// ScopeSend lets Cortex send mail as the account. It is requested ONLY when
-	// a user explicitly enables writes for their Gmail connection — never
-	// bundled into the read connection — so a user who never enabled writes has
-	// no token that could send anything, whatever the rest of the system does.
-	//
-	// Google classes this as a restricted scope, the same tier as reading mail:
-	// a published app needs Google's review and possibly a security assessment
-	// before it may ask the public for it. Test users are unaffected.
+	// ScopeSend lets Cortex send mail. Requested only when the user enables
+	// writes, so a read-only connection holds no token that can send.
+	// Google treats it as restricted: a published app needs review.
 	ScopeSend = "https://www.googleapis.com/auth/gmail.send"
-	// ScopeCompose lets Cortex save drafts. Requested alongside ScopeSend when
-	// writes are enabled; a connection made before drafts existed lacks it and
-	// simply has no draft tool until the user reconnects.
+	// ScopeCompose lets Cortex save drafts. Requested alongside ScopeSend.
 	ScopeCompose = "https://www.googleapis.com/auth/gmail.compose"
-	// ScopeLabels lets the seeder create the fixture label. EnsureLabel needs
-	// it; without this scope label creation fails with a 403.
+	// ScopeLabels lets the seeder create the fixture label (EnsureLabel 403s without it).
 	ScopeLabels = "https://www.googleapis.com/auth/gmail.labels"
 
-	// DefaultTokenPath is where the refresh token is cached, relative to the
-	// repository root.
+	// DefaultTokenPath is the token cache, relative to the repository root.
 	DefaultTokenPath = ".gmail-token.json"
 
 	// tokenFileMode keeps the cached refresh token owner-only.
 	tokenFileMode = 0o600
 
-	// refreshSkew is how long before expiry an access token is treated as
-	// already expired. It covers clock skew and the round trip itself, so a
-	// token cannot expire between the check and the request that uses it.
+	// refreshSkew treats a token as expired early, covering clock skew and the round trip.
 	refreshSkew = 60 * time.Second
 )
 
@@ -134,11 +104,8 @@ func LoadCredentials(path string) (*Credentials, error) {
 	return creds, nil
 }
 
-// Token is the cached OAuth token.
-//
-// RefreshToken is the durable part; AccessToken and Expiry are a cache of the
-// most recent exchange, persisted only so that a restart does not have to spend
-// a round trip re-deriving what is still valid.
+// Token is the cached OAuth token. RefreshToken is the durable part; the
+// access token is cached only to save a refresh after restart.
 type Token struct {
 	RefreshToken string    `json:"refresh_token"`
 	AccessToken  string    `json:"access_token,omitempty"`
@@ -147,26 +114,13 @@ type Token struct {
 	Scope        string    `json:"scope,omitempty"`
 }
 
-// valid reports whether the access token can still be used.
 func (t *Token) valid() bool {
 	return t.AccessToken != "" && time.Now().Add(refreshSkew).Before(t.Expiry)
 }
 
-// LoadToken reads the cached token, preferring the file and falling back to
-// fallbackJSON (the raw contents the file would hold) whenever the file cannot
-// be read — whether it is absent or unreadable.
-//
-// The fallback exists because the token is written by an interactive flow —
-// `make gmail-auth` opens a browser — which cannot be run inside a container,
-// while the hosts this deploys to discard the filesystem on every deploy. The
-// operator pastes the token into the environment once instead. The file still
-// wins when present, so a developer re-authorizing locally takes effect without
-// touching the environment.
-//
-// Note what this does NOT change: a refreshed access token is still written
-// back to the file. On an ephemeral host that write is lost, which is harmless
-// — the durable half is the refresh token, and it is recomputed from the
-// environment on the next boot.
+// LoadToken reads the cached token file, falling back to fallbackJSON when the
+// file is missing, unreadable or invalid. The fallback serves hosts with an
+// ephemeral filesystem, where the token comes from the environment.
 func LoadToken(path string, fallbackJSON string) (*Token, error) {
 	raw, err := os.ReadFile(path)
 	switch {
@@ -175,29 +129,14 @@ func LoadToken(path string, fallbackJSON string) (*Token, error) {
 		if parseErr == nil || fallbackJSON == "" {
 			return token, parseErr
 		}
-		// A file that exists but does not hold a usable token is the same
-		// situation as one that cannot be read: a truncated or empty secret
-		// file from a botched upload is a real outcome, and refusing to boot
-		// over it while a good token sits in the environment would be the
-		// failure this fallback exists to prevent. The file still wins when it
-		// is valid, so a local re-auth takes effect as before.
+		// A corrupt file (e.g. a truncated secret upload) falls back too.
 		slog.Warn("gmail: cached token unusable, using GMAIL_TOKEN_JSON instead",
 			"path", path, "error", parseErr)
 		return parseToken([]byte(fallbackJSON), "GMAIL_TOKEN_JSON")
 
 	case fallbackJSON != "":
-		// Any read failure falls back, not only a missing file. The hosts this
-		// exists for mount the token read-only or not at all, so "there is a
-		// path but it cannot be read" — a permission-denied secret mount, a
-		// directory where a file was expected — is the same situation as an
-		// absent file from the operator's point of view: the durable copy is
-		// the one in the environment. Refusing to boot over an unreadable file
-		// while a valid token sits in the environment is the failure this
-		// fallback was added to prevent.
-		//
-		// A missing file is the ordinary case on those hosts and says nothing;
-		// anything else is surprising enough to say out loud, because it means
-		// the operator configured a path that does not work.
+		// Any read failure falls back. A missing file is normal on those hosts;
+		// anything else means a misconfigured path, so warn.
 		if !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("gmail: cached token unreadable, using GMAIL_TOKEN_JSON instead",
 				"path", path, "error", err)
@@ -213,8 +152,7 @@ func LoadToken(path string, fallbackJSON string) (*Token, error) {
 	}
 }
 
-// parseToken decodes token JSON. source names where it came from, so a failure
-// points at the file or the environment variable rather than at "the token".
+// parseToken decodes token JSON; source names the file or env var for errors.
 func parseToken(raw []byte, source string) (*Token, error) {
 	var token Token
 	if err := json.Unmarshal(raw, &token); err != nil {
@@ -226,20 +164,9 @@ func parseToken(raw []byte, source string) (*Token, error) {
 	return &token, nil
 }
 
-// SaveToken writes the token to disk with owner-only permissions.
-//
-// Written to a fresh temporary file and renamed into place, for two reasons
-// that both matter for a non-expiring credential to a real mailbox:
-//
-//   - os.WriteFile applies its permission argument only when it *creates* the
-//     file. Writing straight to an existing .gmail-token.json that had somehow
-//     become 0644 — restored from a tar, copied without -p — would put the
-//     refresh token on disk world-readable, and a chmod afterwards closes the
-//     window only after the fact. Creating with O_EXCL means the mode is never
-//     wrong, not even briefly.
-//   - Rename is atomic, so a crash or a full disk mid-write cannot leave a
-//     truncated file. The old token survives, where an in-place truncate would
-//     destroy the only copy and force the whole browser flow again.
+// SaveToken writes the token owner-only via a temp file and rename: the mode
+// is never inherited from a looser existing file, and a crash mid-write
+// cannot truncate the only copy.
 func SaveToken(path string, token *Token) error {
 	encoded, err := json.MarshalIndent(token, "", "  ")
 	if err != nil {
@@ -261,8 +188,7 @@ func SaveToken(path string, token *Token) error {
 	tempName := temp.Name()
 	defer os.Remove(tempName) //nolint:errcheck // no-op once the rename succeeds
 
-	// CreateTemp already makes the file 0600, but the umask does not apply to
-	// Chmod, so this is what guarantees it rather than merely expects it.
+	// Chmod ignores umask, so this guarantees 0600.
 	if err := temp.Chmod(tokenFileMode); err != nil {
 		temp.Close() //nolint:errcheck // already failing
 		return fmt.Errorf("gmail: secure temporary token file: %w", err)
@@ -280,8 +206,7 @@ func SaveToken(path string, token *Token) error {
 	return nil
 }
 
-// PKCE is one authorization attempt's proof key. Alias, not a wrapper: the
-// same value flows between this package and internal/auth.
+// PKCE is one authorization attempt's proof key.
 type PKCE = auth.PKCE
 
 // NewPKCE generates a code verifier and its S256 challenge.
@@ -298,27 +223,20 @@ func (c *Credentials) AuthCodeURL(redirectURI, state string, pkce *PKCE, scopes 
 		State:       state,
 		PKCE:        pkce,
 		Scopes:      scopes,
-		// offline is what makes Google return a refresh token at all, and
-		// consent forces it to be re-issued even if this account has authorized
-		// before — without which a second run yields an access token and no way
-		// to renew it. Sign-in deliberately passes neither.
+		// offline makes Google return a refresh token; consent forces it to be
+		// re-issued on repeat authorizations. Sign-in passes neither.
 		Extra: url.Values{"access_type": {"offline"}, "prompt": {"consent"}},
 	})
 }
 
 // TokenSource hands out access tokens, refreshing and re-persisting as needed.
-//
-// It is safe for concurrent use: the agent may run several Gmail tool calls at
-// once, and without the lock each would independently notice the expiry and
-// fire its own refresh.
+// Safe for concurrent use; the lock stops parallel tool calls each refreshing.
 type TokenSource struct {
 	creds     *Credentials
 	tokenPath string
 	http      *httpx.Client
 	logger    *slog.Logger
-	// tokenEndpointPath is the path component of the token endpoint, e.g.
-	// "/token". A field rather than a constant because tests point the whole
-	// endpoint at an httptest server.
+	// tokenEndpointPath is the token endpoint's path, e.g. "/token".
 	tokenEndpointPath string
 
 	mu    sync.Mutex
@@ -330,8 +248,7 @@ type TokenSourceConfig struct {
 	Credentials *Credentials
 	// Token is the currently cached token.
 	Token *Token
-	// TokenPath is where refreshed tokens are written back. Empty disables
-	// persistence, which is what tests use.
+	// TokenPath is where refreshed tokens are written. Empty disables persistence.
 	TokenPath string
 	// HTTPClient is optional.
 	HTTPClient *http.Client
@@ -363,15 +280,10 @@ func NewTokenSource(cfg TokenSourceConfig) (*TokenSource, error) {
 		Name:       "gmail-oauth",
 		BaseURL:    base,
 		HTTPClient: cfg.HTTPClient,
-		// The token endpoint is not the rate-limited resource; throttling it
-		// would only add latency to a refresh that happens once an hour.
+		// The token endpoint is not rate-limited.
 		MinInterval: -1,
-		// Deliberately tighter than the defaults. This client runs inside
-		// Config.Authorize, which runs inside the outer Gmail client's attempt,
-		// which runs inside the orchestrator's per-tool deadline. At the default
-		// four retries a flapping token endpoint would spend 7.5s of backoff
-		// before the Gmail request was even issued, and a refresh that needs a
-		// fourth attempt is not going to land inside a tool call anyway.
+		// Tighter than defaults: a refresh runs inside a Gmail request inside a
+		// per-tool deadline, so long backoff here would eat the whole budget.
 		MaxRetries:    2,
 		MaxRetryDelay: 2 * time.Second,
 		ParseError:    parseOAuthError,
@@ -428,21 +340,14 @@ func (s *TokenSource) refreshLocked(ctx context.Context) error {
 	if response.Scope != "" {
 		s.token.Scope = response.Scope
 	}
-	// Google does not resend the refresh token on a refresh, so the stored one
-	// stays. It only rotates if the user revokes access, which invalidates it
-	// anyway.
+	// Google usually omits the refresh token on refresh; keep the stored one.
 	if response.RefreshToken != "" {
 		s.token.RefreshToken = response.RefreshToken
 	}
 
 	if s.tokenPath != "" {
 		if err := SaveToken(s.tokenPath, s.token); err != nil {
-			// Persisting is a cache optimization, not correctness: the refresh
-			// already succeeded and the token in memory is usable. Failing the
-			// request here would turn a read-only-disk annoyance into an
-			// outage. It is logged rather than swallowed, though — otherwise a
-			// permanently unwritable token file produces no signal at all, and
-			// every restart silently pays a refresh nobody can explain.
+			// Persisting is only a cache; the in-memory token works, so warn, don't fail.
 			s.logger.Warn("gmail: refreshed token could not be persisted; "+
 				"it is valid in memory but will be re-fetched after a restart",
 				"path", s.tokenPath, "error", err)
@@ -463,9 +368,7 @@ func ExchangeCode(
 	client := auth.Client{ID: creds.ClientID, Secret: creds.ClientSecret, AuthURL: creds.AuthURI, TokenURL: creds.TokenURI}
 	token, err := client.ExchangeCode(ctx, code, redirectURI, pkce, auth.ExchangeOptions{
 		HTTPClient: httpClient,
-		// This flow exists to obtain a refresh token — the durable credential
-		// the server's TokenSource lives on. Without one the exchange failed at
-		// its purpose, whatever the HTTP status said.
+		// The whole point of this flow is the refresh token.
 		RequireRefreshToken: true,
 	})
 	if errors.Is(err, auth.ErrNoRefreshToken) {
@@ -484,15 +387,13 @@ func ExchangeCode(
 	}, nil
 }
 
-// OAuthError is a failure from Google's token endpoint. Alias so errors.As
-// works identically across this package and internal/auth.
+// OAuthError is a failure from Google's token endpoint.
 type OAuthError = auth.OAuthError
 
 // parseOAuthError extracts Google's OAuth error shape.
 func parseOAuthError(status int, raw []byte) error { return auth.ParseOAuthError(status, raw) }
 
-// splitEndpoint splits a full URL into an origin and a path, which is the shape
-// httpx.Client wants.
+// splitEndpoint splits a URL into the origin and path httpx.Client wants.
 func splitEndpoint(endpoint string) (base, path string, err error) {
 	return auth.SplitEndpoint(endpoint)
 }

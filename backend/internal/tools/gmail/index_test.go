@@ -8,19 +8,8 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// The indexing crawl.
-//
-// Written alongside the Jira crawl tests for the same reason: a code review
-// flagged "no tests for the Jira and Gmail crawl pagination loops" and deferred
-// it, and a query the Jira API rejects outright then shipped as green. These are
-// the two hand-rolled cursor loops in the codebase, so they are where an
-// off-by-one or a loop that never terminates would live.
-//
-// The property that matters most here is not pagination though — it is that the
-// crawl goes through scopedQuery. GMAIL_QUERY_SCOPE is what confines Cortex to
-// the seeded fixtures, and an indexer that ignored it would copy the operator's
-// personal mail into the vector store permanently, where a citation can surface
-// a snippet of it.
+// Indexing crawl tests: pagination, and that the crawl stays inside
+// GMAIL_QUERY_SCOPE.
 
 const (
 	messagesListPath = "/gmail/v1/users/me/messages"
@@ -41,11 +30,7 @@ func listBody(nextPageToken string, ids ...string) string {
 	return b.String()
 }
 
-// The crawl must apply GMAIL_QUERY_SCOPE, and must apply it to the empty
-// "everything" query rather than skipping the narrowing when there is no query
-// of its own. (There is no unscoped case: the crawl's client refuses to
-// construct without a scope, since it never opts in with AllowUnscoped —
-// see TestNewClientRequiresQueryScope.)
+// The crawl applies GMAIL_QUERY_SCOPE even to its empty "everything" query.
 func TestIndexCrawlAppliesTheQueryScope(t *testing.T) {
 	t.Parallel()
 
@@ -117,8 +102,7 @@ func TestIndexCrawlFollowsThePageCursor(t *testing.T) {
 		t.Fatalf("documents = %d, want 2", len(documents))
 	}
 
-	// Each message is fetched in full: the body is the point of indexing, and
-	// the metadata format does not carry one.
+	// Each message is fetched in full; metadata has no body.
 	for _, req := range f.requestsTo(messagePath) {
 		if got := req.query.Get("format"); got != "full" {
 			t.Errorf("message format = %q, want full", got)
@@ -165,8 +149,7 @@ func TestIndexCrawlStopsAtTheDocumentCap(t *testing.T) {
 	}
 }
 
-// A message that cannot be read must not cost the crawl: the list returns ids,
-// each is fetched separately, and one deleted between the two calls 404s.
+// A message deleted between list and fetch (404) is skipped.
 func TestIndexCrawlSkipsAnUnreadableMessage(t *testing.T) {
 	t.Parallel()
 
@@ -174,7 +157,7 @@ func TestIndexCrawlSkipsAnUnreadableMessage(t *testing.T) {
 
 	f := newFakeGmail(t, map[string]*route{
 		messagesListPath: bodyRoute(200, listBody("", "dead0000dead0000", "18f2a3b4c5d6e7f8")),
-		// A 404 is permanent, so it is not retried and one response suffices.
+		// A 404 is not retried, so one response suffices.
 		missing:     bodyRoute(404, `{"error":{"code":404,"message":"Not Found"}}`),
 		messagePath: fixtureRoute("message_full.json"),
 	})

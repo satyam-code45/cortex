@@ -20,15 +20,10 @@ import (
 	"cortex/internal/tools"
 )
 
-// Test support for the connections package.
-//
-// The Service is the one path to user_connections and everything it stores is
-// ciphertext, so these tests need a real Postgres. They follow the repository
-// pattern: skip when TEST_DATABASE_URL is unset, refuse the dev database, and
-// serialize truncation across packages with the shared advisory lock.
+// Test support: real Postgres, skipped without TEST_DATABASE_URL, refuses the
+// dev database, truncation serialized by the shared advisory lock.
 
-// testEncryptionSecret is a valid LLM_KEY_ENCRYPTION_SECRET (64 hex chars) —
-// source credentials share the same encryption envelope as LLM keys.
+// testEncryptionSecret is a valid LLM_KEY_ENCRYPTION_SECRET (64 hex chars).
 const testEncryptionSecret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 
 func newTestCipher(t *testing.T) *keys.Cipher {
@@ -40,17 +35,14 @@ func newTestCipher(t *testing.T) *keys.Cipher {
 	return cipher
 }
 
-// newTestService builds a Service for a deployment with NO demo workspace,
-// which is the default posture: every user answers from their own connections.
+// newTestService builds a Service for a deployment with no demo workspace.
 func newTestService(t *testing.T, pool *pgxpool.Pool) *connections.Service {
 	t.Helper()
 	return connections.NewService(pool, newTestCipher(t))
 }
 
-// newTestServiceWithDemo builds a Service for a deployment that does have a
-// demo workspace, covering the named sources. Tests about the demo toggle need
-// this: a toggle with no demo behind it is inert, so asserting demo mode
-// against a demo-less service would be asserting nothing.
+// newTestServiceWithDemo builds a Service whose deployment has a demo covering
+// the named sources, needed for any demo-toggle assertion.
 func newTestServiceWithDemo(t *testing.T, pool *pgxpool.Pool, demoSources ...string) *connections.Service {
 	t.Helper()
 	return connections.NewService(pool, newTestCipher(t), demoSources...)
@@ -60,7 +52,6 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// insertUser creates one user row and returns its id.
 func insertUser(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -86,8 +77,8 @@ func (s *stubTool) Execute(_ context.Context, _ json.RawMessage) (tools.Result, 
 	return tools.Result{Content: "stub", Evidence: []tools.EvidenceItem{}}, nil
 }
 
-// newDemoRegistry builds a stand-in for the full demo-workspace registry,
-// including the knowledge-base tool that must exist ONLY in demo mode.
+// newDemoRegistry stands in for the demo registry, including the demo-only
+// knowledge-base tool.
 func newDemoRegistry(t *testing.T) *tools.Registry {
 	t.Helper()
 	r, err := tools.NewRegistry(
@@ -102,7 +93,6 @@ func newDemoRegistry(t *testing.T) *tools.Registry {
 	return r
 }
 
-// queryInt runs a scalar aggregate against the test database.
 func queryInt(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
 	t.Helper()
 	var n int
@@ -112,12 +102,11 @@ func queryInt(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
 	return n
 }
 
-// testDatabaseLockID matches the constant every other database-backed test
-// package uses, so truncation is serialized across `go test ./...`.
+// testDatabaseLockID matches every other DB-backed test package, serializing
+// truncation across `go test ./...`.
 const testDatabaseLockID = int64(0x636F72746578)
 
-// testPool connects to TEST_DATABASE_URL and truncates. Integration tests SKIP
-// (never fail) when the variable is unset.
+// testPool connects to TEST_DATABASE_URL and truncates. Skips when unset.
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -150,15 +139,12 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		conn.Release()
 	})
 
-	// users cascades to user_connections.
 	if _, err := pool.Exec(ctx, "TRUNCATE users CASCADE"); err != nil {
 		t.Fatalf("truncate test database: %v", err)
 	}
 	return pool
 }
 
-// assertNotDevDatabase refuses to run against the development database, which
-// testPool would truncate.
 func assertNotDevDatabase(t *testing.T, dsn string) {
 	t.Helper()
 	name, err := databaseName(dsn)
@@ -175,8 +161,8 @@ func assertNotDevDatabase(t *testing.T, dsn string) {
 	}
 }
 
-// databaseName extracts the database name from a DSN without ever echoing the
-// DSN (it carries the password).
+// databaseName extracts the database name without echoing the DSN (it carries
+// the password).
 func databaseName(dsn string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {

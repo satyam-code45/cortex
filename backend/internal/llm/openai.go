@@ -17,16 +17,14 @@ import (
 // OpenAIConfig.BaseURL is empty.
 const DefaultOpenAIBaseURL = "https://api.openai.com/v1/"
 
-// requestTimeout is the transport-level backstop for a single provider call.
-// It is deliberately looser than any per-request context deadline.
+// requestTimeout is a transport backstop, looser than any per-request deadline.
 const requestTimeout = 2 * time.Minute
 
 // OpenAIConfig configures an OpenAI-backed Provider.
 type OpenAIConfig struct {
-	// APIKey authenticates against the API (required).
+	// APIKey is required.
 	APIKey string
-	// BaseURL overrides the API endpoint. Empty uses the SDK default; tests
-	// point it at an httptest server.
+	// BaseURL overrides the API endpoint; empty uses the default.
 	BaseURL string
 	// DefaultModel is used when Request.Model is empty.
 	DefaultModel string
@@ -34,30 +32,24 @@ type OpenAIConfig struct {
 	EmbeddingModel string
 }
 
-// OpenAI is a Provider backed by the OpenAI chat completions and embeddings
-// APIs.
+// OpenAI is a Provider backed by the OpenAI chat completions and embeddings APIs.
 type OpenAI struct {
 	client openai.Client
 	cfg    OpenAIConfig
 }
 
-// compile-time check: OpenAI must satisfy Provider.
 var _ Provider = (*OpenAI)(nil)
 
 // NewOpenAI builds a Provider from cfg.
 func NewOpenAI(cfg OpenAIConfig) *OpenAI {
-	// The base URL is always set explicitly. The SDK otherwise picks up
-	// OPENAI_BASE_URL from the environment via os.LookupEnv, and the Makefile
-	// exports every key in .env — so a present-but-empty OPENAI_BASE_URL would
-	// silently leave the client with no endpoint at all.
+	// Always set the base URL: otherwise the SDK reads OPENAI_BASE_URL, and an
+	// exported-but-empty value leaves the client with no endpoint.
 	baseURL := cfg.BaseURL
 	if baseURL == "" {
 		baseURL = DefaultOpenAIBaseURL
 	}
-	// The SDK defaults to http.DefaultClient, which has no timeout at all — a
-	// hung connection would block forever for any caller that forgets to set a
-	// deadline (Embed from an indexing job, say). Own the client so every call
-	// has a backstop regardless of caller discipline.
+	// The SDK's default http.Client has no timeout; own one so every call has
+	// a backstop even when the caller sets no deadline.
 	opts := []option.RequestOption{
 		option.WithAPIKey(cfg.APIKey),
 		option.WithBaseURL(baseURL),
@@ -66,30 +58,21 @@ func NewOpenAI(cfg OpenAIConfig) *OpenAI {
 	return &OpenAI{client: openai.NewClient(opts...), cfg: cfg}
 }
 
-// Generate produces a text completion.
 func (o *OpenAI) Generate(ctx context.Context, req Request) (Response, error) {
 	return o.complete(ctx, req, nil, nil)
 }
 
-// GenerateWithTools produces either a text completion or a set of tool calls.
 func (o *OpenAI) GenerateWithTools(ctx context.Context, req Request, tools []ToolDef) (Response, error) {
 	return o.complete(ctx, req, tools, nil)
 }
 
-// GenerateStructured produces a completion constrained to a JSON Schema.
-//
-// Strict mode is requested rather than merely asking for JSON in the prompt:
-// the caller (the citation pass) has to decode the result into a fixed shape,
-// and a model that returns prose around its JSON, or renames a field, turns a
-// recoverable step into a parse error. Strict mode makes the provider enforce
-// the shape server-side.
+// GenerateStructured produces a completion constrained to a JSON Schema, using
+// strict mode so the provider enforces the shape server-side.
 func (o *OpenAI) GenerateStructured(ctx context.Context, req Request, schema Schema) (Response, error) {
 	return o.complete(ctx, req, nil, &schema)
 }
 
-// complete is the single code path behind Generate, GenerateWithTools and
-// GenerateStructured; they differ only in whether tool definitions or a
-// response-format schema are attached.
+// complete backs all three Generate methods; they differ only in tools or schema.
 func (o *OpenAI) complete(ctx context.Context, req Request, tools []ToolDef, schema *Schema) (Response, error) {
 	messages, err := o.buildMessages(req)
 	if err != nil {
@@ -132,8 +115,7 @@ func (o *OpenAI) complete(ctx context.Context, req Request, tools []ToolDef, sch
 		OutputTokens: int(completion.Usage.CompletionTokens),
 	}
 	for _, tc := range msg.ToolCalls {
-		// Custom (non-function) tool calls are not part of Cortex's tool
-		// protocol; ignore them rather than surfacing an unusable call.
+		// Only function tool calls are part of Cortex's tool protocol.
 		if tc.Type != "" && tc.Type != "function" {
 			continue
 		}
@@ -146,8 +128,6 @@ func (o *OpenAI) complete(ctx context.Context, req Request, tools []ToolDef, sch
 	return resp, nil
 }
 
-// buildMessages converts the provider-agnostic request into SDK message
-// params, prepending the system prompt when one is set.
 func (o *OpenAI) buildMessages(req Request) ([]openai.ChatCompletionMessageParamUnion, error) {
 	out := make([]openai.ChatCompletionMessageParamUnion, 0, len(req.Messages)+1)
 	if req.System != "" {
@@ -170,8 +150,8 @@ func (o *OpenAI) buildMessages(req Request) ([]openai.ChatCompletionMessageParam
 	return out, nil
 }
 
-// assistantMessage rebuilds an assistant turn, carrying any tool calls it made
-// so the model sees its own prior requests alongside the tool results.
+// assistantMessage rebuilds an assistant turn including its tool calls, so the
+// model sees its own requests next to the tool results.
 func assistantMessage(m Message) openai.ChatCompletionMessageParamUnion {
 	if len(m.ToolCalls) == 0 {
 		return openai.AssistantMessage(m.Content)
@@ -197,7 +177,6 @@ func assistantMessage(m Message) openai.ChatCompletionMessageParamUnion {
 	return openai.ChatCompletionMessageParamUnion{OfAssistant: &param}
 }
 
-// responseFormat converts a Schema into the SDK's response_format param.
 func responseFormat(schema Schema) (openai.ChatCompletionNewParamsResponseFormatUnion, error) {
 	var zero openai.ChatCompletionNewParamsResponseFormatUnion
 	if schema.Name == "" {
@@ -221,7 +200,6 @@ func responseFormat(schema Schema) (openai.ChatCompletionNewParamsResponseFormat
 	}, nil
 }
 
-// toolParams converts tool definitions into SDK function-tool params.
 func toolParams(tools []ToolDef) ([]openai.ChatCompletionToolUnionParam, error) {
 	out := make([]openai.ChatCompletionToolUnionParam, 0, len(tools))
 	for _, t := range tools {
@@ -241,7 +219,6 @@ func toolParams(tools []ToolDef) ([]openai.ChatCompletionToolUnionParam, error) 
 	return out, nil
 }
 
-// Embed returns one embedding vector per input text, in input order.
 func (o *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
 		return nil, nil
@@ -273,8 +250,6 @@ func (o *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, error)
 	return vectors, nil
 }
 
-// modelFor resolves the model for a request, falling back to the configured
-// default.
 func (o *OpenAI) modelFor(req Request) string {
 	if req.Model != "" {
 		return req.Model
@@ -282,15 +257,9 @@ func (o *OpenAI) modelFor(req Request) string {
 	return o.cfg.DefaultModel
 }
 
-// SafeErrorMessage renders err as a short, classified reason that is safe to
-// persist and to show to operators.
-//
-// The raw error must never be stored: openai-go's *openai.Error.Error()
-// formats the full request URL and the verbatim upstream response body. A 401
-// body contains the partially-masked API key, and a proxy/Azure-style
-// OPENAI_BASE_URL can carry credentials in its query string — both would
-// otherwise land in agent_runs.error and in the run_events transcript, which
-// the trace panel is designed to render. Log the original error instead.
+// SafeErrorMessage renders err as a short classified reason safe to persist and
+// show. Never store the raw error: openai-go's Error() includes the request URL
+// and response body, which can carry the API key or credentials in the URL.
 func SafeErrorMessage(err error) string {
 	if err == nil {
 		return ""
@@ -299,8 +268,7 @@ func SafeErrorMessage(err error) string {
 	var apiErr *openai.Error
 	if errors.As(err, &apiErr) {
 		msg := fmt.Sprintf("llm provider returned HTTP %d", apiErr.StatusCode)
-		// Type and Code are short enumerated identifiers (e.g.
-		// "invalid_request_error" / "rate_limit_exceeded"), not free text.
+		// Type and Code are short enumerated identifiers, not free text.
 		if apiErr.Type != "" {
 			msg += ", type=" + apiErr.Type
 		}
@@ -316,8 +284,7 @@ func SafeErrorMessage(err error) string {
 	case errors.Is(err, context.Canceled):
 		return "llm request canceled"
 	default:
-		// Anything else (DNS, TLS, connection errors) can embed the endpoint
-		// URL, so report only the category.
+		// Other errors (DNS, TLS) can embed the endpoint URL; report only the category.
 		return "llm request failed"
 	}
 }

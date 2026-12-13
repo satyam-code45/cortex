@@ -8,12 +8,8 @@ import (
 	"cortex/internal/store"
 )
 
-// The mechanical half of grading — the graders that need no judge.
-//
-// The matching rule for expected_sources is pinned: an expected source
-// matches an evidence row when it is a case-insensitive substring of the row's
-// external_id, title, or URL — because only Jira evidence carries readable
-// external ids, and case authors write Notion page titles and Gmail subjects.
+// Mechanical graders. Expected sources match case-insensitive substrings of
+// external_id, title, or URL.
 
 func strPtr(s string) *string { return &s }
 
@@ -79,8 +75,7 @@ func TestMatchSources(t *testing.T) {
 			wantMissing: []string{"COMET-9"},
 		},
 		{
-			// A blank expected source matching every row would make source
-			// overlap vacuously passable; it must match nothing.
+			// A blank source must match nothing, not everything.
 			name:        "blank expected source never matches",
 			expected:    []string{"   "},
 			wantMissing: []string{"   "},
@@ -120,8 +115,7 @@ func TestGradeSourceOverlap(t *testing.T) {
 		wantDetail []string
 	}{
 		{
-			// Negative cases carry no expected sources; overlap passes
-			// vacuously — the honesty of the answer is correctness's job.
+			// Negative cases pass vacuously.
 			name:     "no expected sources passes vacuously",
 			c:        eval.Case{Category: eval.CategoryNegative},
 			evidence: nil,

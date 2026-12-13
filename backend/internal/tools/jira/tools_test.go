@@ -13,15 +13,9 @@ import (
 	"cortex/internal/tools/jira"
 )
 
-// The four Jira tools against recorded fixtures.
-//
-// Two things are being checked at once. The obvious one is field mapping: only
-// the fixed field set may reach the model, rendered compactly. The less
-// obvious one is Evidence — populating it is non-negotiable, because
-// citations are built by joining an answer back to evidence rows, and a
-// tool that returns content without evidence produces claims nothing can source.
+// The Jira tools against recorded fixtures: field mapping, and that every
+// result carries Evidence so citations can be sourced.
 
-// mustExecute runs a tool and fails the test on error.
 func mustExecute(t *testing.T, tool tools.Tool, args string) tools.Result {
 	t.Helper()
 	result, err := tool.Execute(context.Background(), json.RawMessage(args))
@@ -31,7 +25,6 @@ func mustExecute(t *testing.T, tool tools.Tool, args string) tools.Result {
 	return result
 }
 
-// mustTime parses an expected timestamp for comparison with Evidence.
 func mustTime(t *testing.T, value string) time.Time {
 	t.Helper()
 	parsed, err := time.Parse(time.RFC3339, value)
@@ -41,9 +34,8 @@ func mustTime(t *testing.T, value string) time.Time {
 	return parsed
 }
 
-// assertEvidence checks the invariants every EvidenceItem must satisfy: the
-// source system, the issue key, a clickable URL, and a timestamp that is either
-// absent or right — never the zero time.
+// assertEvidence checks source, key, URL, and a timestamp that is absent or
+// right, never the zero time.
 func assertEvidence(t *testing.T, item tools.EvidenceItem, wantKey, wantURL, wantTimestamp string) {
 	t.Helper()
 	if item.Source != "jira" {
@@ -72,13 +64,9 @@ func assertEvidence(t *testing.T, item tools.EvidenceItem, wantKey, wantURL, wan
 	}
 }
 
-// ---------------------------------------------------------------------------
 // jira_search_issues
-// ---------------------------------------------------------------------------
 
-// The search tool must page on the cursor against /rest/api/3/search/jql, and
-// must never rely on a result count: the fixtures carry no `total` field
-// because the replacement endpoint does not send one.
+// Search pages on the cursor and never relies on a total, which /search/jql omits.
 func TestSearchIssuesPagesOnCursor(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathSearchJQL:    fixtureRoute("search_jql_page1.json", "search_jql_page2.json"),
@@ -117,8 +105,7 @@ func TestSearchIssuesPagesOnCursor(t *testing.T) {
 		t.Errorf("client called the removed %s endpoint %d times", pathSearchLegacy, len(legacy))
 	}
 
-	// Every field in the compact set appears on the issue's line, and nothing that
-	// would only come from a wider field set does.
+	// Every compact field appears; nothing from a wider field set does.
 	wantLines := []string{
 		"ATLAS-101 [Blocked] Checkout fails on expired payment tokens — assignee: Priya Raman; due: 2026-07-31; updated: 2026-06-12",
 		"ATLAS-102 [In Progress] Vendor sandbox credentials not issued — assignee: unassigned; due: none; updated: 2026-06-14",
@@ -148,8 +135,7 @@ func TestSearchIssuesPagesOnCursor(t *testing.T) {
 	}
 }
 
-// max_results caps the result set and the model is told the cap was hit, so it
-// cannot report a truncated list as complete.
+// max_results caps the results and the model is told the cap was hit.
 func TestSearchIssuesRespectsMaxResults(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathSearchJQL: fixtureRoute("search_jql_page1.json", "search_jql_page2.json"),
@@ -175,8 +161,7 @@ func TestSearchIssuesRespectsMaxResults(t *testing.T) {
 	}
 }
 
-// An empty result must not read as "there are none": the system prompt's
-// guidance and the tool's own observation both exist to stop that inference.
+// An empty result must not read as "there are none".
 func TestSearchIssuesEmptyResultIsQualified(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathSearchJQL: fixtureRoute("search_jql_empty.json"),
@@ -199,9 +184,8 @@ func TestSearchIssuesEmptyResultIsQualified(t *testing.T) {
 	}
 }
 
-// A JQL error comes back as Jira's own message, which is what lets the agent
-// loop hand it to the model as a correctable observation. It must carry no URL
-// and no credentials, since it is persisted into run_events.
+// A JQL error surfaces Jira's message with no URL or credentials (persisted to
+// run_events).
 func TestSearchIssuesSurfacesJiraErrorSafely(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathSearchJQL: bodyRoute(http.StatusBadRequest,
@@ -236,8 +220,7 @@ func TestSearchIssuesSurfacesJiraErrorSafely(t *testing.T) {
 	}
 }
 
-// A 5xx is transient, so the client retries it within its own budget before the
-// error escapes to the loop.
+// A 5xx is retried within the client's budget before escaping.
 func TestSearchIssuesRetriesServerErrors(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathSearchJQL: sequenceRoute(
@@ -259,12 +242,9 @@ func TestSearchIssuesRetriesServerErrors(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // jira_get_issue
-// ---------------------------------------------------------------------------
 
-// Field mapping plus ADF→text: the description is an ADF node tree on the wire
-// and must reach the model as plain text.
+// Field mapping plus ADF to text for the description.
 func TestGetIssueMapsFieldsAndRendersADF(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathIssue: fixtureRoute("issue_atlas_101.json"),
@@ -330,12 +310,9 @@ func TestGetIssueMapsFieldsAndRendersADF(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // jira_get_issue_history
-// ---------------------------------------------------------------------------
 
-// The changelog is where deadline changes live, so each entry must
-// reach the model as field, from, to, author, date.
+// Each changelog entry reaches the model as field, from, to, author, date.
 func TestGetIssueHistoryMapsChangelog(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathChangelog: fixtureRoute("changelog_atlas_101.json"),
@@ -349,8 +326,7 @@ func TestGetIssueHistoryMapsChangelog(t *testing.T) {
 	}
 
 	wantLines := []string{
-		// A due-date change: both sides collapsed to bare dates, since Jira
-		// reports them as "2026-06-15 00:00:00.0".
+		// Due-date change: both sides collapsed to bare dates.
 		"2026-05-20 | Dev Account | duedate: 2026-06-15 → 2026-07-31",
 		// A status transition uses the display strings, not the numeric ids.
 		"2026-06-01 | Dev Account | status: In Progress → Blocked",
@@ -369,12 +345,8 @@ func TestGetIssueHistoryMapsChangelog(t *testing.T) {
 		t.Errorf("status change leaked numeric ids instead of names:\n%s", result.Content)
 	}
 
-	// One evidence item per changed field, all timestamped at the entry's date.
-	// External ids are distinct per change (key#change-<entry>-<field>): the
-	// per-run evidence dedupe keys on (source, external_id) with the first
-	// snippet winning, so a shared bare key would collapse every change — and
-	// the issue row itself — into one row, leaving nothing citable but the
-	// first transition.
+	// One evidence item per changed field, with distinct external ids so the
+	// per-run (source, external_id) dedupe keeps each change citable.
 	if len(result.Evidence) != 3 {
 		t.Fatalf("evidence items = %d, want 3 (one per field change)", len(result.Evidence))
 	}
@@ -383,9 +355,7 @@ func TestGetIssueHistoryMapsChangelog(t *testing.T) {
 	assertEvidence(t, result.Evidence[2], "ATLAS-101#change-40002-assignee", client.BrowseURL("ATLAS-101"), "2026-06-01T11:45:00Z")
 }
 
-// An issue with no recorded changes says so plainly. The seeder's whole
-// "history must be performed, not declared" rule exists because this is
-// what an un-replayed history looks like.
+// An issue with no recorded changes says so plainly.
 func TestGetIssueHistoryEmpty(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathChangelog: fixtureRoute("changelog_empty.json"),
@@ -401,11 +371,9 @@ func TestGetIssueHistoryEmpty(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // jira_get_comments
-// ---------------------------------------------------------------------------
 
-// Comment bodies are ADF too, and they are where blockers get explained.
+// Comment bodies are ADF too.
 func TestGetCommentsMapsThread(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathComments: fixtureRoute("comments_atlas_101.json"),
@@ -443,9 +411,7 @@ func TestGetCommentsMapsThread(t *testing.T) {
 	if len(result.Evidence) != 2 {
 		t.Fatalf("evidence items = %d, want 2 (one per comment)", len(result.Evidence))
 	}
-	// Distinct per comment (key#comment-<id>) so a decision made in a later
-	// comment stays citable — see the history test above for the dedupe
-	// rationale.
+	// Distinct per comment (key#comment-<id>) so each stays citable.
 	assertEvidence(t, result.Evidence[0], "ATLAS-101#comment-70001", client.BrowseURL("ATLAS-101"), "2026-05-28T16:20:05Z")
 	assertEvidence(t, result.Evidence[1], "ATLAS-101#comment-70002", client.BrowseURL("ATLAS-101"), "2026-06-11T09:02:00Z")
 	if !strings.Contains(result.Evidence[0].Title, "Priya Raman") {
@@ -471,12 +437,9 @@ func TestGetCommentsEmpty(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // cross-tool contract
-// ---------------------------------------------------------------------------
 
-// A malformed issue key is rejected before any request is made, and marked as an
-// argument error so the agent loop does not retry it.
+// A malformed key is rejected before any request, as a non-retryable argument error.
 func TestIssueToolsRejectInvalidKeys(t *testing.T) {
 	toolNames := []string{"jira_get_issue", "jira_get_issue_history", "jira_get_comments"}
 	badKeys := []string{"", "the payments ticket", "ATLAS", "ATLAS-0", "../../secrets", "ATLAS-101/../ATLAS-1"}
@@ -506,11 +469,7 @@ func TestIssueToolsRejectInvalidKeys(t *testing.T) {
 	}
 }
 
-// The tool set is the four read tools plus jira_list_projects, added
-// because without it a project key guessed from the question wording is
-// unrecoverable, because Jira answers an unknown key with zero results rather
-// than an error. Each has a schema the registry accepts and a description the
-// model can act on.
+// The read tool set, each with a valid schema and a usable description.
 func TestNewToolsSurface(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{})
 	client := fake.client()
@@ -554,10 +513,8 @@ func TestNewToolsSurface(t *testing.T) {
 		if schema.Type != "object" {
 			t.Errorf("tool %q schema type = %q, want object", def.Name, schema.Type)
 		}
-		// jira_list_projects genuinely takes no arguments — "what projects
-		// exist" has nothing to parameterize. Every other tool must declare its
-		// arguments and mark the ones it cannot work without, or the loop will
-		// happily execute a call that was missing them.
+		// jira_list_projects takes no arguments; every other tool must declare
+		// required ones.
 		if def.Name == "jira_list_projects" {
 			if len(schema.Properties) != 0 || len(schema.Required) != 0 {
 				t.Errorf("tool %q takes no arguments, so it must declare neither properties nor required, got %v / %v",
@@ -571,8 +528,7 @@ func TestNewToolsSurface(t *testing.T) {
 				t.Errorf("tool %q schema declares nothing required", def.Name)
 			}
 		}
-		// Every documented argument must validate: the loop rejects a call
-		// against this schema before executing it.
+		// Every documented argument must validate against the schema.
 		for name := range schema.Properties {
 			if name == "" {
 				t.Errorf("tool %q has an unnamed property", def.Name)
@@ -581,8 +537,7 @@ func TestNewToolsSurface(t *testing.T) {
 	}
 }
 
-// Every non-empty result carries evidence. This is non-negotiable,
-// so it is asserted once across the whole tool set rather than trusted per tool.
+// Every non-empty result carries evidence, asserted across the whole tool set.
 func TestEveryToolPopulatesEvidence(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathSearchJQL: fixtureRoute("search_jql_page2.json"),
@@ -624,12 +579,8 @@ func TestEveryToolPopulatesEvidence(t *testing.T) {
 	}
 }
 
-// Regression: the agent had no way to discover which projects exist.
-//
-// Run a3b7a833 opened with `project = PAYMENT`, a key invented from the wording
-// of the question. Jira answers an unknown key with zero results rather than an
-// error, so the run could not tell "this project does not exist" from "this
-// project has no such issues" and gave up with an empty answer.
+// Regression: the model guessed a project key and Jira's zero results looked
+// like "no such issues"; jira_list_projects lets it discover real keys.
 func TestListProjectsNamesTheKeysToSearch(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		"/rest/api/3/project/search": bodyRoute(200, `{"isLast":true,"values":[
@@ -668,9 +619,8 @@ func TestListProjectsNamesTheKeysToSearch(t *testing.T) {
 	_ = client
 }
 
-// TestSearchEmptyResultWarnsAboutUnknownProjectKeys checks the other half of the
-// same fix: an empty result must not read as "no such issues" when the cause
-// may be a key that does not exist.
+// TestSearchEmptyResultWarnsAboutUnknownProjectKeys: an empty result must hint
+// that the project key may not exist.
 func TestSearchEmptyResultWarnsAboutUnknownProjectKeys(t *testing.T) {
 	fake := newFakeJira(t, map[string]*route{
 		pathSearchJQL: fixtureRoute("search_jql_empty.json"),

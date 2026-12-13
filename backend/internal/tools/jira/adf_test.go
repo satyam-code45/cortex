@@ -8,17 +8,8 @@ import (
 	"cortex/internal/tools/jira"
 )
 
-// ADF conversion, both directions.
-//
-// ADF→text and text→ADF live in one file so the round trip is tested as
-// a round trip: reads need the first (REST v3 returns descriptions and comment
-// bodies as an ADF node tree) and the seeder's writes need the second (the same
-// v3 endpoints reject a plain string).
-//
-// The failure mode that matters most is silent loss. An agent that reads a
-// ticket whose content was dropped by the converter will confidently report that
-// the ticket says nothing, so every case below is ultimately asking "did the
-// text survive?".
+// ADF conversion, both directions. The failure that matters is silent loss of
+// text, so most cases ask "did the text survive?".
 
 func TestADFToText(t *testing.T) {
 	tests := []struct {
@@ -184,8 +175,7 @@ func TestADFToText(t *testing.T) {
 	}
 }
 
-// A realistic description survives whole: every piece of text in the tree comes
-// out, and no structural noise comes out with it.
+// A realistic description survives whole, with no structural noise.
 func TestADFToTextKeepsEveryTextNode(t *testing.T) {
 	raw := readFixture(t, "issue_atlas_101.json")
 	var issue struct {
@@ -217,8 +207,7 @@ func TestADFToTextKeepsEveryTextNode(t *testing.T) {
 	}
 }
 
-// TextToADF is what makes the seeder possible: v3 rejects a plain string for a
-// description or a comment body.
+// TextToADF: v3 rejects a plain string for descriptions and comments.
 func TestTextToADF(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -276,8 +265,7 @@ func TestTextToADF(t *testing.T) {
 	}
 }
 
-// The round trip is the real contract: what the seeder writes is what the tools
-// read back, so text that survives one direction must survive both.
+// Round trip: text the seeder writes must read back intact.
 func TestADFRoundTrip(t *testing.T) {
 	tests := []struct {
 		name string

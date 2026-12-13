@@ -16,9 +16,7 @@ type Cipher struct {
 	aead cipher.AEAD
 }
 
-// NewCipher builds a Cipher from LLM_KEY_ENCRYPTION_SECRET's format: exactly
-// 64 hex characters (32 bytes). config.Load validates the format at startup;
-// this re-check keeps the package safe to use on its own.
+// NewCipher builds a Cipher from a 64-hex-char (32-byte) secret.
 func NewCipher(hexSecret string) (*Cipher, error) {
 	raw, err := hex.DecodeString(hexSecret)
 	if err != nil {
@@ -38,8 +36,7 @@ func NewCipher(hexSecret string) (*Cipher, error) {
 	return &Cipher{aead: aead}, nil
 }
 
-// Encrypt seals plaintext as nonce‖ciphertext. A fresh random nonce per call
-// is what makes storing many keys under one secret safe.
+// Encrypt seals plaintext as nonce||ciphertext with a fresh random nonce.
 func (c *Cipher) Encrypt(plaintext string) ([]byte, error) {
 	nonce := make([]byte, c.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
@@ -56,9 +53,8 @@ func (c *Cipher) Decrypt(blob []byte) (string, error) {
 	nonce, ciphertext := blob[:c.aead.NonceSize()], blob[c.aead.NonceSize():]
 	plaintext, err := c.aead.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
-		// GCM authentication failure: the blob was encrypted under a different
-		// secret (rotation) or corrupted. The distinction does not matter to
-		// the caller — the stored key is unusable and must be re-added.
+		// GCM auth failure: rotated secret or corrupt blob. Either way the key must
+		// be re-added.
 		return "", fmt.Errorf("keys: decrypt stored key: %w", err)
 	}
 	return string(plaintext), nil

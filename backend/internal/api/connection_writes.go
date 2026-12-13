@@ -12,24 +12,9 @@ import (
 	"cortex/internal/connections"
 )
 
-// PUT /api/connections/{source}/writes — turning writes on or off for one
-// source.
-//
-// A separate endpoint from connecting, deliberately, and the sequence matters:
-// connecting a source gives Cortex the ability to read it, and nothing else. The
-// ability to change somebody's Jira or send mail as them is granted by this call
-// and only by this call, one source at a time, by the person whose account it
-// is.
-//
-// Enabling is checked against the credential first, so a user is never told
-// writes are on for a connection that cannot perform them. What can be checked
-// differs per source and the reasons are in connections.CheckWriteReadiness.
-// Gmail is the special case: sending needs a scope only a fresh consent screen
-// can grant, so this endpoint refuses and points at the reconnect flow rather
-// than silently enabling something that would fail after somebody approved it.
-//
-// Disabling is unconditional. Revoking permission must never depend on an
-// upstream system being reachable.
+// PUT /api/connections/{source}/writes enables or disables writes for one source.
+// Connecting grants read only; writes are granted here, per source. Enabling is
+// checked against the credential first; disabling is unconditional.
 
 // putConnectionWritesRequest is the PUT body.
 type putConnectionWritesRequest struct {
@@ -39,9 +24,7 @@ type putConnectionWritesRequest struct {
 // handlePutConnectionWrites enables or disables writes for one source.
 func (s *Server) handlePutConnectionWrites(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
-	// Granting write capability is part of the same human-only guarantee as
-	// approving a write: a token holder who could switch writes on has done
-	// most of the work of sending mail as the owner.
+	// Enabling writes is human-only, like approving a write.
 	user, ok := s.requireHuman(w, r)
 	if !ok {
 		return
@@ -64,12 +47,8 @@ func (s *Server) handlePutConnectionWrites(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Demo mode has no write path at all, and refusing here is the second of two
-	// independent guards rather than the only one — a demo-mode run is handed the
-	// shared demo registry, which contains no write tool whatsoever. The demo
-	// workspace is a real Jira site and a real mailbox belonging to a real
-	// person; a signed-in stranger must not be able to propose a write against
-	// it, let alone execute one.
+	// Demo mode has no write path (the demo registry has no write tools either);
+	// the demo workspace is a real person's Jira and mailbox.
 	if req.Enabled {
 		infos, err := s.deps.Connections.List(r.Context(), user.ID)
 		if err != nil {
@@ -90,10 +69,7 @@ func (s *Server) handlePutConnectionWrites(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
-		// Refuse a source the user has not connected before consulting the
-		// readiness check. The check would reach the same answer — it returns
-		// ErrNoConnection — but the list is already in hand, and asking whether
-		// an absent credential can write is a question with no meaning.
+		// Refuse a source the user hasn't connected before asking the readiness check.
 		if !slices.ContainsFunc(infos, func(info connections.Info) bool { return info.Source == source }) {
 			writeError(w, logger, http.StatusNotFound, "no connection for that source")
 			return
@@ -108,12 +84,11 @@ func (s *Server) handlePutConnectionWrites(w http.ResponseWriter, r *http.Reques
 			writeError(w, logger, http.StatusNotFound, "no connection for that source")
 			return
 		case errors.Is(err, connections.ErrWritesUnavailable):
-			// The message is written for the person reading it and names what to
-			// do — grant a Jira permission, or reconnect Gmail.
+			// The message tells the user what to do (Jira permission, reconnect Gmail).
 			writeError(w, logger, http.StatusConflict, unwrapUnavailable(err))
 			return
 		case err != nil:
-			// Unreachable right now, which is not the same as unauthorized.
+			// Unreachable right now, not unauthorized.
 			logger.Error("connections: write readiness check failed", "error", err, "source", source)
 			writeError(w, logger, http.StatusBadGateway,
 				"could not confirm this connection can perform writes — try again in a moment")
@@ -135,8 +110,7 @@ func (s *Server) handlePutConnectionWrites(w http.ResponseWriter, r *http.Reques
 	s.handleGetConnections(w, r)
 }
 
-// unwrapUnavailable strips the sentinel prefix so the message reaching the user
-// is the sentence written for them, not a wrapped error chain.
+// unwrapUnavailable strips the sentinel prefix, leaving the user-facing sentence.
 func unwrapUnavailable(err error) string {
 	msg := err.Error()
 	const prefix = "connections: writes unavailable: "

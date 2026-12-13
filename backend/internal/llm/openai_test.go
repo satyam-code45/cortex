@@ -20,9 +20,7 @@ const (
 	fakeEmbedModel   = "text-embedding-3-small"
 )
 
-// capturedRequest is the wire body the provider sends, decoded loosely so the
-// test asserts on the JSON the OpenAI API would actually receive rather than on
-// SDK types.
+// capturedRequest is the wire body, decoded loosely to assert on raw JSON, not SDK types.
 type capturedRequest struct {
 	Model     string            `json:"model"`
 	MaxTokens *int64            `json:"max_tokens"`
@@ -54,8 +52,7 @@ type capturedTool struct {
 	} `json:"function"`
 }
 
-// textContent renders a message's content as plain text, tolerating both the
-// string and the content-part array encodings.
+// textContent accepts both string and content-part array encodings.
 func (m capturedMessage) textContent(t *testing.T) string {
 	t.Helper()
 	if len(m.Content) == 0 || string(m.Content) == "null" {
@@ -79,19 +76,16 @@ func (m capturedMessage) textContent(t *testing.T) string {
 	return b.String()
 }
 
-// recorder captures what the provider sent to the fake endpoint.
 type recorder struct {
 	path    string
 	auth    string
 	request capturedRequest
-	// raw is the untouched request body, for assertions on fields
-	// capturedRequest does not model (e.g. response_format).
+	// raw is the request body, for fields capturedRequest doesn't model.
 	raw   []byte
 	calls int
 }
 
-// newFakeProvider stands an httptest server in for api.openai.com and returns a
-// provider pointed at it (the base URL is overridable so fakes are possible).
+// newFakeProvider points a provider at an httptest server.
 func newFakeProvider(t *testing.T, status int, body string) (*llm.OpenAI, *recorder) {
 	t.Helper()
 	rec := &recorder{}
@@ -147,8 +141,6 @@ type wantMessage struct {
 	content string
 }
 
-// Generate/GenerateWithTools against an httptest fake — request shape
-// (model, messages, tools) and response mapping (text, tool calls, tokens).
 func TestOpenAIGenerate(t *testing.T) {
 	toolCallBody, _ := json.Marshal(map[string]any{
 		"id":      "chatcmpl-tools",
@@ -354,8 +346,7 @@ func TestOpenAIGenerate(t *testing.T) {
 	}
 }
 
-// A tool result turn must be replayable: the assistant's tool_calls and the
-// matching tool message both have to reach the API (the Message shape).
+// Tool results must be replayable: both tool_calls and the tool message reach the API.
 func TestOpenAIGenerateSendsToolResultTurn(t *testing.T) {
 	p, rec := newFakeProvider(t, http.StatusOK, completionBody("done", 9, 1))
 
@@ -399,8 +390,7 @@ func TestOpenAIGenerateSendsToolResultTurn(t *testing.T) {
 	}
 }
 
-// The Embed half of the provider: vectors come back in input order even when
-// the API returns them shuffled.
+// Embed returns vectors in input order even when the API shuffles them.
 func TestOpenAIEmbed(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{
 		"object": "list",
@@ -457,8 +447,7 @@ func TestOpenAIEmbedEdgeCases(t *testing.T) {
 	})
 }
 
-// An empty BaseURL must still produce a usable client pointed at the
-// public API, not at an empty endpoint.
+// An empty BaseURL must default to the public API.
 func TestNewOpenAIDefaultsBaseURL(t *testing.T) {
 	t.Setenv("OPENAI_BASE_URL", "")
 	p := llm.NewOpenAI(llm.OpenAIConfig{APIKey: fakeAPIKey, DefaultModel: fakeDefaultModel})

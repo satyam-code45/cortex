@@ -40,7 +40,7 @@ func TestInsertMessageSendsInboxLabel(t *testing.T) {
 	}
 	req := requests[0]
 
-	// Backdating is the other half of what makes a fixture useful.
+	// Fixtures must be backdated by their Date header.
 	if got := req.query.Get("internalDateSource"); got != "dateHeader" {
 		t.Errorf("internalDateSource = %q, want dateHeader — without it Gmail stamps the message today", got)
 	}

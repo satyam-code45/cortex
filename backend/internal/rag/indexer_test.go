@@ -11,16 +11,8 @@ import (
 	"cortex/internal/tools"
 )
 
-// Upsert idempotence.
-//
-// The pipeline upserts documents keyed (source, external_id) and
-// skips embedding entirely when content_hash is unchanged. Embedding is the
-// only step that costs money and the only one that talks to OpenAI, so the
-// property is stated in those terms: a reindex over unchanged content
-// makes zero embedder calls.
-//
-// It needs a real Postgres, because the hash comparison is a query — the test
-// skips when TEST_DATABASE_URL is unset.
+// Upsert idempotence: a reindex over unchanged content makes zero embedder
+// calls. Needs real Postgres; skips without TEST_DATABASE_URL.
 
 // newIndexer wires an Indexer over the test pool.
 func newIndexer(t *testing.T, cfg rag.Config) *rag.Indexer {
@@ -106,8 +98,7 @@ func TestReindexingUnchangedContentEmbedsNothing(t *testing.T) {
 		t.Errorf("second run fetched = %d, want 2 (the crawl still happens)", second.Fetched)
 	}
 
-	// The upsert is keyed (source, external_id): a second pass must not
-	// duplicate rows, and must not disturb the chunks it skipped.
+	// Keyed (source, external_id): no duplicate rows, skipped chunks untouched.
 	if got := queryInt(t, pool, `SELECT count(*) FROM documents WHERE source = 'notion'`); got != 2 {
 		t.Errorf("documents after reindex = %d, want 2 (upsert, not insert)", got)
 	}
@@ -157,9 +148,7 @@ func TestReindexingUnchangedContentEmbedsNothing(t *testing.T) {
 	}
 }
 
-// The hash covers what is rendered in a citation, not just the body: a page
-// renamed with its text untouched still has to be re-stored, or the trace shows
-// the old title.
+// A rename with unchanged text must be re-stored, or citations show the old title.
 func TestRenamingADocumentIsAChange(t *testing.T) {
 	pool := testPool(t)
 
@@ -210,8 +199,7 @@ func TestRenamingADocumentIsAChange(t *testing.T) {
 func TestEmbeddingIsBatchedAtOneHundred(t *testing.T) {
 	pool := testPool(t)
 
-	// 250 tiny paragraphs, chunked one-per-paragraph, is 250 chunks — three
-	// batches, the last one short.
+	// 250 one-paragraph chunks: three batches, the last one short.
 	paragraphs := make([]string, 0, 250)
 	for i := range 250 {
 		paragraphs = append(paragraphs, fmt.Sprintf("para%03d body", i))
@@ -253,8 +241,7 @@ func TestEmbeddingIsBatchedAtOneHundred(t *testing.T) {
 	}
 }
 
-// A7: the crawl is bounded by a per-source document cap, or a full mailbox crawl
-// is unbounded in both time and OpenAI spend.
+// The crawl is bounded by a per-source document cap.
 func TestDocumentCapBoundsTheCrawl(t *testing.T) {
 	pool := testPool(t)
 

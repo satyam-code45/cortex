@@ -11,16 +11,8 @@ import (
 	"cortex/internal/agent"
 )
 
-// AgentRunWorker executes one queued agent run.
-//
-// It is intentionally almost empty. All the interesting behaviour lives in
-// agent.Orchestrator, which knows nothing about River — so the loop can be
-// tested with a scripted fake provider and no queue, no worker, and no job
-// table. A worker that contained logic would drag River into every one of those
-// tests.
-//
-// Embedding river.WorkerDefaults supplies the optional hooks (Timeout,
-// NextRetry, Middleware) so this type only declares Work.
+// AgentRunWorker executes one queued agent run. Thin on purpose: the logic is
+// in agent.Orchestrator, testable without River.
 type AgentRunWorker struct {
 	river.WorkerDefaults[AgentRunArgs]
 
@@ -39,12 +31,9 @@ func NewAgentRunWorker(orchestrator *agent.Orchestrator, logger *slog.Logger) (*
 	return &AgentRunWorker{orchestrator: orchestrator, logger: logger}, nil
 }
 
-// Work runs the agent loop for the job's run.
-//
-// Returning an error tells River to retry. The orchestrator only does that when
-// it could not *record* an outcome — an ordinary failure (the provider is down,
-// the model produced nothing) is already written to agent_runs as 'failed' and
-// returns nil, because a retry would spend money again to reach the same place.
+// Work runs the agent loop for the job's run. It errors (and River retries)
+// only when an outcome could not be recorded; ordinary failures are saved as
+// 'failed' and return nil.
 func (w *AgentRunWorker) Work(ctx context.Context, job *river.Job[AgentRunArgs]) error {
 	w.logger.Info("agent run job started",
 		"run_id", job.Args.RunID, "job_id", job.ID, "attempt", job.Attempt)

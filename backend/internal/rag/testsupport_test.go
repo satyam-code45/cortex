@@ -19,38 +19,26 @@ import (
 	"cortex/internal/tools"
 )
 
-// Test support for the RAG layer.
-//
-// Everything here is hand-written: the locked stack carries no test
-// dependencies, and the two things worth faking — the embedding provider and a
-// crawlable source — are small enough that a fake is clearer than a framework.
-//
-// The embedder is a *counting* fake on purpose. What these tests assert is how
-// many times it was called: embedding is the only part of indexing that costs
-// money, so "a reindex over unchanged content embeds nothing" is a property that
-// can only be observed by counting calls.
+// Test support for the RAG layer. The embedder is a counting fake: "unchanged
+// content embeds nothing" is only observable by counting calls.
 
-// embeddingDimensions must match the vector(1536) column in migration 003. A
-// mismatch is rejected by Postgres, which is the check we want: a fake that
-// silently produced 8-dimension vectors would test nothing about the real path.
+// embeddingDimensions must match the vector(1536) column, so Postgres rejects
+// a wrong-sized fake.
 const embeddingDimensions = 1536
 
-// ---------------------------------------------------------------------------
-// embedder
-// ---------------------------------------------------------------------------
+// --- embedder ---
 
 // fakeEmbedder records every call and hands back deterministic vectors.
 type fakeEmbedder struct {
 	mu sync.Mutex
 	// calls is the number of Embed invocations, i.e. API round trips.
 	calls int
-	// batches records the size of each call, so the ≤100-per-call
-	// batching rule can be asserted.
+	// batches records the size of each call.
 	batches []int
 	// texts is everything that was ever submitted for embedding.
 	texts []string
 	// fixed maps an input to a specific vector; anything else gets a
-	// deterministic hash-derived one.
+	// hash-derived one.
 	fixed map[string][]float32
 	err   error
 }
@@ -108,8 +96,7 @@ func (f *fakeEmbedder) submitted() []string {
 	return out
 }
 
-// hashVector derives a stable vector from a string, so the same chunk always
-// embeds the same way and a test can re-run without surprises.
+// hashVector derives a stable vector from a string.
 func hashVector(text string) []float32 {
 	sum := fnv.New32a()
 	_, _ = sum.Write([]byte(text))
@@ -121,8 +108,8 @@ func hashVector(text string) []float32 {
 	return vector
 }
 
-// sparseVector builds an embedding with the given components set, which is what
-// makes cosine ordering predictable by hand in the vector-search tests.
+// sparseVector builds an embedding with the given components set, making
+// cosine ordering predictable by hand.
 func sparseVector(components map[int]float32) []float32 {
 	vector := make([]float32, embeddingDimensions)
 	for index, value := range components {
@@ -131,9 +118,7 @@ func sparseVector(components map[int]float32) []float32 {
 	return vector
 }
 
-// ---------------------------------------------------------------------------
-// document source
-// ---------------------------------------------------------------------------
+// --- document source ---
 
 // fakeSource is a crawlable system whose contents the test dictates.
 type fakeSource struct {
@@ -172,16 +157,13 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// ---------------------------------------------------------------------------
-// database
-// ---------------------------------------------------------------------------
+// --- database ---
 
-// testDatabaseLockID namespaces the advisory lock that serializes database-backed
-// tests across packages. Any stable constant works; this one spells "cortex".
+// testDatabaseLockID namespaces the advisory lock serializing DB tests across
+// packages ("cortex" in hex).
 const testDatabaseLockID = int64(0x636F72746578)
 
-// testPool connects to TEST_DATABASE_URL and truncates. Integration tests SKIP
-// (never fail) when the variable is unset, exactly as the API tests do.
+// testPool connects to TEST_DATABASE_URL and truncates. Skips when unset.
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -200,9 +182,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("ping TEST_DATABASE_URL: %v", err)
 	}
 
-	// `go test ./...` runs packages in parallel, and every database-backed test
-	// in this repository truncates. A session-level advisory lock serializes
-	// them across packages.
+	// Serialize truncating tests across packages.
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire test database connection: %v", err)
@@ -218,8 +198,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		conn.Release()
 	})
 
-	// documents cascades to document_chunks; users cascades to everything the
-	// agent tests write. The index is global, so it has to start empty.
+	// The index is global, so it must start empty.
 	if _, err := pool.Exec(ctx, "TRUNCATE documents, users CASCADE"); err != nil {
 		t.Fatalf("truncate test database: %v", err)
 	}
@@ -244,13 +223,12 @@ func assertNotDevDatabase(t *testing.T, dsn string) {
 	}
 }
 
-// databaseName extracts the database name from a DSN without ever echoing the
-// DSN (it carries the password).
+// databaseName extracts the database name without echoing the DSN (it carries
+// the password).
 func databaseName(dsn string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		// Deliberately not %w: url.Parse returns *url.Error, whose Error()
-		// formats the raw URL — password included.
+		// Not %w: *url.Error formats the raw URL, password included.
 		return "", errors.New("invalid DSN")
 	}
 	name := strings.TrimPrefix(u.Path, "/")
@@ -260,9 +238,7 @@ func databaseName(dsn string) (string, error) {
 	return name, nil
 }
 
-// ---------------------------------------------------------------------------
-// database fixtures and readbacks
-// ---------------------------------------------------------------------------
+// --- database fixtures and readbacks ---
 
 // vectorLiteral renders an embedding in pgvector's text form for a raw INSERT.
 func vectorLiteral(values []float32) string {
@@ -278,8 +254,7 @@ func vectorLiteral(values []float32) string {
 	return b.String()
 }
 
-// seedDocument inserts a document row directly, bypassing the indexer, so a
-// search test does not depend on the pipeline it is not testing.
+// seedDocument inserts a document row directly, bypassing the indexer.
 func seedDocument(t *testing.T, pool *pgxpool.Pool, doc tools.Document) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID

@@ -7,14 +7,7 @@ import (
 	"time"
 )
 
-// The write direction: a fixture becomes an RFC 5322 message.
-//
-// The seeded emails are the third hop of the multi-hop story, and the thing
-// that makes them useful is their dates: Nordwind's delay notice has to sit in
-// June, before the launch-date decision it caused. BuildRFC5322 writing a
-// malformed Date header, or declaring an encoding that does not match the body,
-// would be discovered as "the agent cannot answer the acceptance question" long
-// after the fact.
+// BuildRFC5322 tests: fixtures must carry a valid Date and a matching encoding.
 
 func TestBuildRFC5322(t *testing.T) {
 	t.Parallel()
@@ -115,8 +108,7 @@ func TestBuildRFC5322(t *testing.T) {
 				}
 			}
 
-			// Every line must be CRLF-terminated; a bare LF is not valid in a
-			// message and Gmail's insert rejects it.
+			// Every line must be CRLF-terminated; Gmail rejects a bare LF.
 			for line := range strings.SplitSeq(strings.TrimSuffix(raw, "\r\n"), "\r\n") {
 				if strings.Contains(line, "\n") {
 					t.Errorf("line %q contains a bare newline", line)
@@ -126,8 +118,7 @@ func TestBuildRFC5322(t *testing.T) {
 	}
 }
 
-// TestBuildRFC5322RejectsIncompleteFixtures covers the two failures that would
-// otherwise produce a message with no timeline value.
+// TestBuildRFC5322RejectsIncompleteFixtures covers missing addresses and dates.
 func TestBuildRFC5322RejectsIncompleteFixtures(t *testing.T) {
 	t.Parallel()
 
@@ -166,9 +157,7 @@ func TestBuildRFC5322RejectsIncompleteFixtures(t *testing.T) {
 	}
 }
 
-// TestEncodeAddress checks that only the display name is encoded. An
-// encoded-word inside the angle brackets is not a valid address, and Gmail
-// rejects the whole message rather than the header.
+// TestEncodeAddress checks that only the display name is encoded.
 func TestEncodeAddress(t *testing.T) {
 	t.Parallel()
 
@@ -201,17 +190,7 @@ func TestEncodeAddress(t *testing.T) {
 	}
 }
 
-// Regression: a seeded fixture must be reachable by an ordinary search.
-//
-// The cross-source acceptance test failed with all sixteen fixtures present, correct,
-// and correctly dated, because they were inserted with only the custom
-// "Vantage Labs" label. Gmail put them in the mailbox but outside the scope a
-// normal query reaches — `Nordwind` returned nothing while `in:anywhere
-// Nordwind` returned everything — so the agent could not find the email hop no
-// matter how it phrased the search.
-//
-// The invariant that was missing: whatever else a fixture carries, it carries
-// INBOX.
+// A seeded fixture must carry INBOX, or ordinary search cannot find it.
 func TestFixtureLabelIDsAlwaysIncludeInbox(t *testing.T) {
 	t.Parallel()
 

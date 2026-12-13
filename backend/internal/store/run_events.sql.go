@@ -25,10 +25,7 @@ type InsertRunEventParams struct {
 	Payload    []byte    `json:"payload"`
 }
 
-// The sequence is computed inside the statement rather than tracked by the
-// caller: a resumed or retried run has no in-process memory of how far the
-// transcript already got, and guessing would collide with the
-// unique (agent_run_id, seq) constraint and abort the whole transaction.
+// seq computed here: a resumed or retried run doesn't know how far the transcript got.
 func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) (RunEvent, error) {
 	row := q.db.QueryRow(ctx, insertRunEvent, arg.AgentRunID, arg.Type, arg.Payload)
 	var i RunEvent
@@ -49,8 +46,7 @@ WHERE agent_run_id = $1
 ORDER BY seq
 `
 
-// Ordered by seq, not created_at: two events written inside one transaction can
-// share a timestamp, and the transcript's order is the thing being replayed.
+// By seq: events in one transaction can share a timestamp.
 func (q *Queries) ListRunEventsByRun(ctx context.Context, agentRunID uuid.UUID) ([]RunEvent, error) {
 	rows, err := q.db.Query(ctx, listRunEventsByRun, agentRunID)
 	if err != nil {
@@ -90,9 +86,7 @@ type ListRunEventsByRunAfterSeqParams struct {
 	Seq        int32     `json:"seq"`
 }
 
-// The SSE stream's incremental read: everything the client has not seen yet.
-// seq > $2 with $2 = 0 is the full transcript, so first attach and resume are
-// the same query.
+// SSE incremental read; $2 = 0 returns the full transcript.
 func (q *Queries) ListRunEventsByRunAfterSeq(ctx context.Context, arg ListRunEventsByRunAfterSeqParams) ([]RunEvent, error) {
 	rows, err := q.db.Query(ctx, listRunEventsByRunAfterSeq, arg.AgentRunID, arg.Seq)
 	if err != nil {
@@ -124,9 +118,8 @@ const lockRunEvents = `-- name: LockRunEvents :exec
 SELECT pg_advisory_xact_lock(hashtextextended('cortex.run_events:' || $1::uuid::text, 0))
 `
 
-// Serializes appends to one run until the caller's transaction ends. A
-// delegation appends progress for minutes while approvals and sibling writes
-// append too; without this two inserts can compute the same max(seq)+1.
+// Serializes appends per run until the transaction ends; otherwise concurrent
+// inserts can compute the same max(seq)+1.
 func (q *Queries) LockRunEvents(ctx context.Context, agentRunID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockRunEvents, agentRunID)
 	return err

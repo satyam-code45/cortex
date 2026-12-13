@@ -8,21 +8,10 @@ import (
 	"cortex/internal/rag"
 )
 
-// The chunker.
-//
-// Four properties are required:
-// a short document produces one chunk, a long one carries the right overlap,
-// paragraph boundaries are preferred, and the token caps are exact. "Exact" is
-// exactness against rag.EstimateTokens — by design that function is the
-// single definition of "token" the chunker enforces its caps against, precisely
-// so this test can be written at all.
-//
-// Every case therefore checks the same invariants (cap, index ordering, no lost
-// words) and adds whatever is specific to it.
+// The chunker: one chunk for short docs, correct overlap, paragraph
+// boundaries preferred, and caps exact against rag.EstimateTokens.
 
-// ---------------------------------------------------------------------------
-// EstimateTokens — the yardstick everything else is measured against (A5)
-// ---------------------------------------------------------------------------
+// --- EstimateTokens ---
 
 func TestEstimateTokensIsCeilingOfRunesOverFour(t *testing.T) {
 	t.Parallel()
@@ -37,9 +26,7 @@ func TestEstimateTokensIsCeilingOfRunesOverFour(t *testing.T) {
 		{name: "exactly one token", text: "abcd", want: 1},
 		{name: "one rune over", text: "abcde", want: 2},
 		{name: "two whole tokens", text: "abcdefgh", want: 2},
-		// Runes, not bytes: a multi-byte character is one character to a reader
-		// and must be one character to the estimator, or the cap is wrong by a
-		// factor of three on non-ASCII text.
+		// Runes, not bytes, or the cap is wrong on non-ASCII text.
 		{name: "multi-byte runes count once each", text: "héllo", want: 2},
 		{name: "whitespace counts", text: "a b c d e f g h", want: 4},
 	}
@@ -54,13 +41,10 @@ func TestEstimateTokensIsCeilingOfRunesOverFour(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// ChunkText
-// ---------------------------------------------------------------------------
+// --- ChunkText ---
 
-// paragraph builds a paragraph of n distinct seven-character words, so that a
-// chunk boundary can never be confused for a coincidence and a word that was
-// cut in half is visible in the failure output.
+// paragraph builds a paragraph of distinct seven-character words, so a cut
+// word is visible in failure output.
 func paragraph(tag string, words int) string {
 	parts := make([]string, 0, words)
 	for i := range words {
@@ -69,7 +53,6 @@ func paragraph(tag string, words int) string {
 	return strings.Join(parts, " ")
 }
 
-// document joins paragraphs the way a real source does.
 func document(paragraphs ...string) string {
 	return strings.Join(paragraphs, "\n\n")
 }
@@ -83,8 +66,7 @@ func TestChunkText(t *testing.T) {
 	// A body whose paragraphs fit a chunk individually but not in threes.
 	p1, p2, p3 := paragraph("alpha", 9), paragraph("bravo", 9), paragraph("delta", 9)
 
-	// Six paragraphs, none of which will share a chunk once the overlap
-	// allowance is reserved.
+	// Six paragraphs, none sharing a chunk once the overlap is reserved.
 	longDoc := document(
 		paragraph("alpha", 9), paragraph("bravo", 9), paragraph("delta", 9),
 		paragraph("gamma", 9), paragraph("omega", 9), paragraph("sigma", 9),
@@ -96,8 +78,7 @@ func TestChunkText(t *testing.T) {
 		maxTokens     int
 		overlapTokens int
 
-		// capTokens is the cap every chunk must satisfy, after the chunker's own
-		// defaulting of maxTokens.
+		// capTokens is the cap every chunk must satisfy, after defaulting maxTokens.
 		capTokens int
 		// wantChunks is the exact chunk count; -1 leaves it unchecked.
 		wantChunks int
@@ -105,8 +86,7 @@ func TestChunkText(t *testing.T) {
 		wantExact string
 		// wantOverlapTokens > 0 turns on the overlap assertions.
 		wantOverlapTokens int
-		// wantWholeWordOverlap additionally demands that the overlap carries the
-		// previous chunk's last word intact.
+		// wantWholeWordOverlap demands the overlap carry the previous last word intact.
 		wantWholeWordOverlap bool
 		// wantParagraphsIntact must each appear verbatim in some chunk.
 		wantParagraphsIntact []string
@@ -146,9 +126,7 @@ func TestChunkText(t *testing.T) {
 			wantExact:     "First paragraph.\n\nSecond paragraph.",
 		},
 		{
-			// Paragraph-boundary preference: with room for two of these
-			// paragraphs but not three, the split lands between paragraphs and
-			// every paragraph survives intact.
+			// Room for two paragraphs but not three: splits land between paragraphs.
 			name:                 "paragraph boundaries are preferred over fixed windows",
 			text:                 document(p1, p2, p3),
 			maxTokens:            40,
@@ -168,8 +146,7 @@ func TestChunkText(t *testing.T) {
 			wantWholeWordOverlap: true,
 		},
 		{
-			// A paragraph too large to fit alone is split at word boundaries,
-			// and the overlap still holds across those splits.
+			// The overlap still holds across word-boundary splits.
 			name:                 "over-long paragraph splits at word boundaries",
 			text:                 paragraph("solo", 60),
 			maxTokens:            40,
@@ -180,8 +157,7 @@ func TestChunkText(t *testing.T) {
 			wantWholeWordOverlap: true,
 		},
 		{
-			// The cap is the whole point: a chunk over the embedding model's
-			// input limit fails the run. Squeeze it until only one word fits.
+			// Squeeze the cap until only one word fits.
 			name:              "tiny cap is still exact",
 			text:              paragraph("micro", 12),
 			maxTokens:         4,
@@ -200,8 +176,7 @@ func TestChunkText(t *testing.T) {
 			wantExact:     shortDoc,
 		},
 		{
-			// An overlap as large as the chunk would make no forward progress;
-			// clamping it must still terminate and still respect the cap.
+			// Clamped overlap must still terminate and respect the cap.
 			name:          "overlap as large as the chunk still makes progress",
 			text:          paragraph("clamp", 40),
 			maxTokens:     20,
@@ -237,9 +212,7 @@ func TestChunkText(t *testing.T) {
 				}
 			}
 
-			// Index ordering: the chunk index is what document_chunks is keyed
-			// by, so a gap or a repeat is a unique-constraint violation waiting
-			// to happen.
+			// Indexes must be contiguous: document_chunks is keyed by them.
 			for i, chunk := range chunks {
 				if chunk.Index != i {
 					t.Errorf("chunks[%d].Index = %d, want %d", i, chunk.Index, i)
@@ -249,9 +222,7 @@ func TestChunkText(t *testing.T) {
 				}
 			}
 
-			// The exact cap, measured with the chunker's own definition of a
-			// token (A5). Overlap included — it is part of the chunk that gets
-			// embedded.
+			// Exact cap, overlap included.
 			for i, chunk := range chunks {
 				if got := rag.EstimateTokens(chunk.Content); got > tt.capTokens {
 					t.Errorf("chunks[%d] is %d estimated tokens, want <= %d\ncontent: %q",
@@ -259,8 +230,7 @@ func TestChunkText(t *testing.T) {
 				}
 			}
 
-			// Nothing may be dropped: the source's word sequence has to survive
-			// somewhere in the chunk stream, in order.
+			// No word may be dropped.
 			assertWordsPreserved(t, tt.text, chunks)
 
 			for _, want := range tt.wantParagraphsIntact {
@@ -274,8 +244,7 @@ func TestChunkText(t *testing.T) {
 				assertOverlap(t, chunks, tt.wantOverlapTokens, tt.wantWholeWordOverlap)
 			}
 
-			// Progress: a chunker that repeats itself never terminates on real
-			// input, and the clamped-overlap case exists to catch exactly that.
+			// Progress: a repeating chunker never terminates.
 			for i := 1; i < len(chunks); i++ {
 				if chunks[i].Content == chunks[i-1].Content {
 					t.Fatalf("chunks[%d] repeats chunks[%d] verbatim: no forward progress", i, i-1)
@@ -286,12 +255,7 @@ func TestChunkText(t *testing.T) {
 }
 
 // assertOverlap checks that each chunk after the first begins with a non-empty
-// tail of its predecessor, sized within the overlap allowance.
-//
-// The shared text is found as the longest prefix of the chunk that is both a
-// suffix of the previous chunk and inside the allowance — which is precisely
-// what "50 tokens of overlap" means once the words have been snapped to
-// boundaries.
+// tail of its predecessor, within the overlap allowance.
 func assertOverlap(t *testing.T, chunks []rag.Chunk, overlapTokens int, wholeWord bool) {
 	t.Helper()
 	if len(chunks) < 2 {
@@ -322,8 +286,7 @@ func assertOverlap(t *testing.T, chunks []rag.Chunk, overlapTokens int, wholeWor
 			t.Errorf("chunks[%d] overlap is %d estimated tokens, want <= %d", i, got, overlapTokens)
 		}
 		if wholeWord {
-			// The overlap exists so a sentence split across a boundary is still
-			// retrievable; carrying half a word forward does not achieve that.
+			// Half a word carried forward defeats the overlap.
 			last := lastWord(previous)
 			if last != "" && !strings.Contains(shared, last) {
 				t.Errorf("chunks[%d] overlap %q does not carry the previous chunk's last word %q",

@@ -16,23 +16,13 @@ import (
 	"cortex/internal/tools"
 )
 
-// The context overflow guard.
-//
-// A long run over a small ContextTokenBudget must compact its OLDEST tool
-// observations into utility-model summaries while sparing the newest ones,
-// bring the transcript estimate back under budget before the next generation,
-// and record the rewrite as a context_compaction event carrying the full
-// replacement text — so ReconstructTranscript rebuilds the compacted
-// transcript exactly (the replay invariant).
+// A long run over a small ContextTokenBudget compacts its oldest observations,
+// spares the newest, and records the replacement text so replay is exact.
 
-// compactionBudget is deliberately tiny next to the huge first observation and
-// comfortably above the system prompt plus the recent observations, so exactly
-// one compaction pass is both necessary and sufficient.
+// compactionBudget makes exactly one compaction pass necessary and sufficient.
 const compactionBudget = 6000
 
-// newCompactionOrchestrator builds an orchestrator with the small budget. The
-// tool-content cap is raised so the per-result summarizer stays out of
-// the way: this test is about the transcript-level guard.
+// The tool-content cap is raised to keep the per-result summarizer out of the way.
 func newCompactionOrchestrator(t *testing.T, pool *pgxpool.Pool, provider llm.Provider, registry *tools.Registry) *agent.Orchestrator {
 	t.Helper()
 	o, err := agent.New(agent.Config{
@@ -52,8 +42,6 @@ func newCompactionOrchestrator(t *testing.T, pool *pgxpool.Pool, provider llm.Pr
 	return o
 }
 
-// compactionTool answers "huge" with an observation far over the budget and
-// anything else with a small, distinct one.
 func compactionTool() *fakeTool {
 	return &fakeTool{
 		name: "jira_search_issues",
@@ -76,10 +64,8 @@ func compactionTool() *fakeTool {
 	}
 }
 
-// estimateTranscriptTokens mirrors the guard's published accounting — system
-// prompt, message contents, and tool-call names+arguments, at the usual four
-// chars per token — so the test can check the budget independently of the
-// implementation's own bookkeeping.
+// estimateTranscriptTokens mirrors the guard's accounting (4 chars per token),
+// checking the budget independently of the implementation.
 func estimateTranscriptTokens(call recordedCall) int {
 	chars := len(call.system)
 	for _, m := range call.messages {
@@ -94,33 +80,31 @@ func estimateTranscriptTokens(call recordedCall) int {
 func compactionScript(t *testing.T, summarizeStep providerStep) []providerStep {
 	t.Helper()
 	return []providerStep{
-		// Iteration 1: the huge observation, destined for compaction.
+		// Iteration 1: the huge observation to be compacted.
 		{kind: toolsCall, toolCalls: []llm.ToolCall{
 			toolCall("c1", "jira_search_issues", `{"q":"huge"}`),
 		}},
-		// Iteration 2: four more observations — exactly the newest set the
-		// guard must never touch.
+		// Iteration 2: the four newest observations, which must stay untouched.
 		{kind: toolsCall, toolCalls: []llm.ToolCall{
 			toolCall("c2", "jira_search_issues", `{"q":"s2"}`),
 			toolCall("c3", "jira_search_issues", `{"q":"s3"}`),
 			toolCall("c4", "jira_search_issues", `{"q":"s4"}`),
 			toolCall("c5", "jira_search_issues", `{"q":"s5"}`),
 		}},
-		// Before iteration 3's generation the guard fires; this is its
-		// utility-model summarization call.
+		// The guard's summarization call, before iteration 3.
 		summarizeStep,
-		// Iteration 3: the model answers over the compacted transcript.
+		// Iteration 3: answer over the compacted transcript.
 		{
 			kind: toolsCall,
 			text: "ATLAS-huge is blocked; details in the follow-ups.",
 			assert: func(t *testing.T, call recordedCall) {
 				t.Helper()
-				// The estimate is back under budget before this generation.
+				// Back under budget before this generation.
 				if got := estimateTranscriptTokens(call); got > compactionBudget {
 					t.Errorf("transcript estimate before the post-compaction generation = %d tokens, want <= %d",
 						got, compactionBudget)
 				}
-				// The newest observations are spared, verbatim.
+				// The newest observations are spared verbatim.
 				for _, q := range []string{"s2", "s3", "s4", "s5"} {
 					if m, ok := findToolMessage(call, "c"+q[1:]); !ok || !strings.Contains(m.Content, "obs-"+q) {
 						t.Errorf("recent observation for %q was altered or lost", q)
@@ -131,7 +115,6 @@ func compactionScript(t *testing.T, summarizeStep providerStep) []providerStep {
 	}
 }
 
-// findToolMessage returns the tool message answering the given tool_call_id.
 func findToolMessage(call recordedCall, toolCallID string) (llm.Message, bool) {
 	for _, m := range call.messages {
 		if m.Role == llm.RoleTool && m.ToolCallID == toolCallID {
@@ -167,7 +150,7 @@ func TestRunCompactsOldObservationsOverBudget(t *testing.T) {
 	if err := o.Run(context.Background(), seeded.runID); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	// loop ×3, compaction summary, completeness check, citation pass.
+	// loop x3, compaction summary, completeness check, citation pass.
 	if provider.callCount() != 6 {
 		t.Fatalf("provider calls = %d, want 6", provider.callCount())
 	}
@@ -175,8 +158,7 @@ func TestRunCompactsOldObservationsOverBudget(t *testing.T) {
 		t.Fatalf("status = %q, want completed; error = %v", run.status, run.errText)
 	}
 
-	// The post-compaction generation saw the summary in place of the huge
-	// observation — marked as lossy, with the original text gone.
+	// The summary replaces the huge observation, marked as lossy.
 	postCompaction := provider.call(t, 3)
 	compacted, ok := findToolMessage(postCompaction, "c1")
 	if !ok {
@@ -192,7 +174,6 @@ func TestRunCompactsOldObservationsOverBudget(t *testing.T) {
 		t.Error("compacted observation still carries the original bulk")
 	}
 
-	// The context_compaction event: full replacement text, budget accounting.
 	events := loadEvents(t, pool, seeded.runID)
 	compactions := eventsOfType(events, agent.EventContextCompaction)
 	if len(compactions) != 1 {
@@ -218,9 +199,7 @@ func TestRunCompactsOldObservationsOverBudget(t *testing.T) {
 	if entry["tool_call_id"] != "c1" {
 		t.Errorf("compacted tool_call_id = %v, want c1 (the OLDEST observation)", entry["tool_call_id"])
 	}
-	// The payload carries the replacement verbatim — byte-identical to what
-	// the live transcript now holds. This is what makes replay a substitution
-	// rather than a re-derivation.
+	// The payload holds the replacement verbatim, so replay substitutes rather than re-derives.
 	if content, _ := entry["content"].(string); content != compacted.Content {
 		t.Errorf("event replacement text differs from the live transcript's:\n got %q\nwant %q",
 			truncateForMessage(content), truncateForMessage(compacted.Content))
@@ -229,7 +208,6 @@ func TestRunCompactsOldObservationsOverBudget(t *testing.T) {
 		t.Errorf("original_chars = %v, want >= 40000 (the observation that was replaced)", entry["original_chars"])
 	}
 
-	// The summarization is accounted for under its own purpose.
 	purposes := purposesOf(loadLLMCalls(t, pool, seeded.runID))
 	want := []string{agent.PurposeAgentLoop, agent.PurposeAgentLoop, agent.PurposeContextCompaction,
 		agent.PurposeAgentLoop, agent.PurposeCompletenessCheck, agent.PurposeAnswerCitations}
@@ -237,8 +215,7 @@ func TestRunCompactsOldObservationsOverBudget(t *testing.T) {
 		t.Errorf("llm_calls purposes = %v, want %v", purposes, want)
 	}
 
-	// The replay invariant: the transcript rebuilt from run_events alone is
-	// EXACTLY the one the loop handed the provider on its last call.
+	// Replay invariant: run_events rebuild exactly the last transcript sent to the provider.
 	final := provider.lastCall(t)
 	system, messages, err := agent.ReconstructTranscript(events)
 	if err != nil {
@@ -250,9 +227,7 @@ func TestRunCompactsOldObservationsOverBudget(t *testing.T) {
 	assertSameTranscript(t, messages, final.messages)
 }
 
-// The guard must keep working exactly when the provider is degraded: a failed
-// compaction summarization degrades to a marked hard cut, the event still
-// carries the replacement verbatim, and replay still matches.
+// A failed summarization degrades to a marked hard cut; replay still matches.
 func TestRunCompactionFallsBackWhenSummarizerFails(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")

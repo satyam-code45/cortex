@@ -9,22 +9,11 @@ import (
 	"cortex/internal/tools/notion"
 )
 
-// A7 — indexing reads through the source's own FetchAll.
-//
-// The crawl is new, untested surface that feeds the whole vector index: a
-// document whose ExternalID or URL is wrong here produces a citation that points
-// at nothing, and one whose body is empty is silently absent from every search.
-// The contract is tools.Document — a stable id, a title, a clickable URL, the
-// flattened body and a timestamp — plus the two things the crawl owes the
-// pipeline: it must not present trashed pages as current, and one unreadable
-// page must not cost the whole index.
-
 const retroPageID = "7d21ee90-4f11-4c33-a2b7-9c0a1d5e2f88"
 
 var (
 	pathRetroBlocks = "/v1/blocks/" + retroPageID + "/children"
-	// The nested block appears in both pages' block fixtures, so its children
-	// are fetched once per page.
+	// The nested block appears in both pages, so it is fetched twice.
 	nestedTwice = fixtureRoute("blocks_nested.json", "blocks_nested.json")
 )
 
@@ -46,8 +35,7 @@ func TestNotionFetchAllBuildsIndexableDocuments(t *testing.T) {
 		t.Fatalf("FetchAll: %v", err)
 	}
 
-	// The fixture holds three pages, one of them in the trash. Indexing a
-	// trashed page would make deleted content citable as current.
+	// Three pages in the fixture, one trashed.
 	if len(docs) != 2 {
 		t.Fatalf("documents = %d, want 2 (the trashed page must be skipped)\n%+v", len(docs), docs)
 	}
@@ -61,8 +49,7 @@ func TestNotionFetchAllBuildsIndexableDocuments(t *testing.T) {
 	if plan.Source != "notion" {
 		t.Errorf("source = %q, want notion", plan.Source)
 	}
-	// The upsert key: it must be the page id, not the title, or a renamed page
-	// becomes a second document.
+	// The upsert key must be the page id, or a renamed page duplicates.
 	if plan.ExternalID != testPageID {
 		t.Errorf("external id = %q, want the page id %q", plan.ExternalID, testPageID)
 	}
@@ -75,8 +62,7 @@ func TestNotionFetchAllBuildsIndexableDocuments(t *testing.T) {
 	if plan.Timestamp == nil || plan.Timestamp.UTC().Format("2006-01-02T15:04:05Z") != testPageEdited {
 		t.Errorf("timestamp = %v, want %s", plan.Timestamp, testPageEdited)
 	}
-	// The body is the flattened markdown, nested blocks included — the same
-	// text the live notion_get_page tool would show.
+	// Body is the flattened markdown, nested blocks included.
 	for _, want := range []string{testPageTitle, "Nordwind Payments", "ATLAS-101"} {
 		if !strings.Contains(plan.Content, want) {
 			t.Errorf("content does not carry %q\n%s", want, plan.Content)
@@ -89,8 +75,7 @@ func TestNotionFetchAllBuildsIndexableDocuments(t *testing.T) {
 	}
 }
 
-// One page moved to the trash between the search and the block fetch must not
-// cost the entire crawl — the next run picks it up anyway.
+// One unreadable page must not fail the whole crawl.
 func TestNotionFetchAllSkipsAPageItCannotRead(t *testing.T) {
 	fake := newFakeNotion(t, map[string]*route{
 		pathSearch:      fixtureRoute("search_pages.json"),
@@ -113,7 +98,7 @@ func TestNotionFetchAllSkipsAPageItCannotRead(t *testing.T) {
 	}
 }
 
-// The cap is what keeps a crawl bounded in time and OpenAI spend (A7).
+// The cap bounds crawl time and embedding spend.
 func TestNotionFetchAllRespectsTheDocumentCap(t *testing.T) {
 	fake := newFakeNotion(t, map[string]*route{
 		pathSearch:      fixtureRoute("search_pages.json"),
@@ -129,8 +114,7 @@ func TestNotionFetchAllRespectsTheDocumentCap(t *testing.T) {
 	if len(docs) != 1 {
 		t.Fatalf("documents = %d, want 1 under a cap of 1\n%+v", len(docs), docs)
 	}
-	// The cap has to bound the crawl, not just the returned slice: the second
-	// page's blocks must never be fetched.
+	// The cap bounds fetching, not just the returned slice.
 	if n := len(fake.requestsTo(pathRetroBlocks)); n != 0 {
 		t.Errorf("requests for the capped-out page's blocks = %d, want 0", n)
 	}

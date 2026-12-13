@@ -13,25 +13,12 @@ import (
 	"cortex/internal/tools"
 )
 
-// ForUser with a partial, absent, or un-asked-for demo workspace.
-//
-// Two defects closed here. A fresh account used to BE demo mode, which made the
-// deployment owner's real Jira and mailbox the default identity of every new
-// user; and NewRegistryBuilder used to reject a nil demo registry, which made a
-// server with no demo workspace unbuildable.
-//
-// The contract:
-//
-//   - nothing connected and no demo, or nothing connected and the demo not
-//     asked for → ErrNoSourcesConnected. A sentinel, NOT an empty registry that
-//     runs successfully and answers out of thin air.
-//   - nothing connected, the demo asked for, and a demo exists → the demo
-//     registry.
-//   - anything connected → that user's own sources, whether or not this
-//     deployment has a demo workspace.
+// ForUser with a partial, absent, or un-asked-for demo workspace:
+//   - nothing connected, demo absent or not asked for: ErrNoSourcesConnected.
+//   - nothing connected, demo asked for and present: the demo registry.
+//   - anything connected: the user's own sources.
 
-// newBuilderWithDemo wires a RegistryBuilder over an explicit demo registry,
-// which may be nil — a deployment with no demo workspace.
+// newBuilderWithDemo wires a RegistryBuilder over demo, which may be nil.
 func newBuilderWithDemo(t *testing.T, pool *pgxpool.Pool, demo *tools.Registry) (*connections.RegistryBuilder, *connections.Service) {
 	t.Helper()
 	svc := newTestService(t, pool)
@@ -48,8 +35,6 @@ func newBuilderWithDemo(t *testing.T, pool *pgxpool.Pool, demo *tools.Registry) 
 	return builder, svc
 }
 
-// A nil demo registry is legal. It makes demo mode unreachable; it does not
-// make the server unbuildable.
 func TestNewRegistryBuilderAcceptsANilDemoRegistry(t *testing.T) {
 	// No database: the constructor only validates its configuration.
 	builder, err := connections.NewRegistryBuilder(connections.RegistryBuilderConfig{
@@ -64,8 +49,6 @@ func TestNewRegistryBuilderAcceptsANilDemoRegistry(t *testing.T) {
 		t.Fatal("NewRegistryBuilder returned a nil builder with a nil error")
 	}
 
-	// The Service is still required: without it there is nothing to read a
-	// user's connections from.
 	if _, err := connections.NewRegistryBuilder(connections.RegistryBuilderConfig{
 		Logger: discardLogger(),
 	}); err == nil {
@@ -79,12 +62,11 @@ func TestForUserResolvesSourcesAcrossDemoConfigurations(t *testing.T) {
 
 	tests := []struct {
 		name string
-		// demoConfigured is whether this deployment has a demo workspace at
-		// all — the nil-vs-present demo registry.
+		// demoConfigured: the deployment has a demo registry.
 		demoConfigured bool
-		// connectJira is whether the user has connected a source of their own.
+		// connectJira: the user connected a source of their own.
 		connectJira bool
-		// useDemo is whether the user explicitly asked for the demo workspace.
+		// useDemo: the user asked for the demo workspace.
 		useDemo bool
 
 		wantErrNoSources bool
@@ -93,23 +75,18 @@ func TestForUserResolvesSourcesAcrossDemoConfigurations(t *testing.T) {
 		wantTools        []string
 	}{
 		{
-			// The new account on a bring-your-own-sources deployment. There is
-			// nothing to search, so the run must never start: the sentinel is
-			// what the chat handler turns into 409 no_sources_connected.
+			// New account, nothing to search: the chat handler turns this into a 409.
 			name:             "nothing connected and no demo is the sentinel",
 			wantErrNoSources: true,
 		},
 		{
-			// The demo exists, but this user never asked for it. Inheriting
-			// it is exactly the defect this closes.
+			// A demo exists but the user never asked for it.
 			name:             "nothing connected and a demo not asked for is the same sentinel",
 			demoConfigured:   true,
 			wantErrNoSources: true,
 		},
 		{
-			// Asking for a demo the deployment does not have cannot silently
-			// succeed with an empty registry: that produces a confident answer
-			// drawn from nothing.
+			// Must not succeed with an empty registry.
 			name:             "asking for a demo this deployment lacks is the sentinel",
 			useDemo:          true,
 			wantErrNoSources: true,
@@ -122,8 +99,7 @@ func TestForUserResolvesSourcesAcrossDemoConfigurations(t *testing.T) {
 			wantTools:      demoToolNames,
 		},
 		{
-			// The user's own sources answer, and the absence of a demo
-			// workspace is irrelevant to them.
+			// The user's own sources answer.
 			name:          "a connected source answers on a deployment with no demo",
 			connectJira:   true,
 			wantMode:      agent.ModeUser,
@@ -131,8 +107,7 @@ func TestForUserResolvesSourcesAcrossDemoConfigurations(t *testing.T) {
 			wantTools:     jiraToolNames,
 		},
 		{
-			// ... and the presence of one is equally irrelevant: a user with
-			// connections never gets demo tools mixed in.
+			// A user with connections never gets demo tools mixed in.
 			name:           "a connected source answers the same way when a demo exists",
 			demoConfigured: true,
 			connectJira:    true,
@@ -195,9 +170,8 @@ func TestForUserResolvesSourcesAcrossDemoConfigurations(t *testing.T) {
 	}
 }
 
-// On a demo-less deployment the demo toggle is inert in both positions: a user
-// with their own source connected answers from it whether the stale flag is on
-// or off, and the run is labelled user mode either way.
+// On a demo-less deployment a stale demo toggle is inert: the user's own
+// source answers and the run is user mode.
 func TestForUserDemoToggleOnADemolessDeployment(t *testing.T) {
 	pool := testPool(t)
 	builder, svc := newBuilderWithDemo(t, pool, nil)
@@ -205,15 +179,8 @@ func TestForUserDemoToggleOnADemolessDeployment(t *testing.T) {
 	jiraSite := newFakeJiraSite(t)
 	saveJira(t, svc, userID, jiraSite.server.URL, "owner@example.com", "their-token")
 
-	// A toggle with no demo behind it is inert, and their own Jira answers.
-	//
-	// The API refuses to switch the toggle ON where there is no demo, so this
-	// state is reached one way: the operator removed the demo credentials from
-	// a deployment whose users had already opted in, leaving the stored row
-	// true. Treating it as demo mode would lock every one of those users out
-	// of a source they can see connected on the Connections page — and the UI
-	// hides the toggle when there is no demo, so they could not clear it.
-	// Their own sources are the honest answer, reported honestly as user mode.
+	// Reached when the operator removes demo credentials after users opted in.
+	// The UI hides the toggle then, so it must not lock them out.
 	if err := svc.SetUseDemo(context.Background(), userID, true); err != nil {
 		t.Fatalf("SetUseDemo: %v", err)
 	}
@@ -243,8 +210,7 @@ func TestForUserDemoToggleOnADemolessDeployment(t *testing.T) {
 	}
 }
 
-// HasSources answers the same question the chat handler asks before creating a
-// run row, and must agree with ForUser in every configuration.
+// HasSources must agree with ForUser in every configuration.
 func TestHasSourcesMatchesForUser(t *testing.T) {
 	tests := []struct {
 		name        string

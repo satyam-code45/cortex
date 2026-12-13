@@ -18,33 +18,20 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// Per-source write enablement.
-//
-// The claim under test is structural, not behavioural: a run whose owner has not
-// explicitly enabled writes for a source has NO write tool in its registry at
-// all. Not a disabled one, not one that refuses — absent, so the model cannot
-// name it. The same flag gates the executors, because revoking permission has to
-// mean revoking it for an approval already granted.
-//
-// Demo mode gets the guarantee by a second, independent route: the demo registry
-// is assembled from read tools only, and the demo workspace is a real Jira site
-// and a real mailbox belonging to a real person.
+// Per-source write enablement. Without writes enabled a run's registry has no
+// write tool at all, and the same flag gates the executors. Demo mode never
+// gets write tools.
 
-// jiraWriteToolNames is the full Jira write set.
 var jiraWriteToolNames = []string{
 	"jira_add_comment", "jira_create_issue", "jira_transition_issue", "jira_update_issue",
 }
 
-// notionWriteToolNames is the full Notion write set.
 var notionWriteToolNames = []string{"notion_append_to_page", "notion_create_page"}
 
-// gmailWriteToolNames is the full Gmail write set.
 var gmailWriteToolNames = []string{"gmail_send_email"}
 
-// fakeJiraWriteSite is an httptest Jira answering the two reads a write-enabled
-// connection needs: the project list (registry construction) and mypermissions
-// (write readiness). Every write verb is recorded and refused, because nothing
-// in this file may perform one.
+// fakeJiraWriteSite is an httptest Jira answering the project list and
+// mypermissions. Every write verb is recorded and refused.
 type fakeJiraWriteSite struct {
 	server *httptest.Server
 
@@ -124,7 +111,6 @@ func (f *fakeJiraWriteSite) mutationsSeen() []string {
 	return slices.Clone(f.mutations)
 }
 
-// writeToolNames returns the registry's proposing tools.
 func writeToolNames(r *tools.Registry) []string { return r.WriteNames() }
 
 // enableWrites flips the per-source flag directly, standing in for the endpoint.
@@ -135,7 +121,6 @@ func enableWrites(t *testing.T, svc *connections.Service, userID uuid.UUID, sour
 	}
 }
 
-// saveNotion stores a Notion connection.
 func saveNotion(t *testing.T, svc *connections.Service, userID uuid.UUID, token string) {
 	t.Helper()
 	err := svc.Save(context.Background(), userID, connections.SourceNotion,
@@ -146,8 +131,7 @@ func saveNotion(t *testing.T, svc *connections.Service, userID uuid.UUID, token 
 	}
 }
 
-// saveGmailWithScopes stores a Gmail connection carrying an explicit scope set,
-// which is what decides whether the send tool may be registered.
+// saveGmailWithScopes stores a Gmail connection with an explicit scope set.
 func saveGmailWithScopes(t *testing.T, svc *connections.Service, userID uuid.UUID, scopes string) {
 	t.Helper()
 	err := svc.Save(context.Background(), userID, connections.SourceGmail,
@@ -158,13 +142,9 @@ func saveGmailWithScopes(t *testing.T, svc *connections.Service, userID uuid.UUI
 	}
 }
 
-// ---------------------------------------------------------------------------
-// the tools are absent unless writes were enabled
-// ---------------------------------------------------------------------------
+// --- the tools are absent unless writes were enabled ---
 
-// With writes_enabled=false — the default for every connection — the
-// registry holds the read tools and nothing else. A run cannot even name a write
-// tool, so no prompt produces a proposal.
+// With writes_enabled=false (the default) the registry holds only read tools.
 func TestWriteToolsAreAbsentUntilWritesAreEnabled(t *testing.T) {
 	pool := testPool(t)
 	site := newFakeJiraWriteSite(t)
@@ -183,7 +163,6 @@ func TestWriteToolsAreAbsentUntilWritesAreEnabled(t *testing.T) {
 		t.Errorf("registry names = %v, want exactly the read set %v", got, jiraToolNames)
 	}
 
-	// And no executor exists either: an approval could not be carried out.
 	writers, err := builder.WritersForUser(context.Background(), userID)
 	if err != nil {
 		t.Fatalf("WritersForUser: %v", err)
@@ -196,8 +175,6 @@ func TestWriteToolsAreAbsentUntilWritesAreEnabled(t *testing.T) {
 	}
 }
 
-// Enabling writes for one source registers that source's
-// write tools and nobody else's.
 func TestEnablingWritesRegistersOnlyThatSourcesWriteTools(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -216,7 +193,6 @@ func TestEnablingWritesRegistersOnlyThatSourcesWriteTools(t *testing.T) {
 			builder, svc := newBuilder(t, pool, google)
 			userID := insertUser(t, pool)
 
-			// All three sources connected, so "only that source" is assertable.
 			saveJira(t, svc, userID, site.server.URL, "satyam@example.com", "their-jira-token-0042")
 			saveNotion(t, svc, userID, "ntn_users_own_integration_token_0042")
 			saveGmailWithScopes(t, svc, userID, gmail.ScopeReadonly+" "+gmail.ScopeSend)
@@ -240,8 +216,6 @@ func TestEnablingWritesRegistersOnlyThatSourcesWriteTools(t *testing.T) {
 				}
 			}
 
-			// The executors match the tools, one per action, and only for the
-			// enabled source.
 			writers, err := builder.WritersForUser(context.Background(), userID)
 			if err != nil {
 				t.Fatalf("WritersForUser: %v", err)
@@ -256,10 +230,7 @@ func TestEnablingWritesRegistersOnlyThatSourcesWriteTools(t *testing.T) {
 	}
 }
 
-// Gmail writes need the send scope on the token itself. A connection
-// made before writes were enabled carries a readonly-only token, so the send
-// tool stays out of the registry even with the flag on — the alternative is a
-// proposal a person approves and Google then refuses.
+// A readonly Gmail token keeps the send tool out even with writes enabled.
 func TestGmailWritesNeedTheSendScopeOnTheStoredToken(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -293,8 +264,7 @@ func TestGmailWritesNeedTheSendScopeOnTheStoredToken(t *testing.T) {
 				t.Errorf("write tools = %v, want %v", got, tt.wantWrites)
 			}
 
-			// The read tools are unaffected either way: enabling writes must
-			// never cost a user their read access.
+			// Enabling writes never costs read access.
 			for _, name := range gmailToolNames {
 				if _, ok := registry.Get(name); !ok {
 					t.Errorf("%s is missing; the read path must be untouched", name)
@@ -304,15 +274,12 @@ func TestGmailWritesNeedTheSendScopeOnTheStoredToken(t *testing.T) {
 	}
 }
 
-// Writes are never available in demo mode. The demo registry is
-// assembled from read tools only, and a demo-mode user has no executors —
-// the demo credentials are not theirs to write with.
+// Demo mode never has write tools or executors.
 func TestDemoModeHasNoWriteToolsAndNoWriters(t *testing.T) {
 	pool := testPool(t)
 	site := newFakeJiraWriteSite(t)
 	builder, svc := newBuilder(t, pool, nil)
 
-	// A user who has opted into the demo workspace.
 	fresh := insertUser(t, pool)
 	if err := svc.SetUseDemo(context.Background(), fresh, true); err != nil {
 		t.Fatalf("SetUseDemo: %v", err)
@@ -332,9 +299,7 @@ func TestDemoModeHasNoWriteToolsAndNoWriters(t *testing.T) {
 		t.Errorf("demo writers = %d, want 0", writers.Len())
 	}
 
-	// And a user who connected their own Jira, enabled writes, and then turned
-	// the demo workspace on is back on somebody else's data: no writes there
-	// either, even though their own connection has the flag set.
+	// A user with write-enabled Jira who toggles demo on gets no writes either.
 	toggled := insertUser(t, pool)
 	saveJira(t, svc, toggled, site.server.URL, "satyam@example.com", "their-jira-token-0042")
 	enableWrites(t, svc, toggled, connections.SourceJira)
@@ -358,7 +323,6 @@ func TestDemoModeHasNoWriteToolsAndNoWriters(t *testing.T) {
 	}
 }
 
-// A write-enabled connection never lends its write tools to another user.
 func TestWriteToolsAreNeverBorrowedFromAnotherUser(t *testing.T) {
 	pool := testPool(t)
 	site := newFakeJiraWriteSite(t)
@@ -380,13 +344,9 @@ func TestWriteToolsAreNeverBorrowedFromAnotherUser(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// write readiness
-// ---------------------------------------------------------------------------
+// --- write readiness ---
 
-// Jira write enablement verifies the account's permissions via
-// /rest/api/3/mypermissions and refuses without them, so a user is never told
-// writes are on for an account Jira will refuse.
+// Jira readiness checks /rest/api/3/mypermissions and refuses without them.
 func TestJiraWriteReadinessChecksPermissions(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -430,8 +390,7 @@ func TestJiraWriteReadinessChecksPermissions(t *testing.T) {
 				t.Fatalf("CheckWriteReadiness: %v", err)
 			}
 
-			// The check is a read, and it asks Jira explicitly which permissions
-			// it wants (an omitted list is a 400, not "all of them").
+			// Jira requires an explicit permissions list (omitting it is a 400).
 			asked := site.permissionsAsked()
 			if len(asked) == 0 {
 				t.Fatal("mypermissions was never called; the permission check did not happen")
@@ -448,8 +407,7 @@ func TestJiraWriteReadinessChecksPermissions(t *testing.T) {
 	}
 }
 
-// Gmail readiness is the send scope, and the message points at the
-// only thing that can grant it — a fresh consent screen.
+// Gmail readiness is the send scope; the message points to re-consent.
 func TestGmailWriteReadinessRequiresTheSendScope(t *testing.T) {
 	pool := testPool(t)
 	builder, svc := newBuilder(t, pool, nil)
@@ -470,10 +428,7 @@ func TestGmailWriteReadinessRequiresTheSendScope(t *testing.T) {
 	}
 }
 
-// Notion has no capability endpoint, so there is nothing to pre-check
-// and enablement proceeds. The one alternative — attempting a real write to find
-// out — is the exact unattended side effect this day exists to prevent, so the
-// readiness check must make no request at all.
+// Notion has no capability endpoint, so readiness must make no request at all.
 func TestNotionWriteReadinessMakesNoRequest(t *testing.T) {
 	pool := testPool(t)
 	var calls int
@@ -507,8 +462,7 @@ func TestNotionWriteReadinessMakesNoRequest(t *testing.T) {
 	}
 }
 
-// Readiness on a source that was never connected is a missing connection, not a
-// permission problem — the endpoint answers 404 rather than 409 on it.
+// An unconnected source is a missing connection (404), not a permission problem.
 func TestWriteReadinessOnAnUnconnectedSource(t *testing.T) {
 	pool := testPool(t)
 	builder, _ := newBuilder(t, pool, nil)

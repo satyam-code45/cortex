@@ -33,10 +33,7 @@ type InsertDocumentChunkParams struct {
 	Embedding  string    `json:"embedding"`
 }
 
-// The embedding arrives as pgvector's text form and is cast in SQL. Passing it
-// as text keeps pgx out of the business of knowing the vector type's OID (which
-// is dynamic, since vector comes from an extension) at the cost of one cast per
-// row on a path that is already dominated by the embedding API call.
+// Embedding passed as text and cast in SQL, so pgx needn't know the extension's dynamic OID.
 func (q *Queries) InsertDocumentChunk(ctx context.Context, arg InsertDocumentChunkParams) error {
 	_, err := q.db.Exec(ctx, insertDocumentChunk,
 		arg.DocumentID,
@@ -87,14 +84,8 @@ type SearchDocumentChunksRow struct {
 	Similarity      float64            `json:"similarity"`
 }
 
-// The join is the point: the vector index finds the chunk, and the
-// relational half supplies the title, URL and metadata that make it citable.
-// Doing both in one query is only possible because the vectors live in the same
-// Postgres as everything else.
-//
-// <=> is cosine DISTANCE (0 = identical), so similarity is 1 - distance and the
-// ordering is ascending. The operator must match the index's vector_cosine_ops
-// or the planner silently ignores the index.
+// <=> is cosine distance, so similarity = 1 - distance, ordered ascending.
+// The operator must match the index's vector_cosine_ops or the index is ignored.
 func (q *Queries) SearchDocumentChunks(ctx context.Context, arg SearchDocumentChunksParams) ([]SearchDocumentChunksRow, error) {
 	rows, err := q.db.Query(ctx, searchDocumentChunks, arg.QueryEmbedding, arg.Source, arg.ResultLimit)
 	if err != nil {

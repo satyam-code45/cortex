@@ -16,13 +16,8 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// Test support: a fake Gmail API and a fake Google token endpoint.
-//
-// No test in this package may touch the network — the fixtures under testdata/
-// are recorded response shapes, and every request is served by httptest. The
-// requests are recorded too — the contract constrains them: the bearer token,
-// the search query (including the optional GMAIL_QUERY_SCOPE narrowing) and the
-// message format are properties of what we send, not of what we parse.
+// Test support: a fake Gmail API and token endpoint. No test touches the
+// network; requests are recorded so tests can assert on what was sent.
 
 const (
 	testAccessToken  = "ya29.not-a-real-access-token"
@@ -50,10 +45,8 @@ type response struct {
 	body string
 }
 
-// route is the scripted response sequence for one path: the first request gets
-// responses[0], the second responses[1], and so on. A request past the end is a
-// test failure, which is what makes "how many times did the client call this?"
-// assertable.
+// route is the scripted response sequence for one path. A request past the
+// end fails the test, which makes call counts assertable.
 type route struct {
 	responses []response
 }
@@ -67,10 +60,8 @@ func fixtureRoute(names ...string) *route {
 	return r
 }
 
-// bodyRoute serves a single literal body with the given status.
-// sequenceRoute serves an explicit response sequence, for a path whose successive
-// responses differ — a paginated list, or a failure followed by a retry. Mirrors
-// the helper of the same name in the Jira test harness.
+// sequenceRoute serves an explicit response sequence, e.g. pagination or a
+// failure then a retry.
 func sequenceRoute(responses ...response) *route {
 	return &route{responses: responses}
 }
@@ -167,10 +158,8 @@ func (f *fakeGmail) requestCount() int {
 	return len(f.requests)
 }
 
-// tokenSource builds a TokenSource holding an access token that is valid for
-// the whole test, so no Gmail test depends on the OAuth path. The token
-// endpoint still points at the fake server: a test that accidentally triggers a
-// refresh gets a routing failure, not a call to Google.
+// tokenSource builds a TokenSource with a long-valid access token. An
+// accidental refresh hits the fake server, never Google.
 func (f *fakeGmail) tokenSource() *gmail.TokenSource {
 	f.t.Helper()
 	source, err := gmail.NewTokenSource(gmail.TokenSourceConfig{
@@ -193,11 +182,7 @@ func (f *fakeGmail) tokenSource() *gmail.TokenSource {
 	return source
 }
 
-// client builds a Client pointed at the fake API.
-//
-// MinInterval is negative to disable the request throttle: it exists to keep a
-// fan-out of metadata fetches under Gmail's per-user budget, and paying it per
-// request here would only slow the suite down.
+// client builds an unthrottled Client pointed at the fake API.
 func (f *fakeGmail) client(queryScope string) *gmail.Client {
 	f.t.Helper()
 	c, err := gmail.NewClient(gmail.Config{
@@ -215,9 +200,7 @@ func (f *fakeGmail) client(queryScope string) *gmail.Client {
 	return c
 }
 
-// testQueryScope is the scope tests build clients with: a client refuses to
-// construct without a scope unless the caller opts in with AllowUnscoped, so
-// the scoped client is the default subject here.
+// testQueryScope is the scope tests build clients with.
 const testQueryScope = "label:vantage-labs"
 
 // tool returns one tool by name, failing when it is not registered.

@@ -15,40 +15,17 @@ import (
 	"cortex/internal/store"
 )
 
-// The citation pass.
-//
-// The loop produces prose. This turns that prose into prose whose claims are
-// individually traceable: a second, structured call re-reads the answer against
-// the numbered list of everything the run actually fetched, and returns the same
-// answer with inline [n] markers plus a mapping from each marker to the evidence
-// it rests on.
-//
-// Two design points are worth stating, because both are easy to get wrong:
-//
-//   - The model never sees an evidence UUID. It cites by the sequence number it
-//     was shown (evidence.seq, assigned when the tool call landed). Handing a
-//     model opaque identifiers and asking it to copy them back is how you get
-//     citations that point at nothing.
-//   - The pass cannot fail the run. By the time it runs, the investigation has
-//     already made a dozen paid calls and produced a usable answer; losing that
-//     because a citation call timed out or returned malformed JSON would be a
-//     spectacularly bad trade. Every failure path stores the uncited draft.
+// The citation pass: a structured call re-reads the answer against the run's
+// numbered evidence and returns it with inline [n] markers. The model cites by
+// evidence.seq, never by UUID, and the pass never fails the run: every failure
+// stores the uncited draft.
 
-// maxEvidenceInPrompt caps the numbered list handed to the citation call.
-//
-// A long investigation can touch a hundred documents, and the list is sent in
-// full alongside the whole transcript. The cap is on the *listed* evidence only:
-// the rows all remain in the database and in the trace, they simply cannot be
-// cited. Ordering is by seq, so what survives is what the run found first, which
-// is also what its narrative is built on.
+// maxEvidenceInPrompt caps the evidence listed to the citation call (earliest
+// by seq). Rows beyond it stay stored but cannot be cited.
 const maxEvidenceInPrompt = 40
 
 // citationSchema is the structured-output contract for the citation pass.
-//
-// Strict mode (see llm.Schema) requires every property to be listed in
-// "required" and every object to set additionalProperties:false, which is why
-// there are no optional fields here — an empty claim string is expressible, an
-// absent one is not.
+// Strict mode requires every property in "required", so nothing is optional.
 var citationSchema = llm.Schema{
 	Name:        "cited_answer",
 	Description: "The final answer with inline [n] markers and the evidence each marker cites.",
@@ -121,33 +98,24 @@ type citation struct {
 
 // citationOutcome is what the citation pass hands to complete.
 type citationOutcome struct {
-	// Answer is the text to store: rewritten with markers when the pass ran,
-	// the untouched draft when it did not.
+	// Answer is the marked-up text, or the untouched draft if the pass did not run.
 	Answer    string
 	Citations []citation
 	// Dropped counts citations the validator refused.
 	Dropped int
-	// EvidenceCount is how many evidence items the pass was offered. It is the
-	// denominator that makes Dropped readable.
+	// EvidenceCount is how many evidence items the pass was offered.
 	EvidenceCount int
-	// Skipped explains why no citations were produced, and is empty when the
-	// pass ran normally. It is persisted in the run event so a trace shows the
-	// difference between "nothing was citable" and "the pass never ran".
+	// Skipped says why no citations were produced; empty when the pass ran.
 	Skipped string
 }
 
 // markerPattern matches an inline citation marker.
 var markerPattern = regexp.MustCompile(`\[(\d+)\]`)
 
-// cite runs the citation pass over a draft answer.
-//
-// It never returns an error: every failure degrades to the uncited draft with a
-// reason recorded on the outcome.
+// cite runs the citation pass over a draft answer. Failures degrade to the
+// uncited draft with a reason on the outcome.
 func (o *Orchestrator) cite(ctx context.Context, state *runState, draft string) citationOutcome {
-	// evidenceCount is captured as the rows load, so a failure AFTER that point
-	// still reports how much evidence the run actually had. Reporting zero there
-	// would say "nothing was citable" about a run with a dozen sources, which is
-	// the opposite of what happened and defeats the field's purpose.
+	// Set once rows load, so later failures still report the real evidence count.
 	evidenceCount := 0
 	uncited := func(reason string) citationOutcome {
 		return citationOutcome{Answer: draft, Skipped: reason, EvidenceCount: evidenceCount}
@@ -167,8 +135,7 @@ func (o *Orchestrator) cite(ctx context.Context, state *runState, draft string) 
 		return uncited("evidence could not be loaded")
 	}
 	if len(rows) == 0 {
-		// A run that answered from the conversation alone, or one whose every
-		// tool call failed. Nothing to cite is a legitimate outcome, not an error.
+		// Nothing to cite is a legitimate outcome, not an error.
 		return uncited("the run gathered no evidence")
 	}
 	evidenceCount = len(rows)
@@ -200,9 +167,7 @@ func (o *Orchestrator) cite(ctx context.Context, state *runState, draft string) 
 
 	answer, resolved, dropped := applyCitations(parsed, len(rows))
 	if dropped > 0 {
-		// The hallucinated-citation guard firing. Logged at warn because it is
-		// the signal that the model is inventing sources, which is the exact
-		// failure citations exist to make visible.
+		// The model cited evidence that does not exist.
 		o.logger.Warn("agent: dropped citations that did not resolve to evidence",
 			"run_id", state.runID, "dropped", dropped, "kept", len(resolved), "evidence", len(rows))
 	}
@@ -215,15 +180,8 @@ func (o *Orchestrator) cite(ctx context.Context, state *runState, draft string) 
 	for _, c := range resolved {
 		id, ok := byMarkerSeq[c.EvidenceSeq]
 		if !ok {
-			// Unreachable today: applyCitations range-checks against
-			// len(rows), and InsertEvidence numbers a run's evidence
-			// contiguously from 1, so a number in range always names a row.
-			//
-			// Logged rather than passed over silently because the failure it
-			// would represent is invisible from the outside: the answer keeps a
-			// rendered [n] marker while no citation row is written for it, so the
-			// trace shows a marker resolving to nothing. If evidence numbering
-			// ever gains gaps, this is the line that says so.
+			// Unreachable while evidence seq is contiguous from 1; logs if
+			// numbering ever gains gaps (the answer would keep a dangling marker).
 			o.logger.Error("agent: citation marker resolved to no evidence row",
 				"run_id", state.runID, "marker", c.Marker, "evidence_seq", c.EvidenceSeq)
 			continue
@@ -238,34 +196,16 @@ func (o *Orchestrator) cite(ctx context.Context, state *runState, draft string) 
 	return out
 }
 
-// applyCitations validates and renumbers a model-produced citation draft.
+// applyCitations validates and renumbers a model-produced citation draft:
+//  1. drops citations whose evidence_id is outside 1..evidenceCount;
+//  2. renumbers backed markers [1], [2], ... in order of appearance and deletes unbacked ones;
+//  3. drops citations whose marker never appears in the text.
 //
-// It is a pure function over the model's output — no database, no clock — which
-// is what makes the hallucinated-citation guard testable in isolation.
-//
-// Three things happen, in this order:
-//
-//  1. A citation whose evidence_id is not a number in 1..evidenceCount is
-//     dropped. This is the guard: the model is perfectly capable of citing
-//     evidence [9] in a run that gathered four items.
-//  2. The answer is scanned for [n] markers in order of appearance. A marker
-//     backed by a surviving citation is renumbered to the next free number
-//     starting at 1; a marker backed by nothing is deleted from the text.
-//     Renumbering is what makes the rendered answer read [1][2][3] rather than
-//     whatever numbers the model happened to pick, and it guarantees the markers
-//     and the citation list agree.
-//  3. A citation whose marker never appears in the text is dropped: it cannot be
-//     rendered, so persisting it would put a row in the trace that no part of
-//     the answer points at.
-//
-// Returns the rewritten answer, the surviving citations in marker order, and how
-// many were dropped.
+// Returns the rewritten answer, surviving citations in marker order, and the drop count.
 func applyCitations(draft citationDraft, evidenceCount int) (string, []resolvedCitation, int) {
 	dropped := 0
 
-	// The model addresses each citation by the marker it wrote into the text,
-	// so the text is the join key. A repeated marker is a contradiction (one
-	// marker cannot cite two things) and the first wins.
+	// Markers are the join key; for a repeated marker the first citation wins.
 	byMarker := make(map[int]draftCitation, len(draft.Citations))
 	for _, c := range draft.Citations {
 		number, ok := markerNumber(c.Marker)
@@ -317,8 +257,7 @@ func applyCitations(draft citationDraft, evidenceCount int) (string, []resolvedC
 	return answer, resolved, dropped
 }
 
-// markerNumber extracts the digits from a marker, accepting both "[3]" and "3"
-// because models write it both ways.
+// markerNumber extracts the digits from a marker; models write both "[3]" and "3".
 func markerNumber(marker string) (int, bool) {
 	trimmed := strings.TrimSpace(marker)
 	trimmed = strings.TrimSuffix(strings.TrimPrefix(trimmed, "["), "]")
@@ -334,45 +273,25 @@ var (
 	repeatedSpace          = regexp.MustCompile(`(\S)[ \t]{2,}`)
 )
 
-// tidyAfterRemoval repairs the whitespace a deleted marker leaves behind.
-//
-// Only called when a marker was actually removed: "the answer [4]." becoming
-// "the answer ." is the artefact being fixed.
-//
-// Both patterns require a non-space character immediately before the run they
-// collapse, which confines them to gaps left mid-line and keeps them away from
-// leading indentation. That matters more than it looks: the answer is Markdown,
-// and a rule that collapsed runs of spaces anywhere would re-indent a nested
-// list item up to its parent level and turn a four-space code block into a
-// paragraph — reformatting the model's deliberate structure while cleaning up
-// after ourselves. Trailing whitespace is left alone for the same reason: two
-// spaces at end of line is a Markdown hard break.
+// tidyAfterRemoval repairs whitespace a deleted marker leaves ("the answer .").
+// Patterns only match after a non-space char, so Markdown indentation and
+// trailing hard breaks are untouched.
 func tidyAfterRemoval(answer string) string {
 	answer = spaceBeforePunctuation.ReplaceAllString(answer, "$1$2")
 	answer = repeatedSpace.ReplaceAllString(answer, "$1 ")
 	return answer
 }
 
-// generateCitations makes the structured provider call.
-//
-// The injected turns are appended to state.messages here, exactly as generate
-// does, and recorded on the llm_call event. Both halves matter: pause/resume
-// rebuilds the transcript from these events to continue a run, so a turn that
-// entered the conversation without being recorded makes the replay diverge
-// from what the model actually saw.
+// generateCitations makes the structured provider call. Injected turns are
+// both appended to state.messages and recorded on the llm_call event, so replay matches.
 func (o *Orchestrator) generateCitations(
 	ctx context.Context,
 	state *runState,
 	draft string,
 	rows []store.Evidence,
 ) (llm.Response, error) {
-	// The evidence list is fenced for the same reason tool observations are, and
-	// the stakes here are higher rather than lower: this call's answer_markdown
-	// REPLACES the stored answer, so text that talks the model into rewriting it
-	// changes what the user is shown while the trace still looks like a normal
-	// run. Every snippet in the list is third-party text — a Jira comment, an
-	// email body, an indexed chunk — that anyone with access to those systems can
-	// write.
+	// Fence the evidence: snippets are third-party text, and this call's output
+	// replaces the stored answer, so injected instructions would be invisible.
 	injected := []llm.Message{
 		{Role: llm.RoleAssistant, Content: draft},
 		{Role: llm.RoleUser, Content: citationInstruction + "\n\nEVIDENCE\n" +
@@ -402,11 +321,8 @@ func (o *Orchestrator) generateCitations(
 	return resp, nil
 }
 
-// renderEvidence formats the numbered evidence list the model cites against.
-//
-// The number leading each line is evidence.seq, and it is the only handle the
-// model is given — everything else on the line exists so it can tell the items
-// apart and place each marker on the right claim.
+// renderEvidence formats the numbered evidence list; the leading number is
+// evidence.seq, the only handle the model cites by.
 func renderEvidence(rows []store.Evidence) string {
 	var b strings.Builder
 	for _, row := range rows {

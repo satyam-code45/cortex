@@ -9,16 +9,7 @@ import (
 	"cortex/internal/tools"
 )
 
-// Argument validation and canonicalization are the two pieces of the tool
-// contract the agent loop leans on hardest:
-//
-//   - Validate's message is not a log line, it is an observation the model reads
-//     and acts on, so it has to name the offending argument.
-//   - CanonicalJSON is the dedupe key. If two spellings of the same call
-//     canonicalize differently the loop pays twice for the same Jira round trip.
-
-// searchSchema mirrors the shape every Cortex tool schema has: a flat object of
-// scalars, with required fields and bounded numbers.
+// searchSchema mirrors a typical Cortex tool schema.
 const searchSchema = `{
   "type": "object",
   "properties": {
@@ -66,10 +57,7 @@ func TestValidate(t *testing.T) {
 			mentions: []string{"max_results", "integer"},
 		},
 		{
-			// JSON Schema has treated a zero fractional part as a valid integer
-			// since draft 6, and models do emit that form. CanonicalJSON already
-			// collapses 10 and 10.0 to one dedupe key, so rejecting it here would
-			// contradict our own canonicalization.
+			// Valid since JSON Schema draft 6, and matches CanonicalJSON.
 			name: "integer written as a float with no fractional part",
 			args: `{"jql":"x","max_results":25.0}`,
 		},
@@ -137,7 +125,7 @@ func TestValidate(t *testing.T) {
 			name:    "several problems are reported together",
 			args:    `{"max_results":"many","project":"ATLAS"}`,
 			wantErr: true,
-			// One round trip to fix three mistakes, not three.
+			// One round trip to fix all three.
 			mentions: []string{"jql", "max_results", "project"},
 		},
 	}
@@ -163,8 +151,7 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// A tool with no required arguments is legitimately called with nothing, and
-// providers spell that three different ways.
+// Providers spell "no arguments" several ways.
 func TestValidateAcceptsAbsentArguments(t *testing.T) {
 	schema := json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}}}`)
 	for _, args := range []string{``, `{}`, `null`, `  `} {
@@ -174,7 +161,6 @@ func TestValidateAcceptsAbsentArguments(t *testing.T) {
 	}
 }
 
-// The dedupe key: everything that differs only in spelling must collapse.
 func TestCanonicalJSON(t *testing.T) {
 	tests := []struct {
 		name string
@@ -204,8 +190,6 @@ func TestCanonicalJSON(t *testing.T) {
 	}
 }
 
-// Two spellings of the same call must produce the same key; two different calls
-// must not.
 func TestCanonicalJSONDedupeKey(t *testing.T) {
 	same := [][2]string{
 		{`{"jql":"project = ATLAS","max_results":10}`, `{"max_results":10,"jql":"project = ATLAS"}`},
@@ -251,7 +235,6 @@ func TestCanonicalJSONRejectsInvalidJSON(t *testing.T) {
 // registry
 // ---------------------------------------------------------------------------
 
-// stubTool is the smallest thing satisfying tools.Tool.
 type stubTool struct {
 	name   string
 	schema string
@@ -269,7 +252,6 @@ func (s stubTool) Execute(context.Context, json.RawMessage) (tools.Result, error
 	return tools.Result{Content: "ok"}, nil
 }
 
-// Wiring mistakes must surface at startup, not halfway through a paid run.
 func TestNewRegistryRejectsWiringMistakes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -288,8 +270,7 @@ func TestNewRegistryRejectsWiringMistakes(t *testing.T) {
 	}
 }
 
-// Definitions are sorted so prompts (and therefore provider-side prompt caching)
-// are reproducible.
+// Sorted definitions keep prompts stable for prompt caching.
 func TestRegistryDefinitionsAreSorted(t *testing.T) {
 	registry, err := tools.NewRegistry(stubTool{name: "zeta"}, stubTool{name: "alpha"}, stubTool{name: "mid"})
 	if err != nil {

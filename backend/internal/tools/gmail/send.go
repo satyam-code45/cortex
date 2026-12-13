@@ -13,23 +13,13 @@ import (
 	"cortex/internal/tools"
 )
 
-// Sending mail, as opposed to seeding it.
-//
-// InsertMessage, next door, puts a message straight into the mailbox with a
-// backdated Date header: it is how the demo fixtures get there, and it delivers
-// nothing to anybody. This file is the other thing entirely — mail that leaves
-// the account and arrives in a stranger's inbox, which is why it is the one
-// capability behind both a separate OAuth scope and the human approval gate.
+// Sending real mail (unlike InsertMessage), gated by its own OAuth scope and
+// human approval.
 
-// OutgoingMessage is a message to send.
-//
-// Every field is resolved before this struct is built: the sender address, the
-// threading headers, the recipient list. Nothing here is derived at send time,
-// because the payload a human approved is exactly what must go out.
+// OutgoingMessage is a fully resolved message to send; nothing is derived at
+// send time.
 type OutgoingMessage struct {
-	// From is the sender, which Gmail will overwrite with the authenticated
-	// account anyway; it is set explicitly so the approval card can state whose
-	// address the mail will appear to come from.
+	// From is shown on the approval card; Gmail overwrites it with the account.
 	From string
 	To   []string
 	Cc   []string
@@ -37,30 +27,20 @@ type OutgoingMessage struct {
 	Subject string
 	Body    string
 
-	// ThreadID places the message in an existing Gmail thread. Empty starts a
-	// new one.
+	// ThreadID places the message in an existing thread; empty starts a new one.
 	ThreadID string
-	// InReplyTo and References carry the RFC 5322 threading headers. Gmail's
-	// threadId alone is not enough: it groups the message in the sender's own
-	// mailbox, while these headers are what every OTHER mail client in the
-	// conversation uses to thread the reply. Sending one without the other
-	// produces a reply that looks threaded to us and orphaned to the recipient.
+	// InReplyTo and References thread the reply for other mail clients;
+	// threadId only groups it in our own mailbox.
 	InReplyTo  string
 	References string
 }
 
-// sendRequest is the body of POST /gmail/v1/users/me/messages/send.
 type sendRequest struct {
 	Raw      string `json:"raw"`
 	ThreadID string `json:"threadId,omitempty"`
 }
 
 // Send delivers a message and returns its new message and thread ids.
-//
-// It performs no validation beyond what the wire format requires: by the time a
-// message reaches here it has been validated at proposal time, shown to a human
-// in full, and approved. Re-deriving anything here would mean sending something
-// nobody saw.
 func (c *Client) Send(ctx context.Context, msg OutgoingMessage) (messageID, threadID string, err error) {
 	raw, err := buildOutgoing(msg, time.Now())
 	if err != nil {
@@ -78,7 +58,6 @@ func (c *Client) Send(ctx context.Context, msg OutgoingMessage) (messageID, thre
 	return sent.ID, sent.ThreadID, nil
 }
 
-// draftRequest is the body of POST /gmail/v1/users/me/drafts.
 type draftRequest struct {
 	Message sendRequest `json:"message"`
 }
@@ -109,27 +88,18 @@ func (c *Client) CreateDraft(ctx context.Context, msg OutgoingMessage) (draftID,
 type ReplyContext struct {
 	// ThreadID is the thread to send into.
 	ThreadID string
-	// MessageID is the original's RFC 5322 Message-ID header, which becomes the
-	// reply's In-Reply-To.
+	// MessageID is the original's Message-ID, used as the reply's In-Reply-To.
 	MessageID string
-	// References is the original's References chain with its Message-ID
-	// appended — the full ancestry, which is what long threads need to nest
-	// correctly rather than fanning out.
+	// References is the original's References chain plus its Message-ID.
 	References string
-	// Subject is the original subject, so a reply can inherit it.
+	// Subject is the original subject.
 	Subject string
-	// To is the original's sender, the natural recipient of a reply.
+	// To is the original's sender.
 	To string
 }
 
-// LookupReplyContext reads the threading facts off a message.
-//
-// A read, and deliberately called at PROPOSAL time rather than at send time: the
-// resolved thread and Message-ID become part of the payload a human approves, so
-// what executes is fully determined. Resolving it during execution would mean
-// the approved payload and the sent message could differ — if the thread moved,
-// or the message was deleted in between — which is precisely the gap the
-// approval gate is supposed to close.
+// LookupReplyContext reads the threading facts off a message. Called at
+// proposal time so the approved payload fully determines what is sent.
 func (c *Client) LookupReplyContext(ctx context.Context, messageID string) (*ReplyContext, error) {
 	id, err := normalizeMessageID(messageID)
 	if err != nil {
@@ -149,8 +119,7 @@ func (c *Client) LookupReplyContext(ctx context.Context, messageID string) (*Rep
 	references := strings.TrimSpace(msg.header("References"))
 	switch {
 	case rfcID == "":
-		// Nothing to thread against. Not an error: the reply still sends, it
-		// just starts its own chain, and saying so beats refusing.
+		// Nothing to thread against; the reply starts its own chain.
 		references = ""
 	case references == "":
 		references = rfcID
@@ -168,12 +137,6 @@ func (c *Client) LookupReplyContext(ctx context.Context, messageID string) (*Rep
 }
 
 // buildOutgoing renders an OutgoingMessage as a raw MIME message.
-//
-// Separate from BuildRFC5322 rather than a parameter on it. The fixture builder
-// takes one To, demands an explicit Date (an undated fixture cannot anchor a
-// timeline), and knows nothing about threading; outgoing mail takes recipient
-// lists, is always dated now, and lives or dies on its threading headers. Fusing
-// the two would produce a function whose every argument is conditional.
 func buildOutgoing(msg OutgoingMessage, now time.Time) (string, error) {
 	to := joinAddresses(msg.To)
 	if to == "" {
@@ -230,10 +193,6 @@ func joinAddresses(addresses []string) string {
 }
 
 // ParseRecipients validates and normalizes a recipient list.
-//
-// Called at proposal time, so a malformed address is a correctable observation
-// the model can fix on its next iteration rather than a failure discovered after
-// a human already approved the message.
 func ParseRecipients(field string, addresses []string) ([]string, error) {
 	out := make([]string, 0, len(addresses))
 	for _, address := range addresses {
@@ -251,8 +210,7 @@ func ParseRecipients(field string, addresses []string) ([]string, error) {
 	return out, nil
 }
 
-// AddressDomain returns the lowercased domain of an address, for the send
-// allowlist check.
+// AddressDomain returns the lowercased domain of an address.
 func AddressDomain(address string) (string, error) {
 	parsed, err := mail.ParseAddress(strings.TrimSpace(address))
 	if err != nil {

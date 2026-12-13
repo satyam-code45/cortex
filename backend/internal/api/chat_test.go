@@ -15,12 +15,7 @@ import (
 
 const testModel = "gpt-4o-test"
 
-// chatBody is the POST /api/chat success shape.
-//
-// Moving runs onto the queue removed `answer`: the handler enqueues and returns
-// immediately, so
-// there is nothing to answer with yet. The outcome is read from
-// GET /api/runs/{id}.
+// chatBody is the POST /api/chat success shape. The run outcome comes from GET /api/runs/{id}.
 type chatBody struct {
 	ConversationID string `json:"conversation_id"`
 	RunID          string `json:"run_id"`
@@ -54,8 +49,7 @@ func newChatRouter(db api.DB, enqueuer api.Enqueuer) http.Handler {
 	}))
 }
 
-// A bad request is rejected with 400 before any database work or enqueue
-// happens, so it needs no Postgres.
+// Bad requests are 400 before any database work or enqueue.
 func TestChatRejectsInvalidRequests(t *testing.T) {
 	tests := []struct {
 		name string
@@ -68,9 +62,7 @@ func TestChatRejectsInvalidRequests(t *testing.T) {
 		{name: "malformed JSON", body: `{"message":`},
 		{name: "conversation_id is not a uuid", body: `{"conversation_id":"not-a-uuid","message":"hi"}`},
 		{
-			// The zero UUID used to be the "not supplied" sentinel, so an explicit
-			// all-zeros id was indistinguishable from an absent field and silently
-			// started a new conversation instead of being rejected.
+			// An explicit zero UUID must be rejected, not treated as "start a new conversation".
 			name: "conversation_id is the zero uuid",
 			body: `{"conversation_id":"00000000-0000-0000-0000-000000000000","message":"hi"}`,
 		},
@@ -100,8 +92,7 @@ func TestChatRejectsInvalidRequests(t *testing.T) {
 	}
 }
 
-// The happy path is now an enqueue, not an answer: 202, a run in 'pending', the
-// user's message stored, and nothing the worker owns written yet.
+// The happy path: 202, a pending run, the user message stored, nothing the worker owns.
 func TestChatEnqueuesRun(t *testing.T) {
 	pool := testPool(t)
 	giveLLMKey(t, pool, devUserEmail)
@@ -125,8 +116,7 @@ func TestChatEnqueuesRun(t *testing.T) {
 		t.Fatalf("run_id %q is not a uuid: %v", got.RunID, err)
 	}
 
-	// The queued job must name the run that was just committed; a mismatch is a
-	// job that will look up a row that does not exist.
+	// The queued job must name the committed run.
 	if enqueuer.callCount() != 1 {
 		t.Fatalf("enqueued %d runs, want exactly 1", enqueuer.callCount())
 	}
@@ -193,8 +183,7 @@ func TestChatEnqueuesRun(t *testing.T) {
 		t.Error("agent_run finished_at is set on a pending run")
 	}
 
-	// Everything below belongs to the worker, and must not exist yet. Asserting
-	// zero here is what proves the handler stopped doing the loop's job.
+	// Worker-owned rows must not exist yet.
 	if n := queryInt(t, pool, `SELECT count(*) FROM llm_calls`); n != 0 {
 		t.Errorf("llm_calls = %d, want 0 (the worker makes the model calls)", n)
 	}
@@ -203,9 +192,7 @@ func TestChatEnqueuesRun(t *testing.T) {
 	}
 }
 
-// A failed enqueue must take the whole transaction with it. Otherwise a run row
-// exists that no worker will ever pick up: a question accepted and then silently
-// never answered.
+// A failed enqueue rolls back everything, or a run row would never be picked up.
 func TestChatFailedEnqueueRollsBackEverything(t *testing.T) {
 	pool := testPool(t)
 	giveLLMKey(t, pool, devUserEmail)
@@ -269,8 +256,7 @@ func TestChatContinuesExistingConversation(t *testing.T) {
 	}
 }
 
-// An unknown conversation_id must not create a run; it is a client error, not a
-// 202 and not a 500.
+// An unknown conversation_id is a client error and creates no run.
 func TestChatUnknownConversationIsClientError(t *testing.T) {
 	pool := testPool(t)
 	giveLLMKey(t, pool, devUserEmail)
@@ -294,8 +280,7 @@ func TestChatUnknownConversationIsClientError(t *testing.T) {
 	}
 }
 
-// A JSON content type is required so the endpoint is not a CORS-"simple"
-// request that any origin can POST without a preflight.
+// JSON content type is required so the POST is not a CORS-simple request.
 func TestChatRequiresJSONContentType(t *testing.T) {
 	t.Parallel()
 
@@ -317,8 +302,7 @@ func TestChatRequiresJSONContentType(t *testing.T) {
 			enqueuer := &stubEnqueuer{}
 			h := newChatRouter(&stubDB{}, enqueuer)
 
-			// An empty message keeps every case off the database: a request
-			// that clears the content-type check still stops at validation.
+			// An empty message keeps every case off the database.
 			req := localRequest(http.MethodPost, "/api/chat", strings.NewReader(`{"message":""}`))
 			if tt.contentType != "" {
 				req.Header.Set("Content-Type", tt.contentType)
@@ -336,8 +320,7 @@ func TestChatRequiresJSONContentType(t *testing.T) {
 	}
 }
 
-// An oversized body must be rejected before it is buffered into memory, and an
-// oversized message before it is persisted and replayed on every later turn.
+// Oversized bodies are rejected before buffering, oversized messages before persisting.
 func TestChatRejectsOversizedInput(t *testing.T) {
 	t.Parallel()
 

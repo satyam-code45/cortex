@@ -20,13 +20,12 @@ import (
 const (
 	// maxDocumentsLimit caps one page of the Sources listing.
 	maxDocumentsLimit = 100
-	// defaultDocumentsLimit is the page size when the caller names none.
+	// defaultDocumentsLimit is the page size when none is given.
 	defaultDocumentsLimit = 25
-	// snippetRunes is the length of the match-context snippet in a listing row.
+	// snippetRunes is the length of a listing row's match snippet.
 	snippetRunes = 200
 )
 
-// documentRow is one row of GET /api/documents.
 type documentRow struct {
 	ID              uuid.UUID  `json:"id"`
 	Source          string     `json:"source"`
@@ -36,23 +35,20 @@ type documentRow struct {
 	SourceTimestamp *time.Time `json:"source_timestamp"`
 }
 
-// documentsResponse is the GET /api/documents body: the page plus the counts
-// and freshness stamps the Sources view renders around it.
+// documentsResponse is the GET /api/documents body: the page plus counts and
+// freshness stamps.
 type documentsResponse struct {
 	Documents []documentRow `json:"documents"`
-	// Counts is per-source result counts under the same filters as the page,
-	// so the tabs and the list never disagree.
+	// Counts uses the same filters as the page, so tabs and list agree.
 	Counts map[string]int64 `json:"counts"`
-	// LastIndexed is when each source's content last actually changed.
+	// LastIndexed is when each source's content last changed.
 	LastIndexed map[string]time.Time `json:"last_indexed"`
-	// LastRefreshed is when the last index crawl finished, changed or not —
-	// the stamp next to the Refresh button. Null before the first crawl.
+	// LastRefreshed is when the last crawl finished, changed or not. Null before the first.
 	LastRefreshed *time.Time `json:"last_refreshed"`
 }
 
 // handleListDocuments lists indexed documents for the Sources view.
-//
-// GET /api/documents?source=&q=&limit=&offset= → 200 documentsResponse
+// GET /api/documents?source=&q=&limit=&offset=
 func (s *Server) handleListDocuments(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	ctx := r.Context()
@@ -85,9 +81,8 @@ func (s *Server) handleListDocuments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, logger, http.StatusInternalServerError, "failed to list documents")
 		return
 	}
-	// Counts share the search filter but never the source filter: the tabs
-	// show what each source holds under the current search, and a tab count
-	// that zeroes out the moment another tab is selected reads as a data bug.
+	// Counts share the search filter but not the source filter, so a tab count
+	// doesn't zero out when another tab is selected.
 	counts, err := q.CountDocumentsFiltered(ctx, store.CountDocumentsFilteredParams{
 		Query: query,
 	})
@@ -133,11 +128,10 @@ func (s *Server) handleListDocuments(w http.ResponseWriter, r *http.Request) {
 	for _, li := range lastIndexed {
 		resp.LastIndexed[li.Source] = li.LastIndexed.Time.UTC()
 	}
-	// Enqueuer nil = indexing not configured (the refresh handler 503s); the
-	// listing still works, just without a freshness stamp.
+	// Nil Enqueuer means indexing isn't configured; list without a freshness stamp.
 	if s.deps.Enqueuer != nil {
 		if finishedAt, ok, err := s.deps.Enqueuer.NewestFinalizedIndexJob(ctx); err != nil {
-			// The stamp is decoration on a listing that already succeeded.
+			// The stamp is optional; the listing already succeeded.
 			logger.Warn("documents: last refreshed lookup", "error", err)
 		} else if ok {
 			t := finishedAt.UTC()
@@ -147,7 +141,6 @@ func (s *Server) handleListDocuments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, logger, http.StatusOK, resp)
 }
 
-// documentDetail is the GET /api/documents/{id} body.
 type documentDetail struct {
 	ID              uuid.UUID  `json:"id"`
 	Source          string     `json:"source"`
@@ -159,7 +152,6 @@ type documentDetail struct {
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
-// handleGetDocument returns one document in full, for the detail drawer.
 func (s *Server) handleGetDocument(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 
@@ -196,23 +188,18 @@ func (s *Server) handleGetDocument(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// refreshResponse is the POST /api/documents/refresh success body.
 type refreshResponse struct {
 	Queued []string `json:"queued"`
 }
 
-// refreshCooldownResponse is the 429 body; RetryAfterSeconds drives the UI's
-// countdown.
+// refreshCooldownResponse is the 429 body; RetryAfterSeconds drives the UI countdown.
 type refreshCooldownResponse struct {
 	Error             string `json:"error"`
 	RetryAfterSeconds int    `json:"retry_after_seconds"`
 }
 
-// handleRefreshDocuments queues a reindex of every source, for any
-// authenticated user — the admin endpoint's user-facing sibling. What replaces
-// the admin check is a server-enforced cooldown: the three upstream APIs are
-// paginated and rate-limited, so a refresh more often than
-// INDEX_REFRESH_COOLDOWN buys 429s upstream, not freshness.
+// handleRefreshDocuments queues a reindex of every source for any user. A
+// server-enforced cooldown replaces the admin check: upstream APIs rate-limit.
 func (s *Server) handleRefreshDocuments(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 
@@ -221,7 +208,7 @@ func (s *Server) handleRefreshDocuments(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !hasJSONContentType(r) {
-		// Same CSRF posture as POST /api/chat: forcing a preflight.
+		// Force a CORS preflight, as POST /api/chat does.
 		writeError(w, logger, http.StatusUnsupportedMediaType, "content-type must be application/json")
 		return
 	}
@@ -245,9 +232,7 @@ func (s *Server) handleRefreshDocuments(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// A job may already be running (finalized-at only moves when one ends);
-	// River's UniqueOpts dedupe makes enqueueing beside it a no-op, so this
-	// needs no in-flight check of its own.
+	// River's UniqueOpts makes enqueueing beside a running job a no-op.
 	queued := make([]string, 0, len(s.deps.IndexSources))
 	for _, source := range s.deps.IndexSources {
 		if err := s.deps.Enqueuer.EnqueueIndexSource(r.Context(), source); err != nil {
@@ -261,23 +246,16 @@ func (s *Server) handleRefreshDocuments(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, logger, http.StatusAccepted, refreshResponse{Queued: queued})
 }
 
-// snippetAround windows content to snippetRunes around the first
-// case-insensitive occurrence of query; from the start when query is empty or
-// absent.
-//
-// The whole computation happens on runes. Byte indexes from a lowered copy
-// cannot be used on the original: strings.ToLower changes byte lengths for
-// case-expanding code points (Ⱥ is 2 bytes, ⱥ is 3), so a byte offset found in
-// the lowered string can point past the end of — or mid-rune into — the
-// original. unicode.ToLower per rune is a 1:1 mapping, keeping every index
-// aligned with the original content.
+// snippetAround windows content to snippetRunes around the first case-insensitive
+// match of query, or from the start. Works on runes: strings.ToLower can change
+// byte lengths (Ⱥ is 2 bytes, ⱥ is 3), so lowered byte offsets don't map back.
 func snippetAround(content, query string) string {
 	contentRunes := []rune(strings.TrimSpace(content))
 
 	start := 0
 	if query != "" {
 		if idx := runeIndexFold(contentRunes, []rune(query)); idx > 0 {
-			// Back off a little so the match has leading context.
+			// Leave some leading context before the match.
 			start = max(idx-snippetRunes/4, 0)
 		}
 	}
@@ -298,8 +276,7 @@ func snippetAround(content, query string) string {
 	return strings.ReplaceAll(snippet, "\n", " ")
 }
 
-// runeIndexFold returns the rune index of the first case-insensitive
-// occurrence of needle in haystack, or -1.
+// runeIndexFold returns the rune index of the first case-insensitive match, or -1.
 func runeIndexFold(haystack, needle []rune) int {
 	if len(needle) == 0 || len(needle) > len(haystack) {
 		return -1

@@ -13,17 +13,10 @@ import (
 	"cortex/internal/keys"
 )
 
-// The bring-your-own-key endpoints.
-//
-// The invariants under test belong to the HTTP contract rather than to any
-// handler internal, so they are asserted from the outside: the key is
-// validated with one live call before it is stored, the stored bytes are
-// ciphertext (never the key), no endpoint ever returns the key, a bad key is a
-// 422 carrying the provider's reason, and chat without a key is a 409 the
-// frontend can route on.
+// BYOK endpoints: a key is validated live before storage, stored encrypted, never
+// returned, rejected with 422 when bad, and chat without one is 409.
 
-// fakeOpenAI is an httptest stand-in for the models-list validation call: 200
-// for exactly one key, an OpenAI-shaped 401 for everything else.
+// fakeOpenAI accepts exactly one key and returns an OpenAI-shaped 401 for anything else.
 type fakeOpenAI struct {
 	server   *httptest.Server
 	validKey string
@@ -103,8 +96,7 @@ func TestPutLLMKeyValidatesEncryptsAndNeverEchoesTheKey(t *testing.T) {
 		t.Errorf("PUT response echoes the key: %q", rec.Body.String())
 	}
 
-	// Stored ciphertext differs from the plaintext and decrypts back to it
-	// under the configured secret.
+	// Stored ciphertext decrypts back to the key.
 	var ciphertext []byte
 	if err := pool.QueryRow(context.Background(),
 		`SELECT key_ciphertext FROM user_llm_keys`).Scan(&ciphertext); err != nil {
@@ -125,8 +117,7 @@ func TestPutLLMKeyValidatesEncryptsAndNeverEchoesTheKey(t *testing.T) {
 		t.Errorf("decrypted key = %q, want the stored key", plain)
 	}
 
-	// GET reports provider + last4 only — the key itself comes back from no
-	// endpoint, ever.
+	// GET reports provider and last4 only.
 	get := httptest.NewRecorder()
 	h.ServeHTTP(get, localRequest(http.MethodGet, "/api/settings/llm-key", nil))
 	if get.Code != http.StatusOK {
@@ -163,8 +154,7 @@ func TestPutLLMKeyValidatesEncryptsAndNeverEchoesTheKey(t *testing.T) {
 	}
 }
 
-// A key the provider rejects is a 422 carrying the provider's reason, and
-// nothing is stored.
+// A rejected key is 422 with the provider's reason, and nothing is stored.
 func TestPutLLMKeyRejectsAnInvalidKeyWith422(t *testing.T) {
 	pool := testPool(t)
 	fake := newFakeOpenAI(t, "sk-the-only-valid-key")
@@ -182,8 +172,7 @@ func TestPutLLMKeyRejectsAnInvalidKeyWith422(t *testing.T) {
 	}
 }
 
-// gemini is schema-legal but API-rejected until an implementation lands; junk
-// providers and empty keys are rejected before any live call.
+// gemini is accepted by the schema but rejected by the API; junk is rejected before any live call.
 func TestPutLLMKeyRejectsUnusableRequests(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -272,8 +261,7 @@ func TestLLMKeyDeleteAndAbsenceAre404Aware(t *testing.T) {
 	}
 }
 
-// Chat without a stored key is the exact 409 the frontend routes to settings —
-// and nothing is created: no conversation, no message, no run, no job.
+// Chat without a key is the 409 the frontend routes to settings, and creates nothing.
 func TestChatWithoutAKeyIs409LLMKeyRequired(t *testing.T) {
 	pool := testPool(t)
 	enqueuer := &stubEnqueuer{}

@@ -6,8 +6,7 @@ import (
 	"time"
 )
 
-// healthPingTimeout bounds the database check so an unreachable database fails
-// the health check quickly instead of hanging it.
+// healthPingTimeout makes an unreachable database fail the check fast.
 const healthPingTimeout = 2 * time.Second
 
 // handleHealthz reports service health, including database reachability.

@@ -18,16 +18,15 @@ import (
 )
 
 const (
-	// sessionTTL is how long a login lasts. Sessions are revocable rows, not
-	// signed tokens, so a long TTL costs nothing in exposure that logout and
-	// expiry don't already bound.
+	// sessionTTL is how long a login lasts. Sessions are revocable rows, so a long
+	// TTL is cheap.
 	sessionTTL = 30 * 24 * time.Hour
 	// stateTTL bounds one trip to Google's consent screen and back.
 	stateTTL = 10 * time.Minute
 )
 
-// handleGoogleLogin starts the sign-in flow: mint state + PKCE, park them in a
-// short-lived cookie, and send the browser to Google.
+// handleGoogleLogin parks state, PKCE and nonce in a short-lived cookie and
+// redirects to Google.
 func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 	state, err := auth.RandomState()
 	if err != nil {
@@ -41,8 +40,7 @@ func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, s.deps.Logger, http.StatusInternalServerError, "internal error")
 		return
 	}
-	// The nonce binds the ID token itself to this login attempt — state guards
-	// the callback request, PKCE guards the code, the nonce guards the token.
+	// State guards the callback, PKCE the code, the nonce the ID token itself.
 	nonce, err := auth.RandomState()
 	if err != nil {
 		s.deps.Logger.Error("auth: generate nonce", "error", err)
@@ -50,10 +48,8 @@ func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// State, verifier and nonce travel together: all three are needed on the
-	// callback and none is a secret once the flow completes. HttpOnly keeps
-	// scripts on any origin from reading them; Lax still sends the cookie on
-	// Google's top-level redirect back.
+	// HttpOnly hides these from scripts; Lax still sends the cookie on Google's
+	// top-level redirect back.
 	secure, sameSite := s.cookieAttrs(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     auth.StateCookieName,
@@ -67,13 +63,12 @@ func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.deps.OIDC.LoginURL(state, pkce, nonce), http.StatusFound)
 }
 
-// handleGoogleCallback finishes the flow: state check, code exchange, ID-token
-// verification, user upsert, session issue.
+// handleGoogleCallback checks state, exchanges the code, verifies the ID token,
+// upserts the user and starts a session.
 func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 
-	// The state cookie can be missing legitimately (a bookmarked callback URL,
-	// a browser that ate the cookie) — answer with instructions, not a 500.
+	// A missing state cookie is legitimate (bookmarked callback): answer, don't 500.
 	cookie, err := r.Cookie(auth.StateCookieName)
 	if err != nil {
 		writeError(w, logger, http.StatusBadRequest, "login state missing or expired — start again at /api/auth/google/login")
@@ -92,7 +87,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
-		// The user declined consent, or Google refused. Their words, our page.
+		// User declined consent, or Google refused.
 		http.Redirect(w, r, s.deps.FrontendOrigin+"/login?error="+errParam, http.StatusFound)
 		return
 	}
@@ -114,8 +109,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, logger, http.StatusUnauthorized, "sign-in token rejected")
 		return
 	}
-	// The token must echo this attempt's nonce: a valid token replayed from
-	// another login (same client, same user) fails here.
+	// A valid token replayed from another login fails the nonce check.
 	if subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(nonce)) != 1 {
 		logger.Error("auth: id token nonce mismatch")
 		writeError(w, logger, http.StatusUnauthorized, "sign-in token rejected")
@@ -124,8 +118,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 
 	email := strings.ToLower(claims.Email)
 	if len(s.deps.AllowedEmails) > 0 && !slices.Contains(s.deps.AllowedEmails, email) {
-		// Named refusal, not a silent bounce: the person just authenticated
-		// with Google successfully and needs to know this is an allowlist.
+		// Explicit error: the user did authenticate, they are just not on the allowlist.
 		http.Redirect(w, r, s.deps.FrontendOrigin+"/login?error=not_allowed", http.StatusFound)
 		return
 	}
@@ -151,9 +144,8 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.deps.FrontendOrigin+"/", http.StatusFound)
 }
 
-// startSession issues a session for userID and sets its cookie. Shared by the
-// Google callback and the password endpoints, so every way in yields the same
-// session.
+// startSession issues a session for userID and sets its cookie. Shared by all
+// sign-in paths.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, q *store.Queries, userID uuid.UUID) error {
 	sessionToken, hash, err := auth.NewSessionToken()
 	if err != nil {
@@ -166,8 +158,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, q *store.Q
 	}); err != nil {
 		return fmt.Errorf("create session: %w", err)
 	}
-	// Opportunistic housekeeping: there is no background sweeper, and login is
-	// the one moment expired rows are guaranteed to be near a write anyway.
+	// No background sweeper; login cleans up expired sessions.
 	if _, err := q.DeleteExpiredSessions(r.Context()); err != nil {
 		s.deps.Logger.Warn("auth: sweep expired sessions", "error", err)
 	}
@@ -198,7 +189,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// meResponse is GET /api/auth/me.
 type meResponse struct {
 	Email     string `json:"email"`
 	Name      string `json:"name"`
@@ -207,8 +197,7 @@ type meResponse struct {
 	Provider  string `json:"provider,omitempty"`
 }
 
-// handleMe reports the signed-in identity and whether a key is on file — the
-// one call the frontend needs to render the header and gate the chat input.
+// handleMe reports the signed-in identity and whether an LLM key is on file.
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	user, ok := auth.UserFrom(r.Context())
 	if !ok {
@@ -222,7 +211,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		resp.HasLLMKey = true
 		resp.Provider = provider
 	case errors.Is(err, keys.ErrNoKey):
-		// No key yet — the zero values are the answer.
+	// No key yet: zero values are the answer.
 	default:
 		s.deps.Logger.Error("auth: key info", "error", err)
 		writeError(w, s.deps.Logger, http.StatusInternalServerError, "internal error")
@@ -231,13 +220,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.deps.Logger, http.StatusOK, resp)
 }
 
-// cookieAttrs returns the Secure and SameSite attributes every auth cookie in
-// this deployment must carry.
-//
-// One place, because the four cookies this server sets have to agree: a cookie
-// cleared with different attributes than it was set with is not cleared at all,
-// and browsers reject SameSite=None unless Secure is also set — so deciding
-// them together is what keeps that pair valid.
+// cookieAttrs returns the Secure and SameSite attributes for every auth cookie.
+// Centralized because a cookie cleared with different attributes isn't cleared,
+// and SameSite=None requires Secure.
 func (s *Server) cookieAttrs(r *http.Request) (bool, http.SameSite) {
 	secure := r.TLS != nil || s.deps.CookieSecure
 	if s.deps.CookieCrossSite {

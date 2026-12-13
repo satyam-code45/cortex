@@ -19,12 +19,8 @@ const (
 	// toolName is the identifier the model calls.
 	toolName = "search_knowledge_base"
 
-	// DefaultSearchLimit is how many chunks a search returns.
-	//
-	// Eight is a compromise the agent loop forces: every result is re-sent on
-	// every later iteration, so a generous top-k is paid for many times over.
-	// Eight is enough for the relevant passage to be in there when the query is
-	// roughly right, and small enough that a wrong query is cheap.
+	// DefaultSearchLimit is how many chunks a search returns. Every result is
+	// re-sent on each later iteration, so top-k stays small.
 	DefaultSearchLimit = 8
 
 	// searchTimeout bounds the embedding call plus the query.
@@ -35,8 +31,7 @@ const (
 type SearchConfig struct {
 	DB       store.DBTX
 	Embedder Embedder
-	// Sources are the source names the tool advertises in its schema. Naming
-	// them lets the model filter without guessing.
+	// Sources are the source names the tool advertises in its schema.
 	Sources []string
 	// Limit is the top-k. Zero uses DefaultSearchLimit.
 	Limit  int
@@ -130,8 +125,7 @@ func (t *searchTool) Execute(ctx context.Context, args json.RawMessage) (tools.R
 	}
 	source := strings.ToLower(strings.TrimSpace(input.Source))
 	if source != "" && len(t.sources) > 0 && !slices.Contains(t.sources, source) {
-		// Wrapped as an argument error so the loop does not retry it, and named
-		// precisely so the model can correct itself in one step.
+		// Argument error so the loop doesn't retry; precise so the model can fix it.
 		return tools.Result{}, fmt.Errorf("%s: unknown source %q; use one of %s, or omit it: %w",
 			toolName, source, strings.Join(t.sources, ", "), tools.ErrInvalidArgument)
 	}
@@ -141,15 +135,9 @@ func (t *searchTool) Execute(ctx context.Context, args json.RawMessage) (tools.R
 
 	vectors, err := t.embedder.Embed(callCtx, []string{query})
 	if err != nil {
-		// Classified, never wrapped raw. A tool error is written to
-		// tool_calls.error, into the tool_call_finished event, into the model's
-		// transcript, and is served verbatim by the trace endpoint — four places
-		// at once. openai-go's error formats the request URL and the upstream
-		// response body, and a 401 body carries a partially-masked API key while
-		// a gateway-style OPENAI_BASE_URL can carry a credential in its query
-		// string. The orchestrator routes its own provider calls through
-		// SafeErrorMessage for exactly this reason; a tool reaching the provider
-		// has to do the same. The original goes to the log, which is not served.
+		// Classified, never wrapped raw: tool errors are stored and served by the
+		// trace endpoint, and openai-go errors can include the URL, response body and
+		// partially masked keys. The original goes only to the log.
 		t.logger.Warn("rag: knowledge base query embedding failed", "error", err)
 		return tools.Result{}, fmt.Errorf("%s: embed query: %s", toolName, llm.SafeErrorMessage(err))
 	}
@@ -170,9 +158,8 @@ func (t *searchTool) Execute(ctx context.Context, args json.RawMessage) (tools.R
 		return tools.Result{}, fmt.Errorf("%s: search chunks: %w", toolName, err)
 	}
 	if len(rows) == 0 {
-		// An empty index and an unlucky query look identical to the model, so
-		// say which this is: "nothing is indexed" is a fact about the system it
-		// should stop searching over, while "no match" is a cue to rephrase.
+		// Tell the model whether nothing is indexed (stop searching) or nothing
+		// matched (rephrase).
 		if t.indexEmpty(callCtx, source) {
 			return tools.Result{
 				Content: "The knowledge base is empty — nothing has been indexed yet. " +
@@ -193,18 +180,9 @@ func (t *searchTool) Execute(ctx context.Context, args json.RawMessage) (tools.R
 	}, nil
 }
 
-// indexEmpty reports whether there is anything indexed at all for the scope that
-// was searched.
-//
-// The unfiltered case counts the whole table rather than probing the configured
-// source list. Deriving it from t.sources was wrong in a way that only shows up
-// in a misconfiguration: an empty list made the probe loop iterate nothing and
-// report "empty" over a fully populated index, telling the model to give up on a
-// knowledge base that had everything it needed.
-//
-// A failed count returns false. Claiming the index is empty is a claim, and one
-// that stops the agent using the tool for the rest of the run — so it is only
-// made on a definite answer.
+// indexEmpty reports whether anything is indexed for the searched scope.
+// Unfiltered, it counts the whole table. A failed count returns false, since
+// "empty" tells the agent to stop using the tool.
 func (t *searchTool) indexEmpty(ctx context.Context, source string) bool {
 	q := store.New(t.db)
 
@@ -224,12 +202,8 @@ func (t *searchTool) indexEmpty(ctx context.Context, source string) bool {
 	return count == 0
 }
 
-// renderResults formats the hits for the model.
-//
-// One block per chunk, headed by the document it came from, so the model can see
-// which passages belong together and can name the source in its answer. The
-// similarity is shown because it is genuinely informative: a top hit at 0.31
-// means the query missed and the model should rephrase rather than build on it.
+// renderResults formats the hits for the model, one block per chunk under its
+// document. Similarity is shown so a weak top hit signals a rephrase.
 func renderResults(query, source string, rows []store.SearchDocumentChunksRow) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d indexed passages matched %q", len(rows), query)
@@ -266,12 +240,8 @@ func indent(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// buildEvidence turns the hits into citable items.
-//
-// One item per document, not per chunk: three passages from the same Notion page
-// are one source, and emitting three would give the run three citation numbers
-// pointing at the same URL. The first (highest-scoring) chunk supplies the
-// snippet, since that is the passage the answer will actually rest on.
+// buildEvidence turns the hits into citable items, one per document (the
+// highest-scoring chunk supplies the snippet).
 func buildEvidence(rows []store.SearchDocumentChunksRow) []tools.EvidenceItem {
 	var (
 		items []tools.EvidenceItem

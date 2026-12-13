@@ -12,15 +12,8 @@ import (
 	"cortex/internal/tools"
 )
 
-// Evidence persistence, with per-run numbering and per-run dedupe.
-//
-// The numbers are the citation markers, so they have to be assigned once per
-// document per run. Two tool calls that both surface ATLAS-1 must produce one
-// number: two would let the model cite the same document as [1] in one sentence
-// and [4] in the next, and a reader following the markers would think there were
-// two sources behind the claim.
+// Evidence numbers are citation markers, so each document gets one number per run.
 
-// evidenceRow is one persisted evidence item.
 type evidenceRow struct {
 	seq        int32
 	source     string
@@ -55,7 +48,6 @@ func loadEvidence(t *testing.T, pool *pgxpool.Pool, runID uuid.UUID) []evidenceR
 	return out
 }
 
-// toolCallRow is one persisted tool call.
 type toolCallRow struct {
 	id            uuid.UUID
 	seq           int32
@@ -113,7 +105,7 @@ func TestEvidenceIsNumberedAndDeduplicatedPerRun(t *testing.T) {
 			}, nil
 		},
 	}
-	// A different tool that surfaces the same issue again, plus a new document.
+	// Same issue via a different tool, plus a new document.
 	detail := &fakeTool{
 		name: "jira_get_issue",
 		run: func(_ int, _ json.RawMessage) (tools.Result, error) {
@@ -146,8 +138,7 @@ func TestEvidenceIsNumberedAndDeduplicatedPerRun(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// Four evidence items were handed over; three distinct documents were
-	// touched, so three rows numbered 1, 2, 3.
+	// Four items, three distinct documents: rows 1, 2, 3.
 	evidence := loadEvidence(t, pool, seeded.runID)
 	want := []struct {
 		seq        int32
@@ -195,16 +186,13 @@ func TestEvidenceIsNumberedAndDeduplicatedPerRun(t *testing.T) {
 		if call.summary == nil || *call.summary == "" {
 			t.Errorf("tool_calls[%d] has no result summary", i)
 		}
-		// The count is what the tool handed over, not how many rows were new:
-		// a trace claiming zero evidence for a call that gave the model two
-		// citable documents would be a lie.
+		// The count is what the tool handed over, not how many rows were new.
 		if call.evidenceCount != 2 {
 			t.Errorf("tool_calls[%d].evidence_count = %d, want 2", i, call.evidenceCount)
 		}
 	}
 
-	// A2: tool_call_id records the call that FIRST surfaced the item, so the
-	// repeated document still points at the search, not at the later lookup.
+	// tool_call_id records the call that first surfaced the item.
 	if evidence[0].toolCallID == nil || *evidence[0].toolCallID != calls[0].id {
 		t.Errorf("the repeated document is attributed to %v, want the first tool call %s",
 			evidence[0].toolCallID, calls[0].id)
@@ -215,9 +203,7 @@ func TestEvidenceIsNumberedAndDeduplicatedPerRun(t *testing.T) {
 	}
 }
 
-// A tool that fails still gets a row: "which tools fail most" is one of the
-// questions tool_calls exists to answer, and a failed call with no row makes the
-// trace look like it never happened.
+// A failed tool call still gets a row.
 func TestFailedToolCallIsRecordedWithItsError(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "what is blocking Atlas?")

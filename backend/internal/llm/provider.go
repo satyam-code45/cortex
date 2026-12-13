@@ -1,7 +1,5 @@
-// Package llm defines the provider-agnostic contract the rest of Cortex uses
-// to talk to a large language model. Nothing outside this package imports an
-// SDK type, so swapping providers — or standing in a fake during tests — is a
-// matter of supplying another Provider implementation.
+// Package llm defines the provider-agnostic LLM contract. No SDK type leaks out,
+// so providers and test fakes are just Provider implementations.
 package llm
 
 import (
@@ -19,12 +17,8 @@ const (
 	RoleTool      Role = "tool"
 )
 
-// Message is one turn of a conversation.
-//
-// For RoleTool messages, ToolCallID identifies the assistant tool call this
-// message answers. For RoleAssistant messages that requested tools, ToolCalls
-// carries those requests so the exchange can be replayed back to the model on
-// the next iteration of the agent loop.
+// Message is one turn of a conversation. ToolCallID links a RoleTool message to
+// the call it answers; ToolCalls holds an assistant's tool requests for replay.
 type Message struct {
 	Role       Role
 	Content    string
@@ -49,9 +43,8 @@ type ToolDef struct {
 	Parameters  json.RawMessage
 }
 
-// ToolCall is the model's request to invoke a tool. Arguments is raw JSON
-// produced by the model and is NOT guaranteed to match the tool's schema —
-// callers must validate before executing.
+// ToolCall is the model's request to invoke a tool. Arguments is raw model JSON,
+// not guaranteed to match the schema: validate before executing.
 type ToolCall struct {
 	ID        string
 	Name      string
@@ -67,18 +60,11 @@ type Response struct {
 	OutputTokens int
 }
 
-// Schema names a structured-output contract.
-//
-// Definition is a JSON Schema object. It is sent in strict mode, which the
-// OpenAI API only accepts for a restricted subset of JSON Schema: every property
-// must appear in "required", and every object must set
-// "additionalProperties": false. A schema that violates either is rejected at
-// request time rather than producing a loosely-conforming answer, which is the
-// behaviour we want — a citation payload that is missing a field is worse than
-// no citation pass at all.
+// Schema names a structured-output contract. Definition is sent in OpenAI strict
+// mode: every property must be in "required" and every object must set
+// "additionalProperties": false, or the request is rejected.
 type Schema struct {
-	// Name identifies the schema to the provider. Letters, digits, underscores
-	// and dashes only.
+	// Name: letters, digits, underscores and dashes only.
 	Name string
 	// Description tells the model what the shape is for.
 	Description string
@@ -88,15 +74,12 @@ type Schema struct {
 
 // Provider is the interface every LLM backend implements.
 type Provider interface {
-	// Generate produces a text completion.
 	Generate(ctx context.Context, req Request) (Response, error)
 	// GenerateWithTools produces either a text completion or a set of tool
 	// calls, given the tools the model is allowed to use.
 	GenerateWithTools(ctx context.Context, req Request, tools []ToolDef) (Response, error)
-	// GenerateStructured produces a completion constrained to schema.
-	// Response.Text is the JSON document; it is guaranteed to parse against the
-	// schema only insofar as the provider enforces strict mode, so callers still
-	// decode defensively.
+	// GenerateStructured produces a completion constrained to schema. Callers
+	// still decode defensively: conformance is only as strict as the provider.
 	GenerateStructured(ctx context.Context, req Request, schema Schema) (Response, error)
 	// Embed returns one embedding vector per input text, in input order.
 	Embed(ctx context.Context, texts []string) ([][]float32, error)

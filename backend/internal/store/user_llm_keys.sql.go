@@ -59,7 +59,7 @@ type UpsertUserLLMKeyParams struct {
 	KeyLast4      string    `json:"key_last4"`
 }
 
-// One key per user: replacing the key or switching provider is the same write.
+// One key per user; replacing or switching provider is the same write.
 func (q *Queries) UpsertUserLLMKey(ctx context.Context, arg UpsertUserLLMKeyParams) (UserLlmKey, error) {
 	row := q.db.QueryRow(ctx, upsertUserLLMKey,
 		arg.UserID,

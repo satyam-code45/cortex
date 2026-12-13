@@ -12,25 +12,11 @@ import (
 	"cortex/internal/llm"
 )
 
-// The hourly write ceiling.
-//
-// "Writes are rate-limited per user per hour, counted on executed actions."
-// The window is what this file is about: the limit exists so a runaway or
-// persuaded agent cannot empty somebody's mailbox into the world, and what
-// bounds that is how many writes actually LEFT in the last hour. A proposal can
-// sit undecided for up to ACTION_TTL (24h by default), so counting by when a
-// write was proposed rather than by when it went out leaves a gap: approve a
-// batch of day-old proposals and they all execute now while counting as zero.
-//
-// The refusal-at-proposal-time and observation wording are covered by
-// approval_test.go; this is only about which writes the window includes.
+// The hourly write limit counts executed writes by execution time; counting by
+// proposal time lets aged proposals (up to ACTION_TTL) bypass it.
 
-// seedWriteExecutedAgo records a write that was proposed some time ago and
-// executed more recently — the shape a proposal approved after a delay takes.
-//
-// The offsets are relative to fixedNow, the clock the orchestrator under test
-// reads, rather than to the database's now(): a fixture aged against a different
-// clock than the limit's window would not be testing the window at all.
+// seedWriteExecutedAgo records a write proposed earlier and executed later,
+// relative to fixedNow (the orchestrator's clock), not the database's now().
 func seedWriteExecutedAgo(
 	t *testing.T,
 	pool *pgxpool.Pool,
@@ -50,17 +36,13 @@ func seedWriteExecutedAgo(
 	}
 }
 
-// Writes that went out inside the last hour count against the ceiling however
-// long ago they were proposed. Otherwise the limit is bypassable by letting
-// proposals age: with a 24h TTL, a day's worth of pending approvals can all be
-// approved at once and execute inside a minute while counting as zero.
+// Writes executed in the last hour count however long ago they were proposed.
 func TestTheHourlyLimitCountsWritesByWhenTheyWentOut(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "reply to Ines confirming we received the sandbox notice")
 	sendEmail := newSendEmailTool()
 
-	// Two writes were proposed three hours ago and carried out five minutes
-	// ago: two emails left this account within the hour.
+	// Proposed three hours ago, executed five minutes ago: two writes within the hour.
 	for i := range 2 {
 		seedWriteExecutedAgo(t, pool, seeded.userID, seeded.runID,
 			fmt.Sprintf("aged-%d", i), 3*time.Hour, 5*time.Minute)
@@ -71,8 +53,7 @@ func TestTheHourlyLimitCountsWritesByWhenTheyWentOut(t *testing.T) {
 			kind:      toolsCall,
 			toolCalls: []llm.ToolCall{toolCall("call_1", "gmail_send_email", `{"note":"reply"}`)},
 		},
-		// Reached only if the limit lets the proposal through; scripted so the
-		// run can finish either way and the assertion is about the rows.
+		// Scripted so the run finishes either way; the assertion is on the rows.
 		providerStep{
 			kind: toolsCall,
 			text: "I could not propose the email: the hourly write limit was reached.",
@@ -97,8 +78,7 @@ func TestTheHourlyLimitCountsWritesByWhenTheyWentOut(t *testing.T) {
 	}
 }
 
-// A write that went out more than an hour ago is outside the window and must not
-// hold the limit down: the ceiling is per hour, not per day.
+// A write executed over an hour ago is outside the window.
 func TestTheHourlyLimitReleasesWritesOlderThanTheWindow(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "reply to Ines confirming we received the sandbox notice")

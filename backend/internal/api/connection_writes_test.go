@@ -18,19 +18,10 @@ import (
 	"cortex/internal/connections"
 )
 
-// PUT /api/connections/{source}/writes — granting the ability to write.
-//
-// The sequence is the point: connecting a source grants reading and nothing
-// else. The ability to send mail as somebody, or change their Jira, is granted
-// by this call and only by this call, one source at a time, by the person whose
-// account it is. So the tests are about refusals: demo mode, a credential that
-// cannot actually write, and a deployment with no readiness check at all.
-//
-// Disabling is unconditional, because revoking permission must never depend on
-// an upstream system being reachable.
+// PUT /api/connections/{source}/writes grants write access per source. Enabling is
+// refused in demo mode or when the credential cannot write; disabling is unconditional.
 
-// recordingReadiness is a stub WriteReadiness: it records what it was asked and
-// answers with a scripted error.
+// recordingReadiness is a stub WriteReadiness that records calls and returns a scripted error.
 type recordingReadiness struct {
 	mu      sync.Mutex
 	err     error
@@ -50,8 +41,7 @@ func (r *recordingReadiness) asked() []string {
 	return append([]string(nil), r.sources...)
 }
 
-// newWritesRouter wires a router whose readiness check is the stub. A nil stub
-// stands for a deployment that cannot enable writes at all.
+// newWritesRouter wires the stub readiness check; nil means writes cannot be enabled.
 func newWritesRouter(t *testing.T, pool *pgxpool.Pool, readiness *recordingReadiness, demoSources ...string) http.Handler {
 	t.Helper()
 	deps := api.Deps{
@@ -68,8 +58,7 @@ func newWritesRouter(t *testing.T, pool *pgxpool.Pool, readiness *recordingReadi
 	return api.NewRouter(withTestAuth(deps))
 }
 
-// giveJiraConnection stores a Jira connection for the bearer user, bypassing
-// the paste endpoint (which has its own tests and would need a live fake).
+// giveJiraConnection stores a Jira connection for the bearer user directly.
 func giveJiraConnection(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 	t.Helper()
 	userID := insertActionUser(t, pool, devUserEmail)
@@ -98,8 +87,7 @@ func writesEnabledInDB(t *testing.T, pool *pgxpool.Pool, source string) bool {
 	return enabled
 }
 
-// Enabling writes is a deliberate, per-source grant that
-// goes through the readiness check and is reported back in the overview.
+// Enabling writes goes through the readiness check and shows in the overview.
 func TestEnablingWritesChecksReadinessAndRecordsTheFlag(t *testing.T) {
 	pool := testPool(t)
 	readiness := &recordingReadiness{}
@@ -121,8 +109,7 @@ func TestEnablingWritesChecksReadinessAndRecordsTheFlag(t *testing.T) {
 		t.Error("writes_enabled is still false after a successful enable")
 	}
 
-	// The response is the connections overview, so the UI does not need a second
-	// request to render the new state.
+	// The response is the connections overview.
 	var overview struct {
 		Sources map[string]struct {
 			WritesEnabled bool `json:"writes_enabled"`
@@ -136,9 +123,7 @@ func TestEnablingWritesChecksReadinessAndRecordsTheFlag(t *testing.T) {
 	}
 }
 
-// A credential that cannot perform writes is refused with the sentence
-// written for the person reading it — never silently enabled so the failure
-// lands after somebody has approved something.
+// A credential that cannot write is refused with a readable reason.
 func TestEnablingWritesIsRefusedWhenTheCredentialCannot(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -192,15 +177,10 @@ func TestEnablingWritesIsRefusedWhenTheCredentialCannot(t *testing.T) {
 	}
 }
 
-// Writes are never available in demo mode. The demo workspace is a
-// real Jira site and a real mailbox belonging to somebody else, so a signed-in
-// stranger must not be able to enable writes against it — and the readiness
-// check is never even reached.
+// Writes are never available in demo mode, and readiness is never consulted.
 func TestWritesCannotBeEnabledInDemoMode(t *testing.T) {
-	// Nothing connected is no longer demo mode, so the refusal is the plainer
-	// one: there is no jira connection to enable writes on. The readiness check
-	// is still never consulted, which is the property that matters — nothing
-	// about a user's credentials is touched before the request is refused.
+	// Nothing connected is not demo mode, so the refusal is "no jira connection".
+	// Readiness is still never consulted.
 	t.Run("nothing connected", func(t *testing.T) {
 		pool := testPool(t)
 		readiness := &recordingReadiness{}
@@ -244,8 +224,7 @@ func TestWritesCannotBeEnabledInDemoMode(t *testing.T) {
 	})
 }
 
-// A deployment with no readiness check cannot enable writes, and says so rather
-// than flipping a flag it cannot stand behind.
+// Without a readiness check, enabling writes is refused.
 func TestWritesCannotBeEnabledWithoutAReadinessCheck(t *testing.T) {
 	pool := testPool(t)
 	h := newWritesRouter(t, pool, nil)
@@ -260,9 +239,7 @@ func TestWritesCannotBeEnabledWithoutAReadinessCheck(t *testing.T) {
 	}
 }
 
-// Disabling is unconditional: revoking permission must never depend on an
-// upstream system being reachable, or on the demo toggle, or on a readiness
-// check that now fails.
+// Disabling never depends on upstream, the demo toggle, or a failing readiness check.
 func TestDisablingWritesNeverConsultsAnything(t *testing.T) {
 	pool := testPool(t)
 	readiness := &recordingReadiness{}
@@ -290,8 +267,7 @@ func TestDisablingWritesNeverConsultsAnything(t *testing.T) {
 	}
 }
 
-// The endpoint refuses a request it cannot make sense of before touching
-// anything: an unknown source, a missing content type, a malformed body.
+// Unknown source, missing content type or malformed body is refused before anything else.
 func TestWritesToggleRejectsMalformedRequests(t *testing.T) {
 	pool := testPool(t)
 	readiness := &recordingReadiness{}
@@ -334,8 +310,7 @@ func TestWritesToggleRejectsMalformedRequests(t *testing.T) {
 	}
 }
 
-// Enabling writes for a source the user has not connected is a 404, whether the
-// readiness check says so or the flag update finds no row.
+// Enabling writes on an unconnected source is 404.
 func TestEnablingWritesOnAnUnconnectedSource(t *testing.T) {
 	pool := testPool(t)
 	readiness := &recordingReadiness{}
@@ -349,9 +324,7 @@ func TestEnablingWritesOnAnUnconnectedSource(t *testing.T) {
 	}
 }
 
-// Granting write capability is part of the same human-only guarantee as
-// approving a write: a token holder who could switch writes on has done most of
-// the work of sending mail as the owner.
+// The operator token cannot enable writes; only a person can.
 func TestTheOperatorTokenCannotEnableWrites(t *testing.T) {
 	pool := testPool(t)
 	readiness := &recordingReadiness{}

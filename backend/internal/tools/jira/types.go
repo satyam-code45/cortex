@@ -10,12 +10,8 @@ import (
 	"cortex/internal/tools"
 )
 
-// Jira REST v3 response shapes, narrowed to the fields Cortex reads.
-//
-// These structs are the compaction boundary: a field that is not declared here
-// never reaches the model, which is the point. Adding a field costs tokens on
-// every iteration of every run that touches the tool, so each one has to earn
-// its place.
+// Jira REST v3 response shapes, narrowed to the fields Cortex reads. Undeclared
+// fields never reach the model, so each one here costs tokens.
 
 // namedValue covers the many Jira sub-objects whose only interesting field is a
 // display name: status, priority, issue type, resolution.
@@ -35,8 +31,7 @@ func (n *namedValue) name(fallback string) string {
 type userValue struct {
 	AccountID   string `json:"accountId"`
 	DisplayName string `json:"displayName"`
-	// EmailAddress is set only on /myself (and even there Atlassian privacy
-	// settings may hide it); issue/comment user references omit it.
+	// EmailAddress is set only on /myself, and privacy settings may hide it.
 	EmailAddress string `json:"emailAddress"`
 }
 
@@ -88,11 +83,8 @@ type issue struct {
 	Fields issueFields `json:"fields"`
 }
 
-// searchResponse is the body of GET /rest/api/3/search/jql.
-//
-// The legacy /rest/api/3/search endpoint was removed by Atlassian (CHANGE-2046)
-// and now returns 410 Gone. Its replacement is cursor-paginated and reports no
-// total, so nothing here may depend on knowing the result count up front.
+// searchResponse is the body of GET /rest/api/3/search/jql, which is
+// cursor-paginated and reports no total (legacy /search returns 410).
 type searchResponse struct {
 	Issues        []issue `json:"issues"`
 	NextPageToken string  `json:"nextPageToken"`
@@ -144,29 +136,23 @@ type commentsResponse struct {
 	Total      int       `json:"total"`
 }
 
-// issueKeyPattern matches a Jira issue key, e.g. ATLAS-145.
-//
-// Keys are interpolated into request paths, so they are validated rather than
-// merely escaped: a strict check both closes the traversal question and gives
-// the model a precise correction when it invents something like "the payments
-// ticket" as a key.
+// issueKeyPattern matches a Jira issue key, e.g. ATLAS-145. Keys go into
+// request paths, so they are validated, not just escaped.
 var issueKeyPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*-[1-9][0-9]*$`)
 
 // normalizeIssueKey validates and upper-cases an issue key.
 func normalizeIssueKey(key string) (string, error) {
 	trimmed := strings.ToUpper(strings.TrimSpace(key))
 	if !issueKeyPattern.MatchString(trimmed) {
-		// Wrapped so the agent loop knows not to retry: the key will be just as
-		// invalid on a second attempt.
+		// Invalid argument, so the loop does not retry.
 		return "", fmt.Errorf("%q is not a valid Jira issue key; expected a form like ATLAS-145: %w",
 			key, tools.ErrInvalidArgument)
 	}
 	return trimmed, nil
 }
 
-// jiraTimeLayouts are the timestamp formats Jira emits. The API uses a numeric
-// zone offset without a colon, which time.RFC3339 does not accept, so the
-// layouts are tried in order.
+// jiraTimeLayouts are the timestamp formats Jira emits, tried in order. Jira's
+// zone offset has no colon, which time.RFC3339 rejects.
 var jiraTimeLayouts = []string{
 	"2006-01-02T15:04:05.000-0700",
 	"2006-01-02T15:04:05-0700",
@@ -175,12 +161,8 @@ var jiraTimeLayouts = []string{
 	"2006-01-02",
 }
 
-// parseJiraTime parses a Jira timestamp, returning nil when it is absent or
-// unparseable.
-//
-// Nil rather than the zero time on purpose: Evidence.Timestamp is rendered in
-// citations, and a missing timestamp should read as unknown rather than as the
-// year 1.
+// parseJiraTime parses a Jira timestamp, returning nil (not the zero time, which
+// would render as year 1 in citations) when it is absent or unparseable.
 func parseJiraTime(value string) *time.Time {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -194,9 +176,8 @@ func parseJiraTime(value string) *time.Time {
 	return nil
 }
 
-// formatDate renders a Jira timestamp as a bare date, which is all the agent
-// reasons over. Unparseable values fall back to the raw string so information is
-// never silently dropped.
+// formatDate renders a Jira timestamp as a bare date, or the raw string if it
+// does not parse.
 func formatDate(value string) string {
 	if strings.TrimSpace(value) == "" {
 		return "none"
@@ -207,6 +188,5 @@ func formatDate(value string) string {
 	return value
 }
 
-// snippet shortens text for an EvidenceItem. The cap lives with the evidence
-// schema it serves, in package tools.
+// snippet shortens text for an EvidenceItem.
 func snippet(text string) string { return tools.Snippet(text) }

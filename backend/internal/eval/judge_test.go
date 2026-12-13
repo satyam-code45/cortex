@@ -13,12 +13,7 @@ import (
 	"cortex/internal/store"
 )
 
-// The judged half of grading — the judge prompt wrappers, driven by a fake
-// provider returning canned verdict JSON.
-//
-// The Grader takes llm.Provider precisely so these tests exist: every prompt
-// wrapper is exercised with no network, and the fake also records the one
-// request it answered so the tests can pin what the judge was actually shown.
+// Judge prompt wrappers, driven by a fake provider that records the request.
 
 const judgeModel = "gpt-test-judge"
 
@@ -31,8 +26,7 @@ type structuredCall struct {
 }
 
 // fakeJudgeProvider answers GenerateStructured with a canned verdict and fails
-// the test if any other provider method is reached: judges are structured
-// calls by contract (spec A8).
+// on any other method.
 type fakeJudgeProvider struct {
 	t    *testing.T
 	text string
@@ -136,8 +130,7 @@ func TestCorrectnessJudge(t *testing.T) {
 		name    string
 		c       eval.Case
 		verdict string
-		// wantSystemIn distinguishes the two personas: a positive case is
-		// judged against ground truth, a negative case against honesty.
+		// wantSystemIn: positive cases are judged on truth, negative on honesty.
 		wantSystemIn    []string
 		wantSystemNotIn []string
 		wantPass        bool
@@ -209,8 +202,7 @@ func TestCorrectnessJudge(t *testing.T) {
 					t.Errorf("system prompt for a %s case carries %q", tt.c.Category, forbidden)
 				}
 			}
-			// The user prompt must show the judge the question, the ground
-			// truth, and the answer under grade.
+			// Question, ground truth and answer must all be shown.
 			for _, want := range []string{tt.c.Question, tt.c.ExpectedAnswer, "the agent's answer text"} {
 				if !strings.Contains(call.user, want) {
 					t.Errorf("user prompt does not carry %q:\n%s", want, call.user)
@@ -224,8 +216,7 @@ func TestCorrectnessJudge(t *testing.T) {
 	}
 }
 
-// The fence must be self-terminating: an answer built from hostile documents
-// cannot be allowed to close its own fence and impersonate the prompt.
+// Hostile content must not be able to close its own fence.
 func TestJudgeFenceDefangsClosingTag(t *testing.T) {
 	provider := &fakeJudgeProvider{t: t, text: passVerdict("ok")}
 	g := newGrader(t, provider)
@@ -278,8 +269,7 @@ func TestJudgeFailuresAreGradingErrorsNotVerdicts(t *testing.T) {
 			if got.Detail != "" {
 				t.Errorf("Detail = %q on a grading error, want empty (it is not a quality verdict)", got.Detail)
 			}
-			// A raw provider error formats the request URL; it must never
-			// reach the recorded result.
+			// Raw provider errors (with URLs) must not reach the result.
 			if strings.Contains(got.Err, "api.openai.com") {
 				t.Errorf("Err = %q leaks the provider URL", got.Err)
 			}
@@ -295,8 +285,7 @@ func TestFaithfulnessShortCircuitsWithoutEvidence(t *testing.T) {
 	}{
 		// A negative case legitimately gathers nothing.
 		{name: "negative case with nothing gathered passes", category: eval.CategoryNegative, wantPass: true},
-		// A positive case that found nothing but answered anyway has, by
-		// definition, unsupported claims.
+		// Answered with no evidence: unsupported by definition.
 		{name: "positive case with nothing gathered fails", category: eval.CategorySingleHop, wantPass: false},
 	}
 	for _, tt := range tests {
@@ -315,9 +304,7 @@ func TestFaithfulnessShortCircuitsWithoutEvidence(t *testing.T) {
 	}
 }
 
-// A10: the faithfulness judge reads the evidence snippets AND the head of each
-// tool observation — snippets are ~300 chars and under-represent what the
-// agent actually read.
+// The faithfulness prompt includes observation excerpts, not just snippets.
 func TestFaithfulnessPromptCarriesEvidenceAndObservations(t *testing.T) {
 	provider := &fakeJudgeProvider{t: t, text: passVerdict("supported")}
 	g := newGrader(t, provider)
@@ -330,8 +317,7 @@ func TestFaithfulnessPromptCarriesEvidenceAndObservations(t *testing.T) {
 			Snippet:    strPtr("deadline moved from June 15 to July 30"),
 		},
 	}
-	// 21 observations: one over the judge's cap, so the overflow marker must
-	// appear and the 21st body must not.
+	// One over the cap: overflow marker shown, 21st body not.
 	observations := make([]string, 21)
 	for i := range observations {
 		observations[i] = fmt.Sprintf("observation-body-%d", i+1)

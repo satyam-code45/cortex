@@ -11,12 +11,7 @@ import (
 	"cortex/internal/api"
 )
 
-// The indexing trigger: POST /api/admin/index enqueues one job per source, or one
-// job for the source named in the body.
-//
-// It is queued rather than performed inline because a full crawl of three
-// sources makes thousands of API calls; what the handler owes the caller is the
-// list of what it queued, and a refusal when it cannot queue all of it.
+// POST /api/admin/index enqueues one job per source, or one for the named source.
 
 var indexSources = []string{"gmail", "jira", "notion"}
 
@@ -56,11 +51,7 @@ func TestAdminIndexQueuesJobs(t *testing.T) {
 		wantQueued  []string
 	}{
 		{
-			// A bodyless POST is still the documented shape (the source list is
-			// optional), but it must carry the JSON content type like any other
-			// call. That header is the only thing forcing a browser to preflight
-			// this endpoint, so accepting a request without it made the whole
-			// protection conditional on the attacker choosing to send a body.
+			// A bodyless POST must still carry the JSON content type, which forces a preflight.
 			name:        "no body reindexes every source",
 			contentType: "application/json",
 			wantStatus:  http.StatusAccepted,
@@ -145,8 +136,7 @@ func TestAdminIndexQueuesJobs(t *testing.T) {
 	}
 }
 
-// A partial enqueue is reported as a failure: a 202 listing two of three sources
-// reads as "done" to a script.
+// A partial enqueue is a failure: a 202 for two of three sources reads as done.
 func TestAdminIndexReportsAQueueFailure(t *testing.T) {
 	t.Parallel()
 
@@ -162,7 +152,7 @@ func TestAdminIndexReportsAQueueFailure(t *testing.T) {
 	}
 }
 
-// A build with no indexer configured must say so rather than pretend to queue.
+// Without an indexer, the endpoint says so rather than pretending to queue.
 func TestAdminIndexIsUnavailableWithoutSources(t *testing.T) {
 	t.Parallel()
 

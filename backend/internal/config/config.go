@@ -1,6 +1,5 @@
-// Package config loads and validates the process configuration from the
-// environment. It is the only place that reads os.Getenv, so every other
-// package receives its settings as plain struct fields.
+// Package config loads and validates process configuration from the
+// environment. It is the only package that reads os.Getenv.
 package config
 
 import (
@@ -16,10 +15,7 @@ import (
 
 // Defaults applied when the corresponding environment variable is unset.
 const (
-	// DefaultHost binds to loopback only. Until auth exists, every request is
-	// the dev user and every chat call spends real money, so the server must
-	// not be reachable from the network by default. Set HOST=0.0.0.0 to expose
-	// it deliberately.
+	// DefaultHost binds to loopback only; set HOST=0.0.0.0 to expose it.
 	DefaultHost            = "127.0.0.1"
 	DefaultPort            = "8080"
 	DefaultFrontendOrigin  = "http://localhost:3000"
@@ -27,68 +23,47 @@ const (
 	DefaultLLMUtilityModel = "gpt-4o-mini"
 	DefaultEmbeddingModel  = "text-embedding-3-small"
 
-	// DefaultMaxIterations bounds one agent investigation. It is the ceiling on
-	// what a single question can cost, so it is configuration rather than a
-	// constant.
+	// DefaultMaxIterations bounds one agent investigation, and so its cost.
 	DefaultMaxIterations = 12
 	// DefaultAgentRunWorkers is how many agent runs execute concurrently in the
 	// server process.
 	DefaultAgentRunWorkers = 4
 
-	// DefaultContextTokenBudget caps the estimated size of an agent run's
-	// transcript. 80k is roughly two-thirds of a 128k context window, leaving
-	// room for the response, the tool definitions, and estimator error. When
-	// a transcript approaches it, the oldest tool observations are replaced
-	// by utility-model summaries.
+	// DefaultContextTokenBudget caps an agent run's estimated transcript size:
+	// about two-thirds of a 128k window. Past it, the oldest tool observations
+	// are summarized.
 	DefaultContextTokenBudget = 80000
 
-	// DefaultIndexMaxDocuments caps how many documents one indexing crawl reads
-	// from a single source. It exists because a crawl is otherwise unbounded in
-	// both time and OpenAI spend: an unfamiliar mailbox has no natural size.
+	// DefaultIndexMaxDocuments caps documents read per source per crawl, bounding
+	// crawl time and OpenAI spend.
 	DefaultIndexMaxDocuments = 400
-	// DefaultIndexWorkers is the concurrency on the indexing queue. One: the
-	// crawls are bounded by upstream rate limits, not by local CPU, so running
-	// several at once mostly buys several sets of 429s.
+	// DefaultIndexWorkers is the indexing queue concurrency. Crawls are bound by
+	// upstream rate limits, so parallelism mostly buys 429s.
 	DefaultIndexWorkers = 1
 
-	// DefaultGmailCredentialsPath is where the OAuth Desktop client JSON is
-	// expected, relative to the repository root.
+	// DefaultGmailCredentialsPath is the OAuth Desktop client JSON, relative to
+	// the repository root.
 	DefaultGmailCredentialsPath = "./gmail-credentials.json"
 	// DefaultGmailTokenPath is where cmd/gmail-auth caches the refresh token.
 	DefaultGmailTokenPath = "./.gmail-token.json"
 
-	// DefaultDevUserEmail identifies the operator: it is the user the bearer
-	// token acts as, and the default admin. It stopped being an implicit chat
-	// identity when Google sign-in landed.
+	// DefaultDevUserEmail identifies the operator: the user the bearer token acts
+	// as, and the default admin.
 	DefaultDevUserEmail = "dev@cortex.local"
-	// DefaultRunsPerUserPerHour bounds run creation per user. The LLM spend is
-	// the user's own key, but every run also consumes the server's Jira, Notion
-	// and Gmail quotas — the limit protects the shared part.
+	// DefaultRunsPerUserPerHour bounds run creation per user. LLM spend is the
+	// user's own, but runs also consume the server's source API quotas.
 	DefaultRunsPerUserPerHour = 30
 	// DefaultIndexRefreshCooldown is the minimum interval between user-triggered
-	// Sources refreshes. The upstream APIs are paginated and rate-limited; a
-	// 15-minute-fresh local copy beats a live crawl per page view.
+	// Sources refreshes.
 	DefaultIndexRefreshCooldown = 15 * time.Minute
-	// DefaultActionTTL is how long a proposed write waits for a human before it
-	// expires and can no longer be carried out.
-	//
-	// A day: a working day plus a night, so a proposal made at 5pm is still
-	// there in the morning — and short enough that an email drafted from last
-	// week's context cannot be approved into today's situation. An approval is a
-	// judgement about a moment, and the moment does not last indefinitely.
+	// DefaultActionTTL is how long a proposed write waits for a decision: overnight,
+	// but not long enough to approve stale context.
 	DefaultActionTTL = 24 * time.Hour
-	// DefaultWritesPerUserPerHour bounds how many writes one user can have
-	// carried out per hour.
-	//
-	// Separate from the run limit and much lower, because it bounds something
-	// different. A run costs quota; a write reaches other people, and twenty
-	// emails or tickets an hour is already far more than a person can
-	// meaningfully approve one at a time. The limit is a backstop against a
-	// runaway loop, not a throughput target.
+	// DefaultWritesPerUserPerHour bounds executed writes per user. A backstop
+	// against a runaway loop, not a throughput target.
 	DefaultWritesPerUserPerHour = 20
-	// DefaultWriteActionWorkers is the concurrency on the write queue. Two: a
-	// write is one HTTP request, and the queue also carries the expiry sweep,
-	// which must not sit behind a slow send.
+	// DefaultWriteActionWorkers is the write queue concurrency. Two, so the expiry
+	// sweep on the same queue never waits behind a slow send.
 	DefaultWriteActionWorkers = 2
 )
 
@@ -101,26 +76,15 @@ type Config struct {
 	Host string
 	// Port is the TCP port the HTTP server listens on.
 	Port string
-	// FrontendOrigin is the browser origin allowed by CORS. Exactly one: the
-	// API serves one first-party frontend, and a list would only invite
-	// wildcarding later.
+	// FrontendOrigin is the single browser origin allowed by CORS.
 	FrontendOrigin string
-	// APIPublicURL is the origin this API is reached at from outside, e.g.
-	// https://cortex-api.onrender.com. Empty for local development.
-	//
-	// One value because two separate things need the same fact, and letting
-	// them drift apart is how a deployment breaks in confusing ways. The
-	// hostname goes into the Host-header allowlist, without which a hosted
-	// deployment answers 421 to everything including its own health check; and
-	// the origin builds the OAuth redirect URIs, which Google matches as exact
-	// strings and which otherwise point at localhost from a public site.
+	// APIPublicURL is the public origin of this API, e.g.
+	// https://cortex-api.onrender.com. Empty for local development. It feeds both
+	// the Host-header allowlist and the OAuth redirect URIs.
 	APIPublicURL string
 
-	// OpenAIAPIKey authenticates the server's own OpenAI calls: the indexing
-	// crawl and the knowledge-base query embedder, and the completions of
-	// non-BYOK processes like cmd/eval. Optional — every investigation runs on
-	// its owner's stored key, so an empty value costs the indexed corpus and
-	// nothing else.
+	// OpenAIAPIKey funds the server's own OpenAI calls: indexing, knowledge-base
+	// query embeddings and non-BYOK completions (cmd/eval). Optional.
 	OpenAIAPIKey string
 	// OpenAIBaseURL overrides the OpenAI endpoint. Empty means the SDK default;
 	// tests point it at an httptest server.
@@ -146,17 +110,9 @@ type Config struct {
 	// IndexWorkers is the River worker count on the index_source queue.
 	IndexWorkers int
 
-	// The Jira, Notion and Gmail credentials below configure the DEMO
-	// workspace, and all three are optional.
-	//
-	// They were required while the demo workspace was the product. Since users
-	// connect their own sources, a demo source is a showcase: absent, that
-	// source simply has no demo client, and with all three absent there is no
-	// demo workspace at all and Cortex is exactly what it claims to be — bring
-	// your own sources. What stays enforced is that a source is configured
-	// whole or not at all (see requireWholeDemoSource): a half-specified source
-	// would degrade every demo run with no explanation, which is the failure
-	// the original required-checks existed to prevent.
+	// Jira, Notion and Gmail credentials below configure the optional demo
+	// workspace. Each source must be configured whole or not at all
+	// (see requireWholeDemoSource).
 
 	// JiraBaseURL is the Atlassian site root, e.g. https://site.atlassian.net.
 	JiraBaseURL string
@@ -165,19 +121,13 @@ type Config struct {
 	// JiraAPIToken authenticates against the Jira REST API.
 	JiraAPIToken string
 	// JiraProjects restricts the agent and the indexing crawl to these project
-	// keys (required since Google sign-in).
-	//
-	// It was optional while the only user was the operator. With Google sign-in
-	// open, the Jira site has real projects and an authenticated stranger must
-	// be structurally unable to reach outside the pinned set. The same role
-	// GmailQueryScope plays for mail.
+	// keys, so signed-in users cannot reach outside them.
 	JiraProjects []string
 
 	// NotionToken is the internal integration secret.
 	NotionToken string
 	// NotionParentPageID is the page the seeder creates fixture pages under.
-	// Empty means "discover it", which works when exactly one page is shared
-	// with the integration.
+	// Empty means discover it (works when exactly one page is shared).
 	NotionParentPageID string
 
 	// GmailCredentialsPath points at the OAuth Desktop client JSON downloaded
@@ -185,35 +135,21 @@ type Config struct {
 	GmailCredentialsPath string
 	// GmailTokenPath is where cmd/gmail-auth cached the refresh token.
 	GmailTokenPath string
-	// GmailTokenJSON carries the same JSON the token file holds, for hosts with
-	// an ephemeral filesystem.
-	//
-	// The demo mailbox authenticates from a file written by the interactive
-	// `make gmail-auth`, which cannot be run inside a container — so on a
-	// platform that discards the filesystem on deploy, demo Gmail broke at the
-	// first redeploy with no way to repair it in place. The operator pastes the
-	// token here once instead. The file still wins when both are present, so a
-	// developer's local re-auth takes effect without touching the environment.
+	// GmailTokenJSON holds the token file's JSON, for hosts with an ephemeral
+	// filesystem. The file wins when both are present.
 	GmailTokenJSON string
-	// GmailQueryScope is ANDed into every Gmail search (required since Google
-	// sign-in).
-	//
-	// It was optional while the only user was the operator. With Google sign-in
-	// open, the Gmail account is a real mailbox and an authenticated stranger
-	// must be structurally unable to search outside the pinned scope (e.g.
-	// `label:vantage-labs`) — so the server refuses to start without it, and
-	// the Gmail client refuses to construct without it.
+	// GmailQueryScope is ANDed into every demo Gmail search (e.g.
+	// `label:vantage-labs`), so signed-in users cannot search the whole mailbox.
 	GmailQueryScope string
 
-	// GoogleOAuthClientID identifies the OAuth Web application client used for
-	// sign-in (required). This is a separate client from the Desktop one used
-	// by cmd/gmail-auth: a Desktop client cannot take a server redirect URI.
+	// GoogleOAuthClientID is the OAuth Web client used for sign-in (required).
+	// Separate from cmd/gmail-auth's Desktop client, which cannot take a server
+	// redirect URI.
 	GoogleOAuthClientID string
 	// GoogleOAuthClientSecret authenticates the code exchange (required).
 	GoogleOAuthClientSecret string
 	// NotionOAuthClientID and NotionOAuthClientSecret are a public Notion
-	// integration, for one-click "Connect Notion". Optional: without them the
-	// Connections page offers only the paste-a-token form.
+	// integration for one-click "Connect Notion". Optional.
 	NotionOAuthClientID     string
 	NotionOAuthClientSecret string
 	// AtlassianOAuthClientID and AtlassianOAuthClientSecret are an Atlassian
@@ -223,18 +159,16 @@ type Config struct {
 	// AuthAllowedEmails, when set, restricts sign-in to these addresses.
 	// Empty means any Google account may sign in.
 	AuthAllowedEmails []string
-	// SMTPAddr, host:port of the mail server that sends password links (port
-	// 587 with STARTTLS; Gmail is smtp.gmail.com:587 with an app password).
-	// Empty disables mail: links are logged locally and refused in production.
+	// SMTPAddr is host:port of the mail server that sends password links (587 with
+	// STARTTLS). Empty disables mail: links are logged locally, refused in production.
 	SMTPAddr string
 	// SMTPUsername and SMTPPassword authenticate to it.
 	SMTPUsername string
 	SMTPPassword string
 	// SMTPFrom is the sender address; defaults to SMTPUsername.
 	SMTPFrom string
-	// AuthAPIToken is the static bearer token for non-browser callers — make
-	// index and scripts (required). Requests carrying it act as DevUserEmail
-	// with admin rights, so it is an operator credential.
+	// AuthAPIToken is the static bearer token for non-browser callers (required).
+	// It acts as DevUserEmail with admin rights.
 	AuthAPIToken string
 	// AdminEmails lists the session emails allowed to call admin endpoints.
 	// Defaults to [DevUserEmail].
@@ -261,23 +195,18 @@ type Config struct {
 	// WriteActionWorkers is the concurrency on the write execution queue.
 	WriteActionWorkers int
 	// GmailSendAllowedDomains restricts the domains a proposed email may be
-	// addressed to. Empty — the default — allows any: a policy nobody
-	// configured should not silently disable the feature.
+	// addressed to. Empty allows any.
 	GmailSendAllowedDomains []string
 
-	// DemoJira, DemoNotion and DemoGmail report whether each demo source is
-	// fully configured. They are derived during Load, not read from the
-	// environment, so every caller asks the same question the same way instead
-	// of re-deriving "is this source present" from a different subset of fields.
+	// DemoJira, DemoNotion and DemoGmail report whether each demo source is fully
+	// configured. Derived during Load, not read from the environment.
 	DemoJira   bool
 	DemoNotion bool
 	DemoGmail  bool
 }
 
-// HasDemoWorkspace reports whether any demo source is configured.
-//
-// False is a supported deployment, not a misconfiguration: every user brings
-// their own sources, demo mode is unreachable, and the startup line says so.
+// HasDemoWorkspace reports whether any demo source is configured. False is a
+// supported deployment.
 func (c *Config) HasDemoWorkspace() bool {
 	return c.DemoJira || c.DemoNotion || c.DemoGmail
 }
@@ -298,13 +227,8 @@ func (c *Config) DemoSources() []string {
 	return sources
 }
 
-// String renders the configuration with its secrets redacted.
-//
-// Config exists to hold credentials, so the safe rendering is the default one:
-// implementing Stringer means %v and %+v cannot print the OpenAI key or the Jira
-// token, no matter who formats it — a log line, a debug print, or a test failure
-// message. A test that dumped this struct on mismatch is exactly how a real
-// token ends up in captured output.
+// String renders the configuration with secrets redacted, so %v and %+v can
+// never leak a credential.
 func (c Config) String() string {
 	return fmt.Sprintf("Config{DatabaseURL:%s Host:%s Port:%s FrontendOrigin:%s APIPublicURL:%s "+
 		"OpenAIAPIKey:%s OpenAIBaseURL:%s LLMModel:%s LLMUtilityModel:%s EmbeddingModel:%s "+
@@ -336,10 +260,6 @@ func (c Config) String() string {
 }
 
 // redactDSN strips the password from a Postgres connection string.
-//
-// The DSN is a credential too: the documented local default is
-// postgres://cortex:cortex@... , so printing it in the clear defeats the point of
-// this method for the one field people are most likely to paste into an issue.
 func redactDSN(dsn string) string {
 	if dsn == "" {
 		return "<unset>"
@@ -355,8 +275,8 @@ func redactDSN(dsn string) string {
 	return u.Redacted()
 }
 
-// redact reports whether a secret is present without revealing it. The length is
-// safe to show and is usually the thing being debugged (a truncated paste).
+// redact reports whether a secret is present without revealing it. The length
+// helps debug truncated pastes.
 func redact(secret string) string {
 	if secret == "" {
 		return "<unset>"
@@ -426,17 +346,8 @@ func Load() (*Config, error) {
 		cfg.AdminEmails = []string{cfg.DevUserEmail}
 	}
 
-	// Which demo sources exist is resolved before validation, because several
-	// checks below are conditional on it.
-	//
-	// Each demo source is optional but must be whole: a Jira URL with no token
-	// would otherwise produce a demo workspace that fails every run it is asked
-	// to serve, with nothing at startup to explain why.
-	//
-	// Gmail's presence is keyed on the cached refresh token rather than on
-	// GMAIL_CREDENTIALS_JSON: that path has a default and so is never empty, and
-	// it is the token (file or GMAIL_TOKEN_JSON) that decides whether the demo
-	// mailbox can actually authenticate.
+	// Resolve which demo sources exist first; later checks depend on it. Gmail is
+	// keyed on the refresh token, since the credentials path has a default.
 	var missing []string
 	missing = append(missing, requireWholeDemoSource("Jira", []demoField{
 		{name: "JIRA_BASE_URL", value: cfg.JiraBaseURL},
@@ -447,12 +358,7 @@ func Load() (*Config, error) {
 	cfg.DemoNotion = cfg.NotionToken != ""
 	cfg.DemoGmail = cfg.GmailTokenJSON != "" || fileExists(cfg.GmailTokenPath)
 
-	// Demo Gmail needs both halves: a token says which mailbox, the OAuth
-	// client says who is asking, and refreshing an access token uses both. The
-	// token is what decides the source is wanted (above), so the client file is
-	// the half that can go missing — and it fails here, in the same sentence
-	// shape as a half-configured Jira, rather than deeper in client
-	// construction where the message does not mention the demo workspace.
+	// Refreshing a token needs the OAuth client file too.
 	if cfg.DemoGmail && !fileExists(cfg.GmailCredentialsPath) {
 		missing = append(missing, fmt.Sprintf(
 			"GMAIL_CREDENTIALS_JSON (demo Gmail is partly configured: a cached token is present but "+
@@ -463,18 +369,8 @@ func Load() (*Config, error) {
 	if cfg.DatabaseURL == "" {
 		missing = append(missing, "DATABASE_URL")
 	}
-	// OPENAI_API_KEY is deliberately absent from this list, in every
-	// configuration. It funds the server's own embedding work — the indexing
-	// crawl and the knowledge_base query embedder — and nothing else:
-	// completions run on each run owner's stored key (BYOK). So its absence
-	// costs exactly one feature, the searchable corpus over the demo workspace,
-	// and the operator who declines to fund it still gets a working product:
-	// the demo's live Jira, Notion and Gmail tools are unaffected, because
-	// reading a source costs no tokens.
-	//
-	// Refusing to boot over it would be demanding a paid credential to run
-	// features that do not spend it. app.Build drops the indexer and the
-	// knowledge-base tool when the key is missing and logs why.
+	// OPENAI_API_KEY is never required: it only funds embeddings, and app.Build
+	// drops the indexer and knowledge-base tool without it.
 
 	if cfg.GoogleOAuthClientID == "" {
 		missing = append(missing, "GOOGLE_OAUTH_CLIENT_ID")
@@ -488,16 +384,8 @@ func Load() (*Config, error) {
 	if cfg.LLMKeyEncryptionSecret == "" {
 		missing = append(missing, "LLM_KEY_ENCRYPTION_SECRET")
 	}
-	// The source pins stopped being optional when sign-in opened: the demo
-	// Gmail account is a real mailbox and the demo Jira site has real projects,
-	// so an authenticated stranger must be structurally unable to reach outside
-	// the demo workspace. Empty pins are a safety hole, not a wider default.
-	//
-	// They are now demanded per source rather than always: a pin for a source
-	// that is not configured protects nothing, and demanding it would make a
-	// demo-less deployment carry settings that do not apply to it. The pins
-	// scope only the demo workspace — a user's own connected Jira and Gmail are
-	// theirs to search in full (see the connections registry).
+	// Pins are required per configured demo source so signed-in users cannot
+	// reach outside the demo workspace. User-connected sources are not pinned.
 	if cfg.DemoGmail && cfg.GmailQueryScope == "" {
 		missing = append(missing, "GMAIL_QUERY_SCOPE (required with demo Gmail: pins every demo Gmail search to a slice of a real mailbox)")
 	}
@@ -505,14 +393,10 @@ func Load() (*Config, error) {
 		missing = append(missing, "JIRA_PROJECTS (required with demo Jira: pins the agent to the demo Jira projects)")
 	}
 	if len(missing) > 0 {
-		// Joined with "; " rather than ", ": an element may contain commas of
-		// its own (a half-configured source names several fields), and a
-		// comma-joined list of comma-containing items is one unreadable run-on
-		// line at exactly the moment somebody is trying to fix their config.
+		// "; " because individual entries may contain commas.
 		return nil, fmt.Errorf("config: missing required environment variables: %s", strings.Join(missing, "; "))
 	}
-	// A wrong-length key would otherwise surface as a crypto error on the first
-	// key save, far from the .env line that caused it.
+	// Fail at startup, not on the first key save.
 	if raw, err := hex.DecodeString(cfg.LLMKeyEncryptionSecret); err != nil || len(raw) != 32 {
 		return nil, fmt.Errorf("config: LLM_KEY_ENCRYPTION_SECRET must be 64 hex characters (32 bytes, e.g. from `openssl rand -hex 32`)")
 	}
@@ -520,18 +404,9 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
-// RepoPath resolves a relative path against the repository root rather than the
-// working directory.
-//
-// Every make target runs the Go commands from backend/, but the credential
-// files and .env itself live at the repository root — so "./gmail-credentials.json",
-// which is what a person writing .env at the root means, would otherwise resolve
-// to backend/gmail-credentials.json and not be found. The root is located by
-// walking up for the .git directory; when that fails the path is returned
-// unchanged, so an unusual layout degrades to the old behaviour rather than to a
-// wrong absolute path.
-//
-// Absolute paths are returned untouched.
+// RepoPath resolves a relative path against the repository root (found by
+// walking up to .git) rather than the working directory, since make runs Go
+// from backend/. Absolute paths, or a missing root, return the path unchanged.
 func RepoPath(path string) string {
 	if path == "" || filepath.IsAbs(path) {
 		return path
@@ -553,10 +428,7 @@ func RepoPath(path string) string {
 }
 
 // envList reads a comma-separated setting into a slice, dropping empty entries.
-//
-// An unset or all-empty variable yields nil rather than a one-element slice
-// containing "", which callers would otherwise have to special-case — and which
-// would read as "restrict to the project named empty string".
+// Unset or all-empty yields nil.
 func envList(key string) []string {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
@@ -571,8 +443,8 @@ func envList(key string) []string {
 	return out
 }
 
-// envDuration reads a Go duration setting (e.g. "15m", "1h"), falling back to
-// def when unset, unparseable, or not positive — a tuning knob, like envInt.
+// envDuration reads a Go duration setting (e.g. "15m"), falling back to def
+// when unset, unparseable or not positive.
 func envDuration(key string, def time.Duration) time.Duration {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
@@ -591,14 +463,8 @@ type demoField struct {
 	value string
 }
 
-// requireWholeDemoSource reports the fields missing from a partially-configured
-// demo source, and nothing when the source is either fully configured or fully
-// absent.
-//
-// The asymmetry is the point: absent is a supported deployment (that source has
-// no demo client), while half-present is a misconfiguration that would otherwise
-// surface as every demo run failing against that source with nothing at startup
-// to explain it.
+// requireWholeDemoSource reports the fields missing from a partially configured
+// demo source, and nothing when it is fully configured or fully absent.
 func requireWholeDemoSource(source string, fields []demoField) []string {
 	var set, unset []string
 	for _, f := range fields {
@@ -616,9 +482,8 @@ func requireWholeDemoSource(source string, fields []demoField) []string {
 		strings.Join(unset, ", "), source, strings.Join(set, ", "), strings.Join(unset, ", "))}
 }
 
-// fileExists reports whether path names a readable file. A path that cannot be
-// stat'd counts as absent: the caller is deciding whether an optional source is
-// configured, and an unreadable file configures nothing.
+// fileExists reports whether path names a readable file. An unstattable path
+// counts as absent.
 func fileExists(path string) bool {
 	if path == "" {
 		return false
@@ -634,12 +499,8 @@ func envOr(key, def string) string {
 	return def
 }
 
-// envInt reads a positive integer setting, falling back to def when the variable
-// is unset, unparseable, or not positive.
-//
-// A malformed value falls back rather than failing: these are tuning knobs, and
-// refusing to boot over MAX_ITERATIONS="twelve" would be a worse outcome than
-// running with the documented default.
+// envInt reads a positive integer setting, falling back to def when unset,
+// unparseable or not positive: a bad tuning knob should not block boot.
 func envInt(key string, def int) int {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {

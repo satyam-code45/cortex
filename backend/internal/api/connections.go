@@ -17,69 +17,48 @@ import (
 	"cortex/internal/tools/notion"
 )
 
-// validateTimeout bounds the one live provider call a paste-flow makes before
-// storing credentials — a hung provider should fail the request, not hold it.
+// validateTimeout bounds the live provider check made before storing credentials.
 const validateTimeout = 15 * time.Second
 
-// sourceStatus is what GET /api/connections says about one source. Identity
-// holds display facts captured at connect time; credentials appear in no
-// response, ever.
+// sourceStatus is GET /api/connections' view of one source. Credentials never
+// appear in a response.
 type sourceStatus struct {
 	Status    string          `json:"status"` // "connected" | "error" | "absent"
 	Identity  json.RawMessage `json:"identity,omitempty"`
 	UpdatedAt *time.Time      `json:"updated_at,omitempty"`
 	LastError string          `json:"last_error,omitempty"`
-	// WritesEnabled reports whether this connection may propose writes. Always
-	// false for an absent source, and false by default for a present one: a read
-	// connection never becomes a write connection without somebody asking.
+	// WritesEnabled is false unless the user explicitly turned writes on.
 	WritesEnabled bool `json:"writes_enabled"`
 }
 
-// connectionsResponse is the GET /api/connections body.
 type connectionsResponse struct {
 	Mode             string                  `json:"mode"` // "demo" | "user" | "none"
 	UseDemoWorkspace bool                    `json:"use_demo_workspace"`
 	Sources          map[string]sourceStatus `json:"sources"`
-	// DemoAvailable reports whether this deployment has a demo workspace at
-	// all. The frontend offers the "Try the demo workspace" card only when it
-	// does — a deployment without one must not advertise a mode it cannot
-	// enter.
+	// DemoAvailable gates the "Try the demo workspace" card.
 	DemoAvailable bool `json:"demo_available"`
-	// DemoSources names the sources the demo workspace covers, so the card can
-	// say what trying it would actually show.
+	// DemoSources names the sources the demo workspace covers.
 	DemoSources []string `json:"demo_sources,omitempty"`
-	// IndexingAvailable reports whether this deployment has an indexed corpus:
-	// the Sources view and its refresh are features of that, and the frontend
-	// hides them when there is none.
-	//
-	// Deliberately not the same question as DemoAvailable, though it is easy to
-	// assume so. Indexing needs BOTH a demo workspace to crawl AND the server's
-	// own OpenAI key to embed it with, so a demo configured without that key
-	// has demo_available true and indexing_available false — and gating the nav
-	// on the wrong one of the two puts a Sources tab in front of a user whose
-	// every refresh would answer 503.
+	// IndexingAvailable gates the Sources view. Not the same as DemoAvailable:
+	// indexing also needs the server's OpenAI key, or every refresh would 503.
 	IndexingAvailable bool `json:"indexing_available"`
-	// OneClick names the sources this deployment can connect with a button
-	// rather than a pasted token. Gmail is always one-click; Jira and Notion
-	// are when their OAuth apps are configured.
+	// OneClick names sources connectable by button: Gmail always, Jira and Notion
+	// when their OAuth apps are configured.
 	OneClick map[string]bool `json:"one_click"`
 }
 
-// jiraIdentity is the display-facts blob stored for a jira connection.
 type jiraIdentity struct {
 	SiteURL     string `json:"site_url"`
 	AccountName string `json:"account_name"`
 	Email       string `json:"email,omitempty"`
 }
 
-// notionIdentity is the display-facts blob stored for a notion connection.
 type notionIdentity struct {
 	BotName       string `json:"bot_name"`
 	WorkspaceName string `json:"workspace_name,omitempty"`
 }
 
-// handleGetConnections reports the user's mode, demo toggle, and per-source
-// connection status.
+// handleGetConnections reports mode, demo toggle and per-source status.
 func (s *Server) handleGetConnections(w http.ResponseWriter, r *http.Request) {
 	user, ok := auth.UserFrom(r.Context())
 	if !ok {
@@ -133,17 +112,14 @@ func (s *Server) handleGetConnections(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.deps.Logger, http.StatusOK, resp)
 }
 
-// putJiraConnectionRequest is the PUT /api/connections/jira body.
 type putJiraConnectionRequest struct {
 	BaseURL  string `json:"base_url"`
 	Email    string `json:"email"`
 	APIToken string `json:"api_token"`
 }
 
-// handlePutJiraConnection validates a pasted Jira token with one live call to
-// /rest/api/3/myself and stores it encrypted. 422 carries Atlassian's own
-// reason so the user can fix their paste; nothing is stored on failure and
-// nothing about the token is ever logged.
+// handlePutJiraConnection validates a pasted token via /rest/api/3/myself and
+// stores it encrypted. 422 carries Atlassian's reason; the token is never logged.
 func (s *Server) handlePutJiraConnection(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	user, ok := auth.UserFrom(r.Context())
@@ -192,8 +168,7 @@ func (s *Server) handlePutJiraConnection(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		var apiErr *jira.APIError
 		if errors.As(err, &apiErr) {
-			// Atlassian's own words about the user's own token — safe to
-			// return, deliberately not logged.
+			// Safe to return to the token's owner; not logged.
 			writeError(w, logger, http.StatusUnprocessableEntity, apiErr.Error())
 			return
 		}
@@ -212,14 +187,12 @@ func (s *Server) handlePutJiraConnection(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, logger, http.StatusOK, sourceStatus{Status: "connected", Identity: marshalOrNull(logger, identity)})
 }
 
-// putNotionConnectionRequest is the PUT /api/connections/notion body.
 type putNotionConnectionRequest struct {
 	Token string `json:"token"`
 }
 
-// handlePutNotionConnection validates a pasted Notion integration token with
-// one live call to /v1/users/me and stores it encrypted. Same contract as the
-// jira flow: 422 with the provider's reason, nothing stored on failure.
+// handlePutNotionConnection validates a pasted token via /v1/users/me and stores
+// it encrypted. Same contract as Jira.
 func (s *Server) handlePutNotionConnection(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	user, ok := auth.UserFrom(r.Context())
@@ -276,9 +249,7 @@ func (s *Server) handlePutNotionConnection(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, logger, http.StatusOK, sourceStatus{Status: "connected", Identity: marshalOrNull(logger, identity)})
 }
 
-// handleDeleteConnection removes one connection. 404 when none was stored —
-// and for unknown source names, which keeps /connections/mode unreachable
-// here (PUT and DELETE differ anyway; this is belt and braces).
+// handleDeleteConnection removes one connection; 404 if none or unknown source.
 func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) {
 	user, ok := auth.UserFrom(r.Context())
 	if !ok {
@@ -303,12 +274,10 @@ func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// putConnectionsModeRequest is the PUT /api/connections/mode body.
 type putConnectionsModeRequest struct {
 	UseDemoWorkspace bool `json:"use_demo_workspace"`
 }
 
-// handlePutConnectionsMode flips the "Use demo workspace" toggle.
 func (s *Server) handlePutConnectionsMode(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	user, ok := auth.UserFrom(r.Context())
@@ -326,12 +295,8 @@ func (s *Server) handlePutConnectionsMode(w http.ResponseWriter, r *http.Request
 		writeError(w, logger, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	// Switching the toggle ON needs something to switch on to. The UI only
-	// renders the control when a demo exists, so this refuses a request the
-	// product cannot produce — but it is the API that decides, and a stored
-	// true on a deployment with no demo is exactly the stale row that used to
-	// leave a user unable to chat and unable to see the control that would fix
-	// it. Switching OFF is always allowed: withdrawing is never blocked.
+	// Turning ON needs a demo to exist, or the user ends up unable to chat with no
+	// control to undo it. Turning OFF is always allowed.
 	if req.UseDemoWorkspace && !s.deps.Connections.DemoAvailable() {
 		writeError(w, logger, http.StatusConflict,
 			"this deployment has no demo workspace — connect your own source instead")
@@ -342,14 +307,12 @@ func (s *Server) handlePutConnectionsMode(w http.ResponseWriter, r *http.Request
 		writeError(w, logger, http.StatusInternalServerError, "internal error")
 		return
 	}
-	// Return the fresh overview so the page can re-render without a second
-	// request.
+	// Return the fresh overview so the page can re-render.
 	s.handleGetConnections(w, r)
 }
 
-// marshalOrNull marshals a value the handler itself just built; a failure is
-// a programming error worth logging, and the response degrades to null (the
-// connection is already stored by the time this runs).
+// marshalOrNull marshals a handler-built value; on failure it logs and returns
+// null, since the connection is already stored.
 func marshalOrNull(logger *slog.Logger, v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {

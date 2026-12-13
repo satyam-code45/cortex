@@ -11,15 +11,13 @@ import (
 	"strings"
 )
 
-// Passwords are stored as PBKDF2-SHA256 from the standard library, as
-// "pbkdf2-sha256$<iterations>$<salt>$<key>". The iteration count travels with
-// the hash, so raising it later leaves existing passwords verifiable.
+// Passwords are stored as "pbkdf2-sha256$<iterations>$<salt>$<key>"; the
+// iteration count travels with the hash so it can be raised later.
 const (
 	passwordIterations = 600_000 // OWASP's 2023 figure for PBKDF2-SHA256
 	passwordKeyLen     = 32
 	passwordScheme     = "pbkdf2-sha256"
-	// MinPasswordLen is the shortest password accepted. Length is the only
-	// rule: composition rules make passwords harder to remember, not to guess.
+	// MinPasswordLen is the shortest password accepted. Length is the only rule.
 	MinPasswordLen = 10
 	// MaxPasswordLen bounds the work one request can ask the hash to do.
 	MaxPasswordLen = 256
@@ -60,9 +58,8 @@ func CheckPassword(stored, password string) bool {
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
-// dummyHash is checked against when an email has no password, so a wrong
-// address takes as long to refuse as a wrong password and the response time
-// does not say which accounts exist.
+// dummyHash keeps unknown-email logins as slow as wrong-password ones, so
+// timing does not reveal which accounts exist.
 var dummyHash, _ = HashPassword("cortex-no-such-account")
 
 // CheckNoPassword spends the same time as a real check and returns false.

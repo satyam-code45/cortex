@@ -21,12 +21,7 @@ import (
 	"cortex/internal/store"
 )
 
-// DB is the subset of *pgxpool.Pool the API needs. Declaring it here — rather
-// than importing the concrete pool type into every handler — keeps the
-// handlers honest about what they use and swappable in tests.
-//
-// store.DBTX is embedded so a read-only handler can query through the pool
-// directly instead of opening a transaction it has no reason to hold.
+// DB is the subset of *pgxpool.Pool the API needs, so tests can swap it.
 type DB interface {
 	store.DBTX
 
@@ -34,44 +29,28 @@ type DB interface {
 	Ping(ctx context.Context) error
 }
 
-// Enqueuer submits work to the job queue.
-//
-// It takes the transaction so the enqueue commits with the caller's inserts —
-// that is what makes POST /api/chat atomic. Declared here as an interface rather
-// than depending on internal/jobs so River stays out of the HTTP layer, and so
-// the rollback path can be exercised with a fake that just returns an error.
+// Enqueuer submits work to the job queue. Methods that take a tx commit the job
+// with the caller's writes; an interface keeps River out of the HTTP layer.
 type Enqueuer interface {
 	EnqueueAgentRun(ctx context.Context, tx pgx.Tx, runID uuid.UUID) error
 
-	// EnqueueIndexSource queues a reindex of one source. It takes no
-	// transaction: the admin endpoint writes no rows of its own, so there is
-	// nothing for the enqueue to commit alongside.
+	// EnqueueIndexSource queues a reindex of one source.
 	EnqueueIndexSource(ctx context.Context, source string) error
 
-	// NewestFinalizedIndexJob reports when the most recent index job finished,
-	// and whether any has. It drives the Sources refresh cooldown.
+	// NewestFinalizedIndexJob reports when the latest index job finished; it drives
+	// the Sources refresh cooldown.
 	NewestFinalizedIndexJob(ctx context.Context) (finishedAt time.Time, ok bool, err error)
 
-	// EnqueueExecuteWrite queues an approved write. It takes the transaction
-	// for the same reason the agent-run enqueue does, and the stakes are
-	// higher: the job must become visible only when the approval commits, so
-	// there is no window in which a worker could send an email whose approval
-	// was then rolled back.
+	// EnqueueExecuteWrite queues an approved write. The job must only become
+	// visible once the approval commits, or a rolled-back approval could still send.
 	EnqueueExecuteWrite(ctx context.Context, tx pgx.Tx, actionID uuid.UUID) error
 
-	// EnqueueResumeRun continues a paused run. It takes the transaction because
-	// the caller decides whether to resume from inside it — reading its own
-	// uncommitted decision — and a job that became visible before that commit
-	// would read the pre-decision state, find work still outstanding, and do
-	// nothing, leaving the run waiting forever.
+	// EnqueueResumeRun continues a paused run. Enqueued in the caller's tx so the
+	// job sees the decision that triggered it, not the pre-decision state.
 	EnqueueResumeRun(ctx context.Context, tx pgx.Tx, runID uuid.UUID) error
 }
 
 // Deps are the collaborators the handlers need.
-//
-// There is no LLM provider here any more: since runs went asynchronous the
-// handlers only record and report on runs, and every model call happens in the
-// River worker.
 type Deps struct {
 	// DB is the connection pool used for queries and transactions.
 	DB DB
@@ -79,99 +58,65 @@ type Deps struct {
 	Enqueuer Enqueuer
 	// Model is the model name recorded on runs.
 	Model string
-	// IndexSources are the source names POST /api/admin/index accepts. Empty
-	// disables the endpoint, which is what a build with no indexer wants.
+	// IndexSources are the sources POST /api/admin/index accepts; empty disables it.
 	IndexSources []string
-	// FrontendOrigin is the one browser origin CORS admits. Empty sends no
-	// CORS headers at all, which shuts browsers out entirely.
+	// FrontendOrigin is the one origin CORS admits; empty sends no CORS headers.
 	FrontendOrigin string
 	// Logger receives request and handler logs.
 	Logger *slog.Logger
 
 	// OIDC drives Google sign-in.
 	OIDC *auth.OIDC
-	// SendMail delivers the password links. Nil means no mail server: the
-	// link is logged on a local server and refused on a public one.
+	// SendMail delivers password links. Nil: the link is logged locally, refused publicly.
 	SendMail func(to, subject, body string) error
 	// Keys stores and reports users' LLM keys.
 	Keys *keys.Service
-	// APIToken is the static bearer token for non-browser callers. Empty
-	// disables bearer auth entirely (the comparison can never succeed).
+	// APIToken is the static bearer token for non-browser callers; empty disables it.
 	APIToken string
 	// BearerEmail is the user the bearer token acts as (DEV_USER_EMAIL).
 	BearerEmail string
-	// AllowedEmails, when non-empty, restricts sign-in to these addresses
-	// (lowercase).
+	// AllowedEmails, when non-empty, restricts sign-in to these (lowercase) addresses.
 	AllowedEmails []string
 	// AdminEmails are the session emails admitted to admin endpoints.
 	AdminEmails []string
-	// RunsPerUserPerHour caps run creation per user; 0 disables the limit
-	// (tests), production always sets it.
+	// RunsPerUserPerHour caps run creation per user; 0 disables the limit.
 	RunsPerUserPerHour int
-	// ActionTTL is how long a proposed write stays decidable. The approve
-	// endpoint enforces it in the same predicate as the status check, and the
-	// audit list uses it to report whether a row can still be acted on. Zero
-	// disables expiry.
+	// ActionTTL is how long a proposed write stays decidable; zero disables expiry.
 	ActionTTL time.Duration
-	// IndexRefreshCooldown is the minimum interval between user-triggered
-	// Sources refreshes.
+	// IndexRefreshCooldown is the minimum gap between user-triggered refreshes.
 	IndexRefreshCooldown time.Duration
-	// OpenAIBaseURL overrides the endpoint key validation calls; tests point
-	// it at an httptest server.
+	// OpenAIBaseURL overrides the key validation endpoint (tests).
 	OpenAIBaseURL string
 
-	// Connections stores and reports users' source connections.
+	// Connections stores users' source connections.
 	Connections *connections.Service
-	// NotionBaseURL overrides the endpoint Notion token validation calls;
-	// tests point it at an httptest server. (Jira needs no equivalent — the
-	// user supplies their site URL, so tests just paste a fake server's.)
+	// NotionBaseURL overrides the Notion token validation endpoint (tests).
 	NotionBaseURL string
-	// ConnectRedirectURI is where Google sends the browser after Gmail
-	// consent — must be registered on the Web OAuth client.
+	// ConnectRedirectURI is Google's Gmail consent return URL; must be registered on
+	// the Web OAuth client.
 	ConnectRedirectURI string
-	// NotionOAuth and AtlassianOAuth are the apps behind one-click "Connect
-	// Notion" and "Connect Jira". Nil (or unconfigured) leaves only the paste
-	// forms, which is what a self-hosted deployment without them gets.
+	// NotionOAuth and AtlassianOAuth back one-click connect. Nil leaves only the
+	// paste forms.
 	NotionOAuth    *connections.NotionOAuth
 	AtlassianOAuth *connections.AtlassianOAuth
 	// NotionConnectRedirectURI and JiraConnectRedirectURI are where those
 	// consents return; each must be registered on its app.
 	NotionConnectRedirectURI string
 	JiraConnectRedirectURI   string
-	// PublicHostname is the hostname this API is reached at from outside, e.g.
-	// cortex-api.onrender.com. Empty for local development, where the
-	// loopback names are the only ones that should ever be answered to.
+	// PublicHostname is the external hostname, e.g. cortex-api.onrender.com. Empty
+	// in local development, where only loopback names are answered.
 	PublicHostname string
-	// CookieSecure marks the auth cookies Secure regardless of whether this
-	// process itself terminated TLS.
-	//
-	// It has to be told, not inferred: behind a platform proxy TLS ends at the
-	// edge and the request arrives as plain HTTP, so r.TLS is nil even though
-	// the browser is on https. Inferring from r.TLS alone produces a
-	// non-Secure cookie on a public site, which is both wrong and fatal to
-	// CookieCrossSite below.
+	// CookieSecure forces Secure auth cookies. Must be configured: behind a proxy
+	// TLS ends at the edge, so r.TLS is nil even on https.
 	CookieSecure bool
-	// CookieCrossSite sends the auth cookies with SameSite=None instead of Lax.
-	//
-	// Needed when the frontend and the API are on different sites — a frontend
-	// on vercel.app calling an API on onrender.com. A Lax cookie is never sent
-	// on such a request, so the session simply does not arrive and every
-	// authenticated call answers 401, which reads as a broken login rather
-	// than as a cookie policy.
-	//
-	// The CSRF protection Lax was providing is carried by two other things
-	// that remain in force: CORS grants exactly one origin, so another site
-	// cannot read any response, and every mutating endpoint requires a JSON
-	// content type, which forces a preflight that a disallowed origin fails.
+	// CookieCrossSite sends auth cookies with SameSite=None, needed when frontend and
+	// API are on different sites. CSRF stays covered by single-origin CORS plus the
+	// JSON content type requirement, which forces a preflight.
 	CookieCrossSite bool
-	// GmailBaseURL overrides the Gmail API root for the connect flow's
-	// mailbox validation; tests point it at an httptest server.
+	// GmailBaseURL overrides the Gmail API root (tests).
 	GmailBaseURL string
-	// WriteReadiness checks whether one source's stored credential can actually
-	// perform writes, before the flag is flipped. A function rather than the
-	// registry builder itself, so the HTTP layer depends on the question it asks
-	// rather than on how connections are built. Nil means this deployment cannot
-	// enable writes at all, which the handler answers honestly.
+	// WriteReadiness checks whether a source's stored credential can perform writes
+	// before the flag is flipped. Nil means this deployment cannot enable writes.
 	WriteReadiness func(ctx context.Context, userID uuid.UUID, source string) error
 }
 
@@ -195,17 +140,11 @@ func NewRouter(deps Deps) http.Handler {
 
 	r.Get("/healthz", s.handleHealthz)
 	r.Route("/api", func(r chi.Router) {
-		// Subrouter-level (r.Use) rather than an inline group: preflight
-		// OPTIONS requests match no registered route, and only subrouter
-		// middleware wraps chi's routing itself — group middleware would
-		// never see them. /admin/index is exempted from the grant: the
-		// frontend has no admin UI, so a passing preflight there would only
-		// authorize whatever happens to be served on the allowed origin (any
-		// dev server on port 3000) to queue paid indexing crawls. curl and
-		// make index are unaffected — CORS binds browsers, not clients.
+		// Subrouter middleware, not a group: preflight OPTIONS match no route, so only
+		// r.Use sees them. /admin/index gets no CORS grant: there is no admin UI, and a
+		// grant would let any dev server on the allowed origin queue paid crawls.
 		r.Use(corsMiddleware(deps.FrontendOrigin, "/api/admin/index"))
-		// Auth runs after CORS: preflights carry no cookies, so an auth-first
-		// ordering would 401 every OPTIONS and shut browsers out entirely.
+		// Auth after CORS: preflights carry no cookies.
 		r.Use(s.requireAuth)
 		r.Get("/auth/google/login", s.handleGoogleLogin)
 		r.Get("/auth/google/callback", s.handleGoogleCallback)
@@ -246,9 +185,8 @@ func NewRouter(deps Deps) http.Handler {
 	return r
 }
 
-// hasJSONContentType reports whether the request declares a JSON body. The
-// header may carry parameters (`application/json; charset=utf-8`), so only the
-// media type is compared.
+// hasJSONContentType reports whether the request declares a JSON body,
+// ignoring media type parameters.
 func hasJSONContentType(r *http.Request) bool {
 	contentType := r.Header.Get("Content-Type")
 	if contentType == "" {
@@ -261,22 +199,19 @@ func hasJSONContentType(r *http.Request) bool {
 	return mediaType == "application/json"
 }
 
-// errorResponse is the body returned for every non-2xx response.
 type errorResponse struct {
 	Error string `json:"error"`
 }
 
-// writeJSON writes v as a JSON response with the given status code.
 func writeJSON(w http.ResponseWriter, logger *slog.Logger, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
-		// The status line is already sent, so this can only be logged.
+		// Headers are already sent; all we can do is log.
 		logger.Error("failed to write JSON response", "error", err)
 	}
 }
 
-// writeError writes a JSON error body with the given status code.
 func writeError(w http.ResponseWriter, logger *slog.Logger, status int, message string) {
 	writeJSON(w, logger, status, errorResponse{Error: message})
 }

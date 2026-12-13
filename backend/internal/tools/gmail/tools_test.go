@@ -13,14 +13,7 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// The two Gmail tools against recorded fixtures.
-//
-// Field mapping first: gmail_search returns message id, from,
-// subject, date and snippet, and gmail_get_message returns headers plus the
-// plain-text body — nothing wider. Then Evidence, which the tool contract makes
-// non-negotiable: source "gmail", the message id, the subject, the date, and
-// the web URL `https://mail.google.com/mail/u/0/#all/<id>` that the answer's
-// citations link to.
+// The two Gmail tools against recorded fixtures: field mapping and Evidence.
 
 // mustExecute runs a tool and fails the test on error.
 func mustExecute(t *testing.T, tool tools.Tool, args string) tools.Result {
@@ -76,9 +69,7 @@ func assertEvidence(t *testing.T, item tools.EvidenceItem, wantID, wantSubject, 
 	}
 }
 
-// ---------------------------------------------------------------------------
 // gmail_search
-// ---------------------------------------------------------------------------
 
 func TestSearchMessagesFieldMappingAndEvidence(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{
@@ -97,9 +88,7 @@ func TestSearchMessagesFieldMappingAndEvidence(t *testing.T) {
 	if list[0].method != http.MethodGet {
 		t.Errorf("method = %s, want GET", list[0].method)
 	}
-	// Gmail query syntax passthrough — the tool's query survives
-	// verbatim inside the mandatory scope (a tool client never opts out of
-	// scoping, so it cannot be constructed without one).
+	// The query passes through verbatim inside the mandatory scope.
 	if got, want := list[0].query.Get("q"), testQueryScope+" (from:nordwind.example refunds)"; got != want {
 		t.Errorf("q = %q, want %q", got, want)
 	}
@@ -107,8 +96,7 @@ func TestSearchMessagesFieldMappingAndEvidence(t *testing.T) {
 		t.Errorf("Authorization = %q, want the bearer access token", got)
 	}
 
-	// Each hit is fetched as metadata, with only the four headers the compact
-	// line needs.
+	// Each hit is fetched as metadata with only four headers.
 	detail := fake.requestsTo(pathMessage1)
 	if len(detail) != 1 {
 		t.Fatalf("requests to %s = %d, want 1", pathMessage1, len(detail))
@@ -145,9 +133,7 @@ func TestSearchMessagesFieldMappingAndEvidence(t *testing.T) {
 		"Re: Nordwind v3 refunds sandbox: revised availability", "2026-06-15T16:40:00Z")
 }
 
-// Every search is confined to GMAIL_QUERY_SCOPE — and the
-// user's own top-level OR must not be able to escape, or a signed-in stranger
-// could reach personal mail.
+// Every search is confined to GMAIL_QUERY_SCOPE, and a top-level OR cannot escape it.
 func TestSearchMessagesAppliesQueryScope(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -217,8 +203,7 @@ func TestSearchMessagesHonoursMaxResults(t *testing.T) {
 	}
 }
 
-// An empty result set must still carry a non-nil Evidence slice and must warn
-// that Gmail answers an unrecognized operator with silence, not an error.
+// An empty result keeps a non-nil Evidence slice and warns about silent bad operators.
 func TestSearchMessagesEmptyResult(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{
 		pathMessages: fixtureRoute("messages_empty.json"),
@@ -238,10 +223,7 @@ func TestSearchMessagesEmptyResult(t *testing.T) {
 	}
 }
 
-// "Summarize my last 5 emails" has nothing to search for, and the model sends
-// an empty query for it. That must list the newest inbox mail, bounded by
-// max_results and still inside the mailbox scope — not fail and leave the model
-// asking the user for keywords.
+// An empty query lists the newest inbox mail, bounded and still scoped.
 func TestSearchMessagesEmptyQueryListsNewestInbox(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{
 		pathMessages: fixtureRoute("messages_empty.json"),
@@ -262,9 +244,7 @@ func TestSearchMessagesEmptyQueryListsNewestInbox(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // gmail_get_message
-// ---------------------------------------------------------------------------
 
 func TestGetMessageReturnsHeadersAndPlainBody(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{
@@ -335,9 +315,7 @@ func TestGetMessageRejectsInvalidID(t *testing.T) {
 	}
 }
 
-// A 404 is permanent and its error must never carry the request URL or the
-// access token — tool errors become observations the model reads and rows in
-// run_events a trace renders.
+// A 404 is permanent and its error must not carry the request URL or token.
 func TestGetMessageNotFoundIsPermanentAndURLFree(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{
 		pathMessage1: bodyRoute(http.StatusNotFound,
@@ -394,9 +372,7 @@ func TestGmailServerErrorIsRetryable(t *testing.T) {
 	}
 }
 
-// The scope pin is structural. A client that could search the whole
-// mailbox must be unconstructible, not merely unconfigured — with sign-in open,
-// configuration is the only thing between a stranger and the operator's mail.
+// An unscoped client cannot be constructed without an explicit opt-out.
 func TestNewClientRequiresQueryScope(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{})
 	_, err := gmail.NewClient(gmail.Config{
@@ -411,8 +387,7 @@ func TestNewClientRequiresQueryScope(t *testing.T) {
 	}
 }
 
-// The Gmail tool set is exactly the two read-only tools. The
-// agent must not be handed a way to send, label, or delete mail.
+// The read tool set is exactly the two read-only tools.
 func TestGmailToolSetIsReadOnly(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{})
 	set := gmail.NewTools(fake.client(testQueryScope))
@@ -445,14 +420,7 @@ func TestGmailToolSetIsReadOnly(t *testing.T) {
 	}
 }
 
-// Regression: the guidance that decides whether the third hop lands.
-//
-// Across three acceptance runs, only the one that read the Notion page before
-// searching reached the email at all — it had Ines Brandt's real address. The
-// run that searched first invented `subject:"sandbox delay" from:provider.com`:
-// a guessed domain and a subject phrase that does not exist, which matches
-// nothing in a mailbox that contains the answer. The empty-result observation at
-// the time made this worse by suggesting a retry with "a sender's domain alone".
+// The empty-result hint must steer away from guessed senders and domains.
 func TestSearchEmptyResultDoesNotRecommendGuessingASender(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{
 		pathMessages: fixtureRoute("messages_empty.json"),
@@ -464,21 +432,20 @@ func TestSearchEmptyResultDoesNotRecommendGuessingASender(t *testing.T) {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
-	// It must steer the model off the two moves that actually failed.
+	// Steer off guessed from: clauses and toward a bare keyword.
 	for _, want := range []string{"from:", "drop that clause", "bare keyword"} {
 		if !strings.Contains(result.Content, want) {
 			t.Errorf("empty-result observation omits %q, so a guessed sender is never corrected:\n%s",
 				want, result.Content)
 		}
 	}
-	// And it must not suggest the guessed-domain retry that caused the failure.
+	// No guessed-domain retry suggestion.
 	if strings.Contains(result.Content, "domain alone") {
 		t.Errorf("empty-result observation still recommends retrying with a sender's domain:\n%s", result.Content)
 	}
 }
 
-// The search description is where tool selection is actually steered, so
-// the query guidance lives there and must stay there.
+// The query guidance must live in the search description.
 func TestSearchDescriptionCarriesQueryGuidance(t *testing.T) {
 	fake := newFakeGmail(t, map[string]*route{})
 	tool := fake.tool("gmail_search")

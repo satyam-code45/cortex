@@ -11,10 +11,8 @@ import (
 	"cortex/internal/tools/notion"
 )
 
-// Notion's OAuth endpoints for a public integration. "Connect Notion" goes
-// through these: Notion's own consent screen has the user pick the pages to
-// share, which replaces creating an integration, copying its secret and
-// sharing every page with it by hand.
+// Notion OAuth endpoints for a public integration ("Connect Notion"); the
+// consent screen lets the user pick pages to share.
 const (
 	NotionAuthURL  = "https://api.notion.com/v1/oauth/authorize"
 	NotionTokenURL = "https://api.notion.com/v1/oauth/token"
@@ -42,8 +40,7 @@ type NotionGrant struct {
 }
 
 // Exchange swaps an authorization code for the integration's token. Notion
-// differs from the usual OAuth shape: client credentials go in Basic auth and
-// the body is JSON.
+// uses Basic auth for client credentials and a JSON body.
 func (o *NotionOAuth) Exchange(ctx context.Context, code, redirectURI string) (*NotionGrant, error) {
 	endpoint := o.TokenURL
 	if endpoint == "" {

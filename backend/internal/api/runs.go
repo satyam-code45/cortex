@@ -12,11 +12,8 @@ import (
 	"cortex/internal/store"
 )
 
-// runResponse is the GET /api/runs/{id} body.
-//
-// Answer and Error are pointers so that "not finished yet" is null rather than
-// an empty string — a client polling this needs to tell a run still working from
-// one that finished with nothing to say.
+// runResponse is the GET /api/runs/{id} body. Answer and Error are null until
+// the run finishes.
 type runResponse struct {
 	RunID          uuid.UUID `json:"run_id"`
 	ConversationID uuid.UUID `json:"conversation_id"`
@@ -29,12 +26,8 @@ type runResponse struct {
 	OutputTokens   *int32    `json:"output_tokens,omitempty"`
 }
 
-// handleGetRun reports the state of one agent run.
-//
-// GET /api/runs/{id} → 200 {"status","answer","error",...}
-//
-// This is the polling half of the async chat flow: POST /api/chat returns a
-// run_id, and a client polls here until status is 'completed' or 'failed'.
+// handleGetRun reports one agent run's state; clients poll it after POST
+// /api/chat until completed or failed.
 func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	ctx := r.Context()
@@ -53,10 +46,7 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Scoped by user through the conversation join (see
-	// db/queries/agent_runs.sql). The run id comes straight from the caller, so
-	// ownership has to be part of the lookup rather than a check someone can
-	// forget to write.
+	// Ownership is part of the lookup (conversation join): run ids are caller-supplied.
 	run, err := q.GetAgentRunForUser(ctx, store.GetAgentRunForUserParams{
 		ID:     runID,
 		UserID: user.ID,

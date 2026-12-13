@@ -16,14 +16,9 @@ import (
 	"cortex/internal/tools"
 )
 
-// The agent loop, driven by a scripted fake Provider.
-//
-// Five behaviours cover the five ways a real run goes sideways:
-// the model answers (happy path), it never stops (iteration cap), it repeats
-// itself (dedupe), it calls a tool wrongly (invalid args), and a tool fails
-// (execution error). The loop's governing rule is that only the first of those
-// ends the run normally and none of the others crashes it — each becomes an
-// observation the model can recover from.
+// The agent loop driven by a scripted fake Provider. Only an answer ends a run
+// normally; the iteration cap, repeats, invalid args and tool failures each
+// become observations the model can recover from.
 
 const (
 	testModel        = "gpt-test-reasoner"
@@ -71,14 +66,10 @@ func toolCall(id, name, args string) llm.ToolCall {
 	return llm.ToolCall{ID: id, Name: name, Arguments: json.RawMessage(args)}
 }
 
-// ---------------------------------------------------------------------------
-// happy path
-// ---------------------------------------------------------------------------
+// --- happy path ---
 
-// The canonical run: the model calls a tool, reads the observation, and answers.
-//
-// The event sequence asserted here is the SSE streaming contract, so the
-// names and the order are part of the interface, not an implementation detail.
+// The canonical run: tool call, observation, answer. The asserted event
+// sequence is the SSE streaming contract.
 func TestRunHappyPath(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
@@ -104,8 +95,7 @@ func TestRunHappyPath(t *testing.T) {
 			toolCalls: []llm.ToolCall{toolCall("call_1", "jira_search_issues", `{"q":"blocked"}`)},
 			assert: func(t *testing.T, call recordedCall) {
 				t.Helper()
-				// The loop must send the investigator persona and the tool
-				// inventory on the first call.
+				// The first call carries the investigator persona and the tool inventory.
 				if call.system == "" {
 					t.Error("first call had an empty system prompt")
 				}
@@ -130,9 +120,8 @@ func TestRunHappyPath(t *testing.T) {
 			text: "ATLAS-1 is blocked on the payments sandbox.",
 			assert: func(t *testing.T, call recordedCall) {
 				t.Helper()
-				// The assistant's tool request and the observation must both be
-				// in the transcript, in that order: a tool message that answers
-				// no visible tool call is rejected by the provider.
+				// Tool request then observation: a tool message answering no visible tool call
+				// is rejected by the provider.
 				if len(call.messages) != 3 {
 					t.Fatalf("second call messages = %d, want 3 (question, assistant tool call, observation)", len(call.messages))
 				}
@@ -159,8 +148,7 @@ func TestRunHappyPath(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// One reasoning turn, one answer, one completeness check on that answer, and
-	// the citation pass over the accepted answer.
+	// Reasoning turn, answer, completeness check, citation pass.
 	if provider.callCount() != 4 {
 		t.Errorf("provider calls = %d, want 4", provider.callCount())
 	}
@@ -168,7 +156,6 @@ func TestRunHappyPath(t *testing.T) {
 		t.Errorf("tool executions = %d, want 1", tool.executions())
 	}
 
-	// On completion: answer, status and token totals persisted.
 	run := loadRun(t, pool, seeded.runID)
 	if run.status != "completed" {
 		t.Errorf("status = %q, want completed", run.status)
@@ -192,7 +179,6 @@ func TestRunHappyPath(t *testing.T) {
 		t.Error("latency_ms was not recorded")
 	}
 
-	// The assistant's answer joins the conversation.
 	msgs := messagesOf(t, pool, seeded.conversationID)
 	if len(msgs) != 2 {
 		t.Fatalf("messages = %d, want 2 (question + answer)", len(msgs))
@@ -209,9 +195,9 @@ func TestRunHappyPath(t *testing.T) {
 		agent.EventToolCallStarted,
 		agent.EventToolCallFinished,
 		agent.EventLLMCall,
-		// The completeness check: a generation that reviews the draft answer.
+		// Completeness check.
 		agent.EventLLMCall,
-		// The citation pass, and the record of what it produced.
+		// Citation pass and its outcome.
 		agent.EventLLMCall,
 		agent.EventCitations,
 		agent.EventAnswer,
@@ -226,17 +212,15 @@ func TestRunHappyPath(t *testing.T) {
 		}
 	}
 
-	// These were the event names the first scaffold emitted, before the trace
-	// panel and transcript replay fixed the vocabulary. They are superseded and
-	// must not survive: a consumer keying on them would silently see no events.
+	// Superseded event names: a consumer keying on them would silently see nothing.
 	for _, e := range events {
 		if e.Type == "llm_call_completed" || e.Type == "run_completed" {
 			t.Errorf("event type %q is a superseded pre-trace-panel name", e.Type)
 		}
 	}
 
-	// The tool_call_started payload carries full arguments; tool_call_finished
-	// carries the observation and the evidence. Both are what a replay needs.
+	// tool_call_started carries full arguments; tool_call_finished carries the
+	// observation and evidence. A replay needs both.
 	started := decodePayload(t, eventsOfType(events, agent.EventToolCallStarted)[0])
 	if started["tool"] != "jira_search_issues" {
 		t.Errorf("tool_call_started.tool = %v, want jira_search_issues", started["tool"])
@@ -272,7 +256,6 @@ func TestRunHappyPath(t *testing.T) {
 		t.Error("answer event says forced=true, but the model volunteered the answer")
 	}
 
-	// Every generation is accounted for on llm_calls with its purpose.
 	calls := loadLLMCalls(t, pool, seeded.runID)
 	wantPurposes := []string{agent.PurposeAgentLoop, agent.PurposeAgentLoop,
 		agent.PurposeCompletenessCheck, agent.PurposeAnswerCitations}
@@ -326,12 +309,10 @@ func TestRunLoadsConversationHistory(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// iteration cap
-// ---------------------------------------------------------------------------
+// --- iteration cap ---
 
-// A model that never stops calling tools must be cut off at MAX_ITERATIONS and
-// then asked for a best-effort answer with no tools attached.
+// A model that never stops is cut off at MAX_ITERATIONS and asked for a
+// best-effort answer with no tools.
 func TestRunMaxIterationCap(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "why is everything late?")
@@ -342,7 +323,7 @@ func TestRunMaxIterationCap(t *testing.T) {
 		providerStep{kind: toolsCall, toolCalls: []llm.ToolCall{toolCall("c1", "jira_search_issues", `{"q":"one"}`)}},
 		providerStep{kind: toolsCall, toolCalls: []llm.ToolCall{toolCall("c2", "jira_search_issues", `{"q":"two"}`)}},
 		providerStep{
-			// No tools: the forced answer must not be able to keep investigating.
+			// No tools: the forced answer must not keep investigating.
 			kind: plainCall,
 			text: "Best effort: two searches ran, and I could not finish.",
 			assert: func(t *testing.T, call recordedCall) {
@@ -400,12 +381,10 @@ func TestRunMaxIterationCap(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// dedupe
-// ---------------------------------------------------------------------------
+// --- dedupe ---
 
-// The same (name, canonicalized args) pair executes once per run, however the
-// model spells it and however many iterations apart it asks.
+// The same (name, canonicalized args) executes once per run, however spelled
+// and however far apart.
 func TestRunDedupesIdenticalToolCalls(t *testing.T) {
 	schema := json.RawMessage(`{
 	  "type": "object",
@@ -490,9 +469,8 @@ func TestRunDedupesIdenticalToolCalls(t *testing.T) {
 			if hit, _ := second["cache_hit"].(bool); !hit {
 				t.Error("repeat tool_call_finished reports cache_hit=false, want true")
 			}
-			// The observation is fenced as untrusted, so assert on what the
-			// dedupe is actually about: the repeat carries the FIRST execution's
-			// result and never the second's.
+			// The observation is fenced, so assert the repeat carries the first
+			// execution's result, never the second's.
 			obs, _ := second["observation"].(string)
 			if !strings.Contains(obs, "execution #1") {
 				t.Errorf("repeat observation = %q, want the first execution's content", obs)
@@ -504,12 +482,9 @@ func TestRunDedupesIdenticalToolCalls(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// invalid arguments
-// ---------------------------------------------------------------------------
+// --- invalid arguments ---
 
-// Arguments that do not match the schema become an observation the model can
-// correct, and the loop continues. Nothing here may reach the tool.
+// Schema-invalid arguments become a correctable observation and never reach the tool.
 func TestRunInvalidArgumentsBecomeObservations(t *testing.T) {
 	schema := json.RawMessage(`{
 	  "type": "object",
@@ -542,10 +517,8 @@ func TestRunInvalidArgumentsBecomeObservations(t *testing.T) {
 			wantTool: "jira_search_issues",
 		},
 		{
-			// Truncated argument JSON is a real provider failure mode (a cut-off
-			// streamed tool call), and the loop puts it in the same
-			// category as any other bad argument: "invalid → error observation
-			// back to the model, no crash".
+			// Truncated argument JSON (a cut-off streamed tool call) is treated as any
+			// other bad argument.
 			name:     "arguments are not valid JSON",
 			call:     toolCall("c1", "jira_search_issues", `{"q":`),
 			wantIn:   []string{"Error", "JSON"},
@@ -573,8 +546,7 @@ func TestRunInvalidArgumentsBecomeObservations(t *testing.T) {
 					text: "I could not run that search.",
 					assert: func(t *testing.T, call recordedCall) {
 						t.Helper()
-						// The loop continued: the error came back as a tool
-						// observation on the same tool_call_id.
+						// The error came back as an observation on the same tool_call_id.
 						last := call.messages[len(call.messages)-1]
 						if last.Role != llm.RoleTool {
 							t.Fatalf("last message role = %q, want a tool observation", last.Role)
@@ -631,8 +603,8 @@ func TestRunInvalidArgumentsBecomeObservations(t *testing.T) {
 			if len(started) != 1 {
 				t.Errorf("tool_call_started events = %d, want 1 (an attempt is still recorded)", len(started))
 			}
-			// The payload must be valid JSON even when the model's arguments
-			// were not, or the transcript row cannot be stored at all.
+			// The payload must be valid JSON even when the arguments were not, or the row
+			// cannot be stored.
 			if args := decodePayload(t, started[0])["arguments"]; args == nil {
 				t.Error("tool_call_started.arguments is null, want at least an empty object")
 			}
@@ -640,12 +612,9 @@ func TestRunInvalidArgumentsBecomeObservations(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// tool execution failure
-// ---------------------------------------------------------------------------
+// --- tool execution failure ---
 
-// A failing tool becomes an observation too, and the retry policy distinguishes
-// a permanent failure from a transient one.
+// A failing tool becomes an observation; retry distinguishes permanent from transient.
 func TestRunToolExecutionErrorBecomesObservation(t *testing.T) {
 	permanentErr := fmt.Errorf("%q is not a valid Jira issue key: %w", "the payments ticket", tools.ErrInvalidArgument)
 
@@ -729,8 +698,8 @@ func TestRunToolExecutionErrorBecomesObservation(t *testing.T) {
 	}
 }
 
-// A provider failure is different in kind: there is no observation to recover
-// with, so the run is recorded as failed rather than crashing the job.
+// A provider failure has no observation to recover with: the run is marked
+// failed, the job does not crash.
 func TestRunProviderFailureIsRecorded(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
@@ -762,9 +731,8 @@ func TestRunProviderFailureIsRecorded(t *testing.T) {
 	}
 }
 
-// A run that already reached a terminal state is skipped: River retries a job
-// after a worker crash, and re-answering would spend money to overwrite an
-// answer that already exists.
+// A terminal run is skipped: River retries after a worker crash, and
+// re-answering would spend money to overwrite an existing answer.
 func TestRunSkipsTerminalRun(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
@@ -791,12 +759,10 @@ func TestRunSkipsTerminalRun(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// truncation and utility-model summarization
-// ---------------------------------------------------------------------------
+// --- truncation and utility-model summarization ---
 
-// An oversized tool result keeps its head verbatim and has the overflow
-// summarized by the utility model under purpose "tool_output_summary".
+// An oversized result keeps its head verbatim and the overflow is summarized
+// under purpose "tool_output_summary".
 func TestRunSummarizesOversizedToolResult(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
@@ -821,8 +787,7 @@ func TestRunSummarizesOversizedToolResult(t *testing.T) {
 			toolCall("c1", "jira_search_issues", `{"q":"blocked"}`),
 		}},
 		providerStep{
-			// The summarization call: the utility model, off the run
-			// transcript, with the overflow as its only input.
+			// The summarization call: utility model, off-transcript, overflow only.
 			kind: plainCall,
 			text: "SUMMARY",
 			assert: func(t *testing.T, call recordedCall) {
@@ -854,8 +819,7 @@ func TestRunSummarizesOversizedToolResult(t *testing.T) {
 				if observation.Role != llm.RoleTool {
 					t.Fatalf("last message role = %q, want a tool observation", observation.Role)
 				}
-				// The head is kept verbatim, but the observation is fenced as
-				// untrusted, so it opens with the fence rather than the head.
+				// The observation opens with the untrusted fence, not the head.
 				if !strings.Contains(observation.Content, head) {
 					t.Error("observation does not carry the verbatim head of the result")
 				}
@@ -870,8 +834,7 @@ func TestRunSummarizesOversizedToolResult(t *testing.T) {
 					t.Errorf("observation %q does not contain the utility model's summary",
 						truncateForMessage(observation.Content))
 				}
-				// The model must be able to tell a complete result from a
-				// shortened one, or it will conclude "there are 40" from 40.
+				// The model must tell a shortened result from a complete one.
 				if !strings.Contains(observation.Content, "summarized") &&
 					!strings.Contains(observation.Content, "remaining") {
 					t.Errorf("observation %q does not mark itself as shortened",
@@ -891,8 +854,7 @@ func TestRunSummarizesOversizedToolResult(t *testing.T) {
 			provider.callCount())
 	}
 
-	// The purpose assertion, as persisted: llm_calls carries the
-	// summarization under its own purpose and on the utility model.
+	// llm_calls records the summarization under its own purpose and model.
 	calls := loadLLMCalls(t, pool, seeded.runID)
 	want := []string{agent.PurposeAgentLoop, agent.PurposeToolOutputSummary,
 		agent.PurposeAgentLoop, agent.PurposeCompletenessCheck, agent.PurposeAnswerCitations}
@@ -925,8 +887,7 @@ func TestRunSummarizesOversizedToolResult(t *testing.T) {
 		t.Errorf("tool_call_finished.raw_content_length = %v, want %d (the pre-truncation size)",
 			finished["raw_content_length"], len(oversized))
 	}
-	// The stored observation is what the model saw, not the raw result: a replay
-	// from the raw content would feed the model a conversation it never had.
+	// The stored observation is what the model saw, so a replay matches.
 	observation, _ := finished["observation"].(string)
 	if strings.Contains(observation, tail) {
 		t.Error("tool_call_finished.observation carries the raw overflow, want the shortened text")
@@ -936,8 +897,7 @@ func TestRunSummarizesOversizedToolResult(t *testing.T) {
 	}
 }
 
-// A result inside the budget is passed through untouched — no utility call, no
-// truncation marker.
+// A result within budget passes through untouched.
 func TestRunDoesNotSummarizeResultWithinBudget(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "which Atlas issues are blocked?")
@@ -959,9 +919,7 @@ func TestRunDoesNotSummarizeResultWithinBudget(t *testing.T) {
 			text: "done",
 			assert: func(t *testing.T, call recordedCall) {
 				t.Helper()
-				// The observation is fenced as untrusted third-party text, so it
-				// is the content wrapped, not the content verbatim. Assert the
-				// fence is present AND that nothing inside it was altered.
+				// The observation is fenced: assert the fence is present and the content unaltered.
 				got := call.messages[len(call.messages)-1].Content
 				if !strings.Contains(got, content) {
 					t.Errorf("observation lost the tool's content: %q", truncateForMessage(got))
@@ -1041,9 +999,7 @@ func TestRunFallsBackWhenSummarizationFails(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// small helpers
-// ---------------------------------------------------------------------------
+// --- small helpers ---
 
 func purposesOf(calls []llmCallRow) []string {
 	out := make([]string, 0, len(calls))
@@ -1065,8 +1021,7 @@ func equalStrings(a, b []string) bool {
 	return true
 }
 
-// truncateForMessage keeps failure output readable when the value under test is
-// a wall of padding characters.
+// truncateForMessage keeps failure output readable for long padded values.
 func truncateForMessage(s string) string {
 	runes := []rune(s)
 	if len(runes) <= 120 {

@@ -9,13 +9,8 @@ import (
 	"cortex/internal/jobs"
 )
 
-// Agent-run jobs carry River MaxAttempts 2.
-//
-// River's default is 25 attempts. An agent run is a paid, non-idempotent
-// investigation: every ordinary failure is already recorded as status=failed
-// and returns nil to River, so the only retry worth having is the one that
-// covers a worker killed mid-run. Left at the default, that same crash could
-// restart a paid investigation two dozen times.
+// Agent-run jobs carry MaxAttempts 2: runs are paid and non-idempotent, so
+// only a crashed worker should retry.
 func TestEnqueueAgentRunCapsRetryAttempts(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

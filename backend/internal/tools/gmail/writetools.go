@@ -9,53 +9,31 @@ import (
 	"cortex/internal/tools"
 )
 
-// The Gmail write surface: gmail_send_email and gmail_create_draft, and their
-// executors. A draft goes through the same proposal and approval as a send; it
-// just lands in the Drafts folder instead of leaving the mailbox.
-//
-// The tool sends nothing. It resolves and validates everything the message needs
-// — sender, recipients, threading — and returns the finished request as a
-// proposal. A person reads that request in full and approves, edits or rejects
-// it; only then does sendWriter below actually deliver it.
-//
-// Resolution happens HERE, at proposal time, rather than at delivery. That is
-// what makes the approval meaningful: the address the mail will come from, the
-// exact recipient list, and the thread it lands in are all fixed in the payload a
-// human reads. Deferring any of them to execution would mean approving a request
-// whose effect was still undetermined.
+// Gmail write tools (send, draft) and their executors. The tools only propose:
+// sender, recipients and threading are resolved at proposal time so the human
+// approves exactly what will be delivered.
 
-// actionSend and actionDraft are the action names for a proposed send and a
-// proposed draft.
 const (
 	actionSend  = "gmail.send"
 	actionDraft = "gmail.draft"
 )
 
-// maxRecipients caps one message.
-//
-// Not a Gmail limit — Gmail allows far more — but a blast radius. The whole
-// point of the approval gate is that a person can judge the consequence, and
-// "send this to 400 addresses" is not a thing anyone can meaningfully check in
-// a dialog. A genuine mass mailing is not this system's job.
+// maxRecipients caps one message's blast radius so a human can judge it.
+// Not a Gmail limit.
 const maxRecipients = 25
 
 // WriteConfig configures the Gmail write tool.
 type WriteConfig struct {
-	// Sender is the mailbox address mail will be sent from — the authenticated
-	// account. Stated in the payload and in the approval copy so nobody
-	// approves a send without knowing whose name is on it.
+	// Sender is the authenticated mailbox address, shown in the approval copy.
 	Sender string
-	// AllowedDomains restricts recipients. Empty means any domain is allowed.
-	// Enforced at proposal time, so an out-of-policy recipient is a correctable
-	// observation the model can act on rather than a failure discovered after a
-	// person already approved the message.
+	// AllowedDomains restricts recipients; empty allows any domain.
 	AllowedDomains []string
 	// CanDraft is whether the token may save drafts (the compose scope).
 	CanDraft bool
 }
 
-// NewWriteTools builds the Gmail write tool set. Registered only when the
-// connection's owner has explicitly enabled writes for Gmail.
+// NewWriteTools builds the Gmail write tools. Registered only when the owner
+// enabled Gmail writes.
 func NewWriteTools(c *Client, cfg WriteConfig) []tools.Tool {
 	set := []tools.Tool{&sendEmailTool{client: c, cfg: cfg}}
 	if cfg.CanDraft {
@@ -65,10 +43,6 @@ func NewWriteTools(c *Client, cfg WriteConfig) []tools.Tool {
 }
 
 // NewWriters builds the Gmail executors, which perform approved actions.
-//
-// Separate from NewWriteTools because they are used at different moments by
-// different code: the tools go into a run's registry, the writers into the
-// execution job's registry, and the job runs when no agent loop exists at all.
 func NewWriters(c *Client, cfg WriteConfig) []tools.Writer {
 	set := []tools.Writer{&sendWriter{client: c, cfg: cfg}}
 	if cfg.CanDraft {
@@ -77,10 +51,8 @@ func NewWriters(c *Client, cfg WriteConfig) []tools.Writer {
 	return set
 }
 
-// sendPayload is the proposed_payload of a gmail.send or gmail.draft action.
-//
-// It is the complete message. Every field is resolved: nothing here is a hint to
-// be interpreted later.
+// sendPayload is the proposed_payload of a gmail.send or gmail.draft action:
+// the complete, fully resolved message.
 type sendPayload struct {
 	From    string   `json:"from"`
 	To      []string `json:"to"`
@@ -88,8 +60,7 @@ type sendPayload struct {
 	Subject string   `json:"subject"`
 	Body    string   `json:"body"`
 
-	// ThreadID, InReplyTo and References are set when the send is a reply, and
-	// are resolved from the message being replied to at proposal time.
+	// ThreadID, InReplyTo and References are set for replies.
 	ThreadID   string `json:"thread_id,omitempty"`
 	InReplyTo  string `json:"in_reply_to,omitempty"`
 	References string `json:"references,omitempty"`
@@ -99,8 +70,7 @@ type sendPayload struct {
 // gmail_send_email and gmail_create_draft
 // ---------------------------------------------------------------------------
 
-// sendEmailTool proposes a send, or with draft set, a draft. The two share
-// arguments, resolution and validation; only the action and the wording differ.
+// sendEmailTool proposes a send, or with draft set, a draft.
 type sendEmailTool struct {
 	client *Client
 	cfg    WriteConfig
@@ -194,10 +164,7 @@ func (t *sendEmailTool) Execute(ctx context.Context, args json.RawMessage) (tool
 		Body:    body,
 	}
 
-	// Threading is resolved first, because it also supplies the defaults for
-	// the recipient and the subject: "reply to this" should not require the
-	// model to restate who the sender was, and re-deriving the address is how a
-	// reply goes to the wrong person.
+	// Threading first: it supplies the default recipient and subject.
 	if id := strings.TrimSpace(in.ReplyToMessageID); id != "" {
 		reply, err := t.client.LookupReplyContext(ctx, id)
 		if err != nil {
@@ -233,8 +200,7 @@ func (t *sendEmailTool) Execute(ctx context.Context, args json.RawMessage) (tool
 
 	return tools.Result{
 		Content: tools.ProposedObservation(summary),
-		// No evidence: evidence records the sources a claim rests on, and a
-		// proposal is not a claim about the data. The action row is its record.
+		// No evidence: a proposal is not a claim about the data.
 		Proposal: &tools.Proposal{
 			Source:  sourceGmail,
 			Action:  action,
@@ -261,13 +227,8 @@ func (w *sendWriter) Execute(ctx context.Context, payload json.RawMessage) (tool
 		return tools.WriteOutcome{}, fmt.Errorf("gmail: decode approved payload: %w", err)
 	}
 
-	// Re-validated in full here, not just the allowlist. A human may have
-	// edited the payload before approving, and an edited payload has never been
-	// through the proposal-time checks at all — so this, immediately before the
-	// send, is the only place any of them is guaranteed to hold. Checking one of
-	// four was the bug: an edit could reintroduce an unparseable address, four
-	// hundred recipients, or a header-injecting recipient string, and only the
-	// domain list would have objected.
+	// Re-validate in full: the human may have edited the payload before
+	// approving, bypassing the proposal-time checks.
 	if err := validateSendPayload(&in, w.cfg); err != nil {
 		return tools.WriteOutcome{}, err
 	}
@@ -320,8 +281,7 @@ func (w *draftWriter) Execute(ctx context.Context, payload json.RawMessage) (too
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return tools.WriteOutcome{}, fmt.Errorf("gmail: decode approved payload: %w", err)
 	}
-	// Same full re-check as a send: the payload may have been edited after the
-	// proposal, and a draft someone sends later should be just as well formed.
+	// Same full re-check as a send: the payload may have been edited.
 	if err := validateSendPayload(&in, w.cfg); err != nil {
 		return tools.WriteOutcome{}, err
 	}
@@ -358,15 +318,8 @@ func (w *draftWriter) Execute(ctx context.Context, payload json.RawMessage) (too
 	}, nil
 }
 
-// validateSendPayload enforces every recipient and header rule on a payload
-// that is about to be proposed or sent.
-//
-// Shared by the tool and the executor on purpose. The tool validates so the
-// model gets a correctable error before a person is asked to look at anything;
-// the executor validates because the payload it receives may have been edited
-// after the tool saw it, and an approval is not a licence to skip the rules. It
-// normalizes in place, so the addresses that are checked are the addresses that
-// get sent.
+// validateSendPayload enforces every recipient and header rule, at both
+// proposal and execution. It normalizes in place, so what is checked is sent.
 func validateSendPayload(payload *sendPayload, cfg WriteConfig) error {
 	to, err := ParseRecipients("to", payload.To)
 	if err != nil {
@@ -394,11 +347,8 @@ func validateSendPayload(payload *sendPayload, cfg WriteConfig) error {
 		return fmt.Errorf("gmail: the message has no subject: %w", tools.ErrInvalidArgument)
 	}
 
-	// The threading headers are written into the message almost verbatim, and
-	// unlike the subject they are not MIME-encoded on the way out — so a
-	// control character here would end the header and start one of the
-	// attacker's choosing. They originate from a message somebody else sent,
-	// which is exactly the untrusted path.
+	// These headers are written unencoded and come from untrusted mail, so a
+	// line break would allow header injection.
 	for name, value := range map[string]string{
 		"in_reply_to": payload.InReplyTo,
 		"references":  payload.References,
@@ -412,9 +362,7 @@ func validateSendPayload(payload *sendPayload, cfg WriteConfig) error {
 	return nil
 }
 
-// checkDomains enforces the recipient allowlist. An empty allowlist allows any
-// domain, which is the default: a policy nobody configured should not silently
-// block the feature.
+// checkDomains enforces the recipient allowlist; empty allows any domain.
 func checkDomains(allowed []string, lists ...[]string) error {
 	if len(allowed) == 0 {
 		return nil
@@ -455,8 +403,7 @@ func replySubject(subject string) string {
 	return "Re: " + trimmed
 }
 
-// orUnknown labels an unresolved sender rather than rendering an empty string
-// into copy a human is meant to check.
+// orUnknown labels an unresolved sender instead of rendering an empty string.
 func orUnknown(address string) string {
 	if strings.TrimSpace(address) == "" {
 		return "this mailbox"
@@ -464,5 +411,5 @@ func orUnknown(address string) string {
 	return address
 }
 
-// The proposing marker: these tools ask, they never act.
+// ProposesWrite marks these tools as proposing, never acting.
 func (*sendEmailTool) ProposesWrite() {}

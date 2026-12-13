@@ -14,18 +14,8 @@ import (
 	"cortex/internal/tools/gmail"
 )
 
-// Gmail scope escalation.
-//
-// Sending mail needs a scope reading mail does not, and the only thing that can
-// grant it is a fresh consent screen. So enabling Gmail writes re-runs the
-// consent flow asking for gmail.send *in addition to* gmail.readonly —
-// incremental authorization — and the deciding fact afterwards is what Google
-// says it granted, not what was requested. A consent screen lets a user tick
-// some boxes and not others.
-//
-// The intent travels in the state cookie rather than in the callback URL, so a
-// crafted callback cannot come back holding a broader grant than the request
-// that started it.
+// Gmail write escalation re-runs consent for gmail.send plus gmail.readonly. What
+// Google granted decides, and the intent travels in the state cookie, not the URL.
 
 // startGmailWriteConnect drives the connect leg with writes=1.
 func startGmailWriteConnect(t *testing.T, h http.Handler, query string) (string, *http.Cookie, *url.URL) {
@@ -55,9 +45,7 @@ func startGmailWriteConnect(t *testing.T, h http.Handler, query string) (string,
 	return loc.Query().Get("state"), cookie, loc
 }
 
-// The write consent asks for both scopes. Asking for send alone would
-// replace the grant with one that can send but no longer read, and every
-// existing read tool would start failing.
+// Write consent asks for both scopes; send alone would replace the read grant.
 func TestGmailWriteConnectAsksForSendAlongsideReadonly(t *testing.T) {
 	g := newFakeGoogleGmail(t)
 	h := newGmailConnectRouter(t, &stubDB{}, g)
@@ -77,8 +65,7 @@ func TestGmailWriteConnectAsksForSendAlongsideReadonly(t *testing.T) {
 		t.Errorf("access_type = %q, want offline", got)
 	}
 
-	// The intent is in the cookie, not in a query parameter the browser could
-	// change on the way back.
+	// The intent is in the cookie, not a query parameter the browser could change.
 	if !strings.HasPrefix(cookie.Value, state+".") {
 		t.Error("the state cookie does not carry the redirect's state")
 	}
@@ -87,8 +74,7 @@ func TestGmailWriteConnectAsksForSendAlongsideReadonly(t *testing.T) {
 		t.Errorf("state cookie = %d parts (%v), want state.verifier.write", len(parts), parts[len(parts)-1:])
 	}
 
-	// And a plain connect still asks for readonly only: connecting a source
-	// never bundles the ability to write.
+	// A plain connect asks for readonly only.
 	_, readCookie, readLoc := startGmailWriteConnect(t, h, "")
 	if got := readLoc.Query().Get("scope"); got != gmail.ScopeReadonly {
 		t.Errorf("plain connect scope = %q, want exactly %q", got, gmail.ScopeReadonly)
@@ -98,8 +84,7 @@ func TestGmailWriteConnectAsksForSendAlongsideReadonly(t *testing.T) {
 	}
 }
 
-// Completing the write consent stores the new refresh token with the
-// granted scopes and turns writes on for Gmail.
+// Completing write consent stores the new token and scopes and enables Gmail writes.
 func TestGmailWriteConsentEnablesWritesAndStoresTheSendScope(t *testing.T) {
 	pool := testPool(t)
 	g := newFakeGoogleGmail(t)
@@ -125,8 +110,7 @@ func TestGmailWriteConsentEnablesWritesAndStoresTheSendScope(t *testing.T) {
 		t.Error("writes_enabled is false after a completed send consent")
 	}
 
-	// The granted scopes are stored, so the send capability can be checked later
-	// without attempting a send.
+	// Granted scopes are stored so send capability can be checked without sending.
 	cipher, err := keys.NewCipher(testKeyEncryptionSecret)
 	if err != nil {
 		t.Fatalf("build cipher: %v", err)
@@ -153,9 +137,7 @@ func TestGmailWriteConsentEnablesWritesAndStoresTheSendScope(t *testing.T) {
 	}
 }
 
-// What Google granted decides, not what was asked. A user who
-// completes the flow with the send box unticked must not end up with writes on —
-// a proposal would be approved and then refused by Google.
+// Granted scopes decide: a user who unticks send must not end up with writes on.
 func TestGmailWriteConsentWithoutTheSendScopeLeavesWritesOff(t *testing.T) {
 	pool := testPool(t)
 	g := newFakeGoogleGmail(t) // grants readonly only
@@ -180,9 +162,7 @@ func TestGmailWriteConsentWithoutTheSendScopeLeavesWritesOff(t *testing.T) {
 	}
 }
 
-// A read-intent connect can never turn writes on, even if the grant happens to
-// carry the send scope: the intent is fixed by the request that started the
-// flow, not by what comes back.
+// A read-intent connect never enables writes, even if the grant includes send.
 func TestAReadOnlyConnectNeverEnablesWrites(t *testing.T) {
 	pool := testPool(t)
 	g := newFakeGoogleGmail(t)

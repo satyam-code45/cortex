@@ -10,20 +10,9 @@ import (
 	"cortex/internal/store"
 )
 
-// The trace: everything a run did, in one JSON document.
-//
-// This is the observability feature, and it is assembled here
-// rather than in the HTTP handler for one reason: the event payload types are
-// unexported types in this package, and decoding them a second time in
-// internal/api would create a parallel definition of the transcript format that
-// drifts the first time a payload field is added. The handler's job is to load
-// rows and marshal what this returns.
-//
-// The timeline carries each event's stored payload verbatim. That is deliberate:
-// the trace must carry arguments, latency and status per tool call, and those are
-// already exactly what the transcript records — re-projecting them into a second
-// shape would mean the trace and the replay could disagree about what happened,
-// which defeats the point of having a transcript at all.
+// The trace is assembled here, not in the handler, because the payload types are
+// unexported and a second decoder would drift. Payloads are passed through
+// verbatim so the trace and the replay cannot disagree.
 
 // Trace is the full record of one agent run.
 type Trace struct {
@@ -55,10 +44,8 @@ type TraceTotals struct {
 	LatencyMS    int64 `json:"latency_ms"`
 }
 
-// TraceEvent is one entry of the interleaved timeline.
-//
-// Payload is the run_events row's jsonb, unmodified. Its shape depends on Type
-// and is documented by the payload structs in events.go.
+// TraceEvent is one entry of the interleaved timeline. Payload is the
+// run_events jsonb, unmodified; its shape depends on Type (see events.go).
 type TraceEvent struct {
 	Seq     int32           `json:"seq"`
 	Type    string          `json:"type"`
@@ -107,13 +94,8 @@ type TraceCitation struct {
 	Timestamp   *time.Time `json:"source_timestamp"`
 }
 
-// AssembleTrace builds the trace for one run from its rows.
-//
-// Pure: no database, no clock. Everything it needs is passed in, which is what
-// lets the assembly be tested against a hand-built event list as well as against
-// a real run.
-//
-// events must be ordered by seq.
+// AssembleTrace builds the trace for one run from its rows. Pure: no database,
+// no clock. events must be ordered by seq.
 func AssembleTrace(
 	run store.AgentRun,
 	events []store.RunEvent,
@@ -193,14 +175,9 @@ func AssembleTrace(
 	return trace
 }
 
-// traceTotals derives the run's cost.
-//
-// The terminal event is authoritative when it exists: the orchestrator wrote it
-// from the state it actually accumulated. The agent_runs row is the fallback,
-// and it is a real fallback rather than a defensive one — a failed run has no
-// run_finished event at all, and a run still in flight has neither. Counting the
-// events themselves is what makes a live trace (streamed to the trace panel
-// while the run is working) report sensible numbers instead of zeros.
+// traceTotals derives the run's cost. The terminal event is authoritative; the
+// agent_runs row is the fallback, and counting events covers failed and live
+// runs that have neither.
 func traceTotals(run store.AgentRun, events []store.RunEvent) TraceTotals {
 	totals := TraceTotals{}
 
@@ -236,8 +213,8 @@ func traceTotals(run store.AgentRun, events []store.RunEvent) TraceTotals {
 		}
 	}
 
-	// The stored totals win where they exist: they are what the run was billed
-	// for, and a summarization call outside the transcript contributes to them.
+	// Stored totals win: they are what was billed, including summarization calls
+	// outside the transcript.
 	if run.InputTokens != nil {
 		totals.InputTokens = int(*run.InputTokens)
 	}
@@ -250,9 +227,7 @@ func traceTotals(run store.AgentRun, events []store.RunEvent) TraceTotals {
 	return totals
 }
 
-// timePtr renders a nullable timestamp as *time.Time so JSON carries null rather
-// than the zero time — "not finished" and "finished in the year 1" are different
-// claims.
+// timePtr maps a null timestamp to nil so JSON carries null, not the zero time.
 func timePtr(ts pgtype.Timestamptz) *time.Time {
 	if !ts.Valid {
 		return nil

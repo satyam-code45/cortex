@@ -18,55 +18,29 @@ import (
 	"cortex/internal/tools"
 )
 
-// Proposing a write, and pausing on it.
-//
 // The loop never performs a write. A write tool returns a proposal; this file
-// records it, tells the model plainly that nothing has happened, and stops the
-// run. A separate job performs the write after a human approves, and another
-// resumes the loop. Nothing in the agent package can send an email.
-//
-// That is a structural claim, not a stylistic one, and it is worth being able to
-// state precisely: the orchestrator is handed a *tools.Registry, whose members
-// can only ever return a Proposal, and it never holds a tools.Writer. There is
-// no code path from an agent iteration to an upstream mutation, so no amount of
-// prompt injection can produce one.
+// records it and pauses the run. The orchestrator only holds a *tools.Registry
+// (proposals), never a tools.Writer, so no prompt injection can reach an upstream
+// mutation.
 
-// RunStatusAwaitingApproval is the agent_runs status of a run that has stopped
-// to wait for a human.
-//
-// Exported because it is not only the loop's business: the event stream closes
-// on it (nothing more will happen until somebody decides, which can take hours),
-// and the chat UI renders a paused run differently from a running one. The value
-// has been in the status CHECK constraint since the first migration, unused until
-// the approval gate needed it.
+// RunStatusAwaitingApproval is the agent_runs status of a run paused for a human.
+// Exported for the event stream and chat UI, which treat a paused run specially.
 const RunStatusAwaitingApproval = "awaiting_approval"
 
-// proposalOutcome is what recording one proposal produced.
 type proposalOutcome struct {
-	// actionID identifies the row, when one exists.
 	actionID uuid.UUID
-	// waiting is true when a fresh pending row was created, so the run must
-	// stop and wait for a decision on it.
+	// waiting: a fresh pending row was created, so the run must pause.
 	waiting bool
-	// refused explains why no row was created at all — a rate limit, today. It
-	// becomes the observation, and the model can act on it: say so in the
-	// answer, or carry on without the write.
+	// refused explains why no row was created (rate limit); it becomes the
+	// observation.
 	refused string
-	// settled describes a decision the identical proposal already received.
-	// This is the re-proposal case: the run was retried, or the model asked
-	// again after a resume, and the row it would create already exists in a
-	// terminal state. Pausing again would wait forever for a decision that has
-	// already been made.
+	// settled describes the decision an identical proposal already received
+	// (retried run, or re-proposal after resume). Pausing again would wait forever.
 	settled string
 }
 
-// recordProposal persists a proposed write and reports what the loop should do
-// about it.
-//
-// It runs in its own transaction, alongside the action_proposed event, so the
-// row and the event that announces it land together. An action row with no
-// event would be invisible in the run's timeline; an event with no row would
-// point at nothing.
+// recordProposal persists a proposed write and reports what the loop should do.
+// The row and its action_proposed event share one transaction.
 func (o *Orchestrator) recordProposal(
 	ctx context.Context,
 	state *runState,
@@ -98,19 +72,14 @@ func (o *Orchestrator) recordProposal(
 		})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			// The key collided: this exact write was already proposed for this
-			// run. Reuse that row rather than creating a second approval for the
-			// same thing.
+			// Key collision: this exact write was already proposed for this run.
 			existing, getErr := q.GetAgentActionByIdempotencyKey(ctx, key)
 			if getErr != nil {
 				return fmt.Errorf("load existing action for %s: %w", proposal.Action, getErr)
 			}
 			out.actionID = existing.ID
 			if existing.Status == actions.StatusPending {
-				// Still awaiting a decision. The run waits on it exactly as if
-				// it had just been created — which is what happens when a
-				// crashed run is retried and re-proposes before anybody
-				// decided.
+				// Still undecided, e.g. a crashed run retried before anyone decided.
 				out.waiting = true
 				return nil
 			}
@@ -139,14 +108,9 @@ func (o *Orchestrator) recordProposal(
 	return out, nil
 }
 
-// checkWriteLimit reports the refusal text when the owner has reached their
-// hourly write ceiling, or empty when they have not.
-//
-// Enforced here rather than at execution on purpose. A limit that fires after a
-// person has read a payload and clicked approve has wasted the one expensive
-// part of this whole mechanism — their attention — and told them nothing they
-// could have acted on. Firing at proposal time makes it an observation the model
-// receives and can explain in its answer.
+// checkWriteLimit returns refusal text when the owner hit their hourly write
+// ceiling, else "". Checked at proposal time so the model can explain it,
+// rather than after a human has spent attention approving.
 func (o *Orchestrator) checkWriteLimit(ctx context.Context, q store.Querier, state *runState) (string, error) {
 	if o.writesPerUserPerHour <= 0 {
 		return "", nil
@@ -204,7 +168,7 @@ func settledNote(row store.AgentAction) string {
 }
 
 // resultSentence renders an executed action's result for the model, tolerating a
-// result column that is absent or not an object.
+// missing or non-object result.
 func resultSentence(raw []byte) string {
 	if len(raw) == 0 {
 		return ""
@@ -214,8 +178,7 @@ func resultSentence(raw []byte) string {
 		return ""
 	}
 	if summary, ok := detail["summary"].(string); ok && strings.TrimSpace(summary) != "" {
-		// Composed by this system, but it quotes the payload's subject line back
-		// — which came from whoever wrote the message being replied to.
+		// Quotes the payload's subject line, which is third-party text.
 		return untrustedInline(summary)
 	}
 	parts := make([]string, 0, 3)
@@ -230,20 +193,15 @@ func resultSentence(raw []byte) string {
 	return "The result was: " + strings.Join(parts, ", ") + "."
 }
 
-// pause stops the run to wait for a human and releases the worker.
-//
-// It records the pause and returns nil, so River treats the job as done. That is
-// the whole trick behind waiting without cost: there is no held connection, no
-// sleeping worker, and no iteration budget being consumed. The run's state lives
-// entirely in Postgres, and a decision — arriving in a minute or in six hours —
-// enqueues a fresh job that rebuilds the loop from the event log.
+// pause records the pause and returns nil so River treats the job as done: no
+// worker is held while waiting. A later decision enqueues a fresh job that
+// rebuilds the loop from the event log.
 func (o *Orchestrator) pause(ctx context.Context, state *runState) error {
 	inputTokens := int32(state.inputTokens)
 	outputTokens := int32(state.outputTokens)
 
-	// Detached from the job context for the same reason the terminal write-back
-	// is: a worker being shut down must still record the pause, or the run is
-	// left 'running' with nobody driving it and no way to tell.
+	// Detached so a shutting-down worker still records the pause instead of
+	// leaving the run 'running' with nobody driving it.
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 
@@ -264,9 +222,8 @@ func (o *Orchestrator) pause(ctx context.Context, state *runState) error {
 			OutputTokens: &outputTokens,
 		}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				// The run left 'running' underneath us — a concurrent failure
-				// path, say. The proposals stand and will expire; there is
-				// nothing to pause.
+				// The run already left 'running' (e.g. a concurrent failure). The
+				// proposals will expire on their own.
 				o.logger.Warn("agent: run was not running when pausing", "run_id", state.runID)
 				return nil
 			}
@@ -282,16 +239,10 @@ func (o *Orchestrator) pause(ctx context.Context, state *runState) error {
 	return nil
 }
 
-// finishProposal turns a write tool's result into an observation and, when a
-// fresh proposal was recorded, adds the run to the set waiting on it.
-//
-// Deliberately bypasses fitToContext, which truncates or summarizes an oversized
-// observation. A proposal observation is a few hundred characters of this
-// system's own instruction — "nothing has happened, a person is deciding, do not
-// call this again" — and summarizing that away is the one truncation that could
-// change what the model does next. It also skips the result cache: the answer to
-// "what happened to this proposal?" changes when a human decides, so a cached
-// copy of the pre-decision reply is exactly the wrong thing to serve.
+// finishProposal turns a write tool's result into an observation and, for a fresh
+// proposal, marks the run as waiting. It bypasses fitToContext (summarizing this
+// instruction could change the model's next move) and the result cache (the answer
+// changes once a human decides).
 func (o *Orchestrator) finishProposal(
 	ctx context.Context,
 	state *runState,
@@ -309,9 +260,8 @@ func (o *Orchestrator) finishProposal(
 
 	switch {
 	case out.refused != "":
-		// No row was created. Reported as an error status so the trace shows the
-		// call did not achieve anything, and as an observation the model can act
-		// on rather than a failure that ends the run.
+		// No row created: error status in the trace, but an observation the model
+		// can act on rather than a run-ending failure.
 		return finish(fenceSystem(call.Name, out.refused), "error", "write limit reached", toolOutcome{
 			rawLength: len(out.refused),
 		})
@@ -332,11 +282,8 @@ func (o *Orchestrator) finishProposal(
 		return finish(observation, "ok", "", toolOutcome{rawLength: len(result.Content)})
 
 	default:
-		// Every outcome recordProposal can produce is handled above. Previously
-		// this was the `default` arm, which meant a future fifth outcome would
-		// silently pause the run and wait for a decision on a proposal that may
-		// never have been written. Failing loudly is the safer default for a
-		// branch whose mistake is an investigation that never answers.
+		// Unreachable unless a new outcome is added; fail rather than pause on a
+		// proposal that may not exist.
 		return "", fmt.Errorf("agent: recording the %s proposal produced no outcome", call.Name)
 	}
 }

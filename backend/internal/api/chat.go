@@ -21,71 +21,51 @@ import (
 	"cortex/internal/store"
 )
 
-// errLLMKeyRequired means the user has no stored LLM key; the handler maps it
-// to 409 {"error":"llm_key_required"} and the frontend routes that to settings.
+// errLLMKeyRequired maps to 409 {"error":"llm_key_required"}; the frontend routes it to settings.
 var errLLMKeyRequired = errors.New("llm key required")
 
 // errRunLimitExceeded means the user hit RUNS_PER_USER_PER_HOUR; mapped to 429.
 var errRunLimitExceeded = errors.New("run limit exceeded")
 
-// errNoSourcesConnected means the user has connected nothing and is not using
-// the demo workspace; the handler maps it to
-// 409 {"error":"no_sources_connected"} and the frontend routes that to
-// Connections, the same shape as llm_key_required routes to settings.
+// errNoSourcesConnected means no connections and no demo workspace; maps to
+// 409 {"error":"no_sources_connected"}, routed to Connections.
 var errNoSourcesConnected = errors.New("no sources connected")
 
 const (
 	// maxTitleRunes caps the conversation title derived from the first message.
 	maxTitleRunes = 80
 
-	// maxRequestBytes caps the request body. Without it a single large POST is
-	// read entirely into memory before validation can reject it.
+	// maxRequestBytes caps the body before it is read into memory.
 	maxRequestBytes = 64 << 10
 
-	// maxMessageRunes caps a single user message. The stored message is
-	// replayed to the model on every later turn of the conversation, so an
-	// oversized one is not a one-off cost — it is charged again on each turn,
-	// and on every iteration of the agent loop.
+	// maxMessageRunes caps a message. It is replayed to the model on every later
+	// turn and loop iteration, so size is a recurring cost.
 	maxMessageRunes = 8000
 
-	// statusPending is the initial state of an enqueued run.
 	statusPending = "pending"
 )
 
-// chatRequest is the POST /api/chat request body.
 type chatRequest struct {
 	ConversationID string `json:"conversation_id"`
 	Message        string `json:"message"`
-	// Sources limits this question to some of jira, notion and gmail. Absent
-	// means every source the user's workspace has.
+	// Sources limits the question to some of jira, notion, gmail. Absent means all.
 	Sources []string `json:"sources"`
 }
 
-// chatResponse is the POST /api/chat success body.
-//
-// There is deliberately no answer field. An agent run makes a dozen LLM calls
-// and several Jira round trips, which is far longer than a request should be
-// held open — so the handler returns a run to poll and the work happens on the
-// queue.
+// chatResponse has no answer field: runs are long, so the client polls the run.
 type chatResponse struct {
 	ConversationID uuid.UUID `json:"conversation_id"`
 	RunID          uuid.UUID `json:"run_id"`
 }
 
 // handleChat records a question and queues an agent run for it.
-//
-// POST /api/chat {"conversation_id"?, "message"} → 202 {"conversation_id","run_id"}
-//
-// Outcome: GET /api/runs/{id} for a one-shot read, or stream it live from
-// GET /api/runs/{id}/events (SSE over the same run_events the worker writes).
+// POST /api/chat {"conversation_id"?, "message"} -> 202 {"conversation_id","run_id"}
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	logger := s.deps.Logger
 	ctx := r.Context()
 
-	// Requiring a JSON content type keeps this endpoint out of the set of
-	// CORS-"simple" requests, so a browser must preflight it. Without the
-	// check, any page the user visits could POST here cross-origin with no
-	// preflight and spend real money on LLM calls.
+	// JSON content type forces a CORS preflight, so other sites can't POST here
+	// and spend LLM money.
 	if !hasJSONContentType(r) {
 		writeError(w, logger, http.StatusUnsupportedMediaType, "content-type must be application/json")
 		return
@@ -113,11 +93,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A pointer, not uuid.Nil, to mean "not supplied". Using the zero UUID as the
-	// sentinel collided with a real input: an explicit
-	// "conversation_id":"00000000-0000-0000-0000-000000000000" parsed to uuid.Nil
-	// and was then indistinguishable from an absent field, so instead of 404ing it
-	// silently started a brand-new conversation.
+	// A pointer, so an explicit all-zero UUID 404s instead of starting a new conversation.
 	var conversationID *uuid.UUID
 	if req.ConversationID != "" {
 		id, err := uuid.Parse(req.ConversationID)
@@ -145,10 +121,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, &notFound):
 			writeError(w, logger, http.StatusNotFound, "conversation not found")
 		case errors.Is(err, errLLMKeyRequired):
-			// The exact body the frontend's API client routes to settings on.
+			// The frontend routes this exact body to settings.
 			writeError(w, logger, http.StatusConflict, "llm_key_required")
 		case errors.Is(err, errNoSourcesConnected):
-			// The exact body the frontend's API client routes to connections on.
+			// The frontend routes this exact body to Connections.
 			writeError(w, logger, http.StatusConflict, "no_sources_connected")
 		case errors.Is(err, errRunLimitExceeded):
 			writeError(w, logger, http.StatusTooManyRequests,
@@ -168,7 +144,6 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// queuedRun identifies the run created by enqueueRun.
 type queuedRun struct {
 	conversationID uuid.UUID
 	runID          uuid.UUID
@@ -184,24 +159,14 @@ func (e *conversationNotFoundError) Error() string {
 	return fmt.Sprintf("conversation %s not found", e.id)
 }
 
-// enqueueRun stores the question and queues the job that will answer it, in one
-// transaction.
-//
-// The single transaction is the point of the design. River writes its job row
-// through the same pgx.Tx as our inserts, so all four effects — the user, the
-// conversation, the message, the agent_run, and the queued job — commit together
-// or not at all. Neither of the two failure modes a two-step version has can
-// happen: a run row with no job to execute it (a question that silently never
-// gets answered), or a job referencing a run that was rolled back (a worker
-// looking up a row that does not exist).
+// enqueueRun stores the question and queues its job in one transaction, so there
+// is never a run without a job or a job pointing at a rolled-back run.
 func (s *Server) enqueueRun(ctx context.Context, conversationID *uuid.UUID, message string, sources []string) (queuedRun, error) {
 	tx, err := s.deps.DB.Begin(ctx)
 	if err != nil {
 		return queuedRun{}, fmt.Errorf("begin transaction: %w", err)
 	}
-	// Roll back on a context that cannot already be cancelled: pgx kills the
-	// connection outright when it cannot send the ROLLBACK, forcing a fresh
-	// handshake instead of returning it to the pool.
+	// WithoutCancel: if pgx can't send ROLLBACK it kills the connection.
 	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // no-op once the tx is committed
 
 	q := store.New(tx)
@@ -211,10 +176,8 @@ func (s *Server) enqueueRun(ctx context.Context, conversationID *uuid.UUID, mess
 		return queuedRun{}, errors.New("no authenticated user in context")
 	}
 
-	// BYOK: a run without a stored key would only fail in the worker,
-	// after a row and a job exist — check at enqueue time so a keyless user
-	// gets a 409 and nothing is created. The worker still decrypts at execution
-	// time; this is the fail-fast, not the source of truth.
+	// Fail fast on a missing key so nothing is created; the worker still decrypts
+	// at execution time.
 	if _, err := q.GetUserLLMKey(ctx, user.ID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return queuedRun{}, errLLMKeyRequired
@@ -222,10 +185,7 @@ func (s *Server) enqueueRun(ctx context.Context, conversationID *uuid.UUID, mess
 		return queuedRun{}, fmt.Errorf("check llm key: %w", err)
 	}
 
-	// The same fail-fast for sources: a user who has connected nothing, on a
-	// deployment with no demo workspace (or without asking for it), has nothing
-	// to search. Checked here so they get a 409 that routes them to Connections
-	// instead of a run row that exists only to fail.
+	// Same fail-fast when there is nothing to search.
 	if s.deps.Connections != nil {
 		hasSources, err := s.deps.Connections.HasSources(ctx, user.ID)
 		if err != nil {
@@ -236,11 +196,8 @@ func (s *Server) enqueueRun(ctx context.Context, conversationID *uuid.UUID, mess
 		}
 	}
 
-	// Per-user rate limit: the LLM spend is the user's own key, but
-	// every run also consumes the server's Jira/Notion/Gmail quotas. The count
-	// is not serializable with the insert below, so two concurrent requests can
-	// both pass at N-1 — acceptable for a courtesy limit; the hard costs are
-	// bounded by MAX_ITERATIONS per run anyway.
+	// Per-user limit: runs also spend our Jira/Notion/Gmail quotas. Not serializable,
+	// so concurrent requests can both pass at N-1; fine for a courtesy limit.
 	if s.deps.RunsPerUserPerHour > 0 {
 		count, err := q.CountUserRunsSince(ctx, store.CountUserRunsSinceParams{
 			UserID:    user.ID,
@@ -307,10 +264,8 @@ func (s *Server) enqueueRun(ctx context.Context, conversationID *uuid.UUID, mess
 	return queuedRun{conversationID: conversation.ID, runID: run.ID}, nil
 }
 
-// normalizeSources validates a question's chosen sources and returns them
-// sorted and deduplicated. nil (the field absent) stays nil, meaning every
-// source; an empty list is refused, since a question that may search nothing
-// cannot be answered.
+// normalizeSources validates and sorts/dedupes the chosen sources. nil means
+// every source; an empty list is refused.
 func normalizeSources(in []string) ([]string, error) {
 	if in == nil {
 		return nil, nil
@@ -332,8 +287,7 @@ func normalizeSources(in []string) ([]string, error) {
 	return out, nil
 }
 
-// truncateRunes shortens s to at most max runes, appending an ellipsis when it
-// had to cut. It counts runes, not bytes, so multi-byte text is not split.
+// truncateRunes shortens s to at most max runes, adding an ellipsis if cut.
 func truncateRunes(s string, max int) string {
 	if utf8.RuneCountInString(s) <= max {
 		return s

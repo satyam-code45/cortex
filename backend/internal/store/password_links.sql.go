@@ -22,8 +22,7 @@ WITH used AS (
 SELECT email FROM used
 `
 
-// Single use: the row is gone whether or not the caller then succeeds. Every
-// other link for the address goes too, so an older email cannot be used later.
+// Single use; also deletes every other link for the address.
 func (q *Queries) ConsumePasswordLink(ctx context.Context, tokenHash []byte) (string, error) {
 	row := q.db.QueryRow(ctx, consumePasswordLink, tokenHash)
 	var email string
@@ -68,7 +67,7 @@ type PasswordLinkSentSinceParams struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
-// The resend cooldown: has this address been mailed a link since $2?
+// Resend cooldown: was a link mailed to this address since $2?
 func (q *Queries) PasswordLinkSentSince(ctx context.Context, arg PasswordLinkSentSinceParams) (bool, error) {
 	row := q.db.QueryRow(ctx, passwordLinkSentSince, arg.Email, arg.CreatedAt)
 	var exists bool

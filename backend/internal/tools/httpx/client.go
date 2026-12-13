@@ -1,23 +1,6 @@
-// Package httpx is the shared HTTP core behind every outbound integration:
-// Jira, Notion, and Gmail.
-//
-// The three services differ in almost everything a REST client cares about —
-// how they authenticate, how they spell an error, which paths they expose — but
-// they are identical in the parts that are genuinely hard to get right:
-//
-//   - Retrying a throttled or server-side failure with exponential backoff,
-//     while honouring a server-supplied Retry-After instead of guessing.
-//   - Serializing a process's own requests so concurrent agent tool calls queue
-//     rather than arriving as a burst against a per-account budget.
-//   - Capping how much of a response is buffered, so one pathological document
-//     cannot materialize megabytes.
-//   - Never letting a credential or a request URL escape into an error string,
-//     because tool errors become observations the model reads and rows in
-//     run_events that a trace renders.
-//
-// Two hooks carry all the per-service variation. Authorize decorates a request
-// with credentials, and ParseError turns a non-2xx response into the caller's
-// own error type. Everything else is shared.
+// Package httpx is the shared HTTP core for Jira, Notion and Gmail: retry with
+// backoff, request throttling, response caps and URL-free errors.
+// Per-service behaviour comes from the Authorize and ParseError hooks.
 package httpx
 
 import (
@@ -40,36 +23,26 @@ import (
 
 // Defaults applied when the corresponding Config field is zero.
 const (
-	// DefaultTimeout bounds a single HTTP round trip. The agent loop imposes its
-	// own, shorter per-tool deadline; this is the backstop for callers without
-	// one, notably the seeder.
+	// DefaultTimeout bounds one round trip; a backstop for callers without
+	// their own deadline, such as the seeder.
 	DefaultTimeout = 30 * time.Second
 
-	// DefaultMaxRetries is how many times a request is retried after a
-	// throttling or server-side failure.
+	// DefaultMaxRetries counts retries after the first attempt.
 	DefaultMaxRetries = 4
 
 	// DefaultMinInterval is the minimum gap between requests from one client.
-	// It keeps bulk work under a provider's cost budget instead of discovering
-	// the limit by being throttled.
 	DefaultMinInterval = 120 * time.Millisecond
 
-	// DefaultMaxRetryDelay caps a single backoff wait. It is deliberately short
-	// for the agent path, where a tool call sits inside a per-tool budget.
-	// Bulk callers raise it — see cmd/seed — because a provider answers a
-	// throttled bulk write with a Retry-After of 30-60s, and clamping that to 8s
-	// burns the whole retry budget inside the window the provider asked us to
-	// wait, failing a request that would have succeeded.
+	// DefaultMaxRetryDelay caps one backoff wait, short to fit the agent's
+	// per-tool budget. Bulk callers (cmd/seed) raise it to honour 30-60s
+	// Retry-After values.
 	DefaultMaxRetryDelay = 8 * time.Second
 
-	// DefaultMaxResponseBytes caps a successful response body. Nothing Cortex
-	// reads is legitimately larger, and an unbounded decode means one maximal
-	// document can materialize megabytes.
+	// DefaultMaxResponseBytes caps a successful response body.
 	DefaultMaxResponseBytes = 4 << 20
 
-	// DefaultMaxErrorBodyBytes caps how much of an error response is read. A
-	// service can return an HTML error page, and the whole thing is not worth
-	// buffering.
+	// DefaultMaxErrorBodyBytes caps how much of an error body (possibly an
+	// HTML page) is read.
 	DefaultMaxErrorBodyBytes = 8 << 10
 
 	// retryBaseDelay is the first backoff step; it doubles per attempt.
@@ -101,31 +74,20 @@ type Config struct {
 	// Headers are sent on every request, e.g. a pinned API version.
 	Headers map[string]string
 
-	// Authorize adds credentials to a request.
-	//
-	// It is called once per *attempt* rather than once per request, so a token
-	// refreshed between a 401 and its retry is actually used. Returning an
-	// error aborts without a round trip, which is how an unusable cached
-	// credential surfaces as itself instead of as an opaque 401.
+	// Authorize adds credentials. It runs per attempt, so a token refreshed
+	// before a retry is used; an error aborts without a round trip.
 	Authorize func(ctx context.Context, req *http.Request) error
 
-	// ParseError converts a non-2xx response into the caller's error type. The
-	// body is already read and capped. When nil, a *StatusError is returned.
-	//
-	// Each service keeps its own error type because each one spells failure
-	// differently, and because the agent loop classifies errors by asking the
-	// concrete type whether a retry could help.
+	// ParseError converts a non-2xx response (body already capped) into the
+	// caller's error type. When nil, a *StatusError is returned.
 	ParseError func(status int, body []byte) error
 
 	// Logger receives retry and throttle diagnostics.
 	Logger *slog.Logger
 }
 
-// Client is one service's HTTP transport.
-//
-// It is safe for concurrent use and deliberately serializes its own requests
-// through a throttle: the agent may run several tool calls at once, and a
-// provider counts them against a single per-account budget.
+// Client is one service's HTTP transport. It is safe for concurrent use and
+// serializes its requests, since providers rate-limit per account.
 type Client struct {
 	name              string
 	baseURL           string
@@ -140,8 +102,7 @@ type Client struct {
 	parseError        func(int, []byte) error
 	logger            *slog.Logger
 
-	// mu guards next, and is held across the throttle's sleep so that
-	// concurrent callers queue rather than all firing at once.
+	// mu guards next and is held across the throttle's sleep so callers queue.
 	mu   sync.Mutex
 	next time.Time
 }
@@ -197,8 +158,7 @@ func New(cfg Config) (*Client, error) {
 		logger = slog.Default()
 	}
 
-	// Copied so a caller mutating its map afterwards cannot change what this
-	// client sends.
+	// Copied so later caller mutations don't leak in.
 	headers := make(map[string]string, len(cfg.Headers))
 	maps.Copy(headers, cfg.Headers)
 
@@ -220,17 +180,17 @@ func New(cfg Config) (*Client, error) {
 
 // Request describes one call.
 type Request struct {
-	// Method is the HTTP method; it defaults to GET.
+	// Method defaults to GET.
 	Method string
-	// Path is joined onto the client's BaseURL, e.g. "/v1/search".
+	// Path is joined onto BaseURL, e.g. "/v1/search".
 	Path string
 	// Query is appended as the query string.
 	Query url.Values
 	// Body is JSON-encoded when non-nil. Ignored when RawBody is set.
 	Body any
-	// RawBody is sent verbatim, for the endpoints that are not JSON.
+	// RawBody is sent verbatim, for non-JSON endpoints.
 	RawBody []byte
-	// ContentType overrides the default of application/json for a body.
+	// ContentType overrides application/json for a body.
 	ContentType string
 	// Header carries per-request headers, merged over the client's.
 	Header http.Header
@@ -238,11 +198,11 @@ type Request struct {
 
 // StatusError is the fallback error when a Config supplies no ParseError.
 type StatusError struct {
-	// Service is the Config.Name of the client that produced it.
+	// Service is the client's Config.Name.
 	Service string
 	// StatusCode is the HTTP status.
 	StatusCode int
-	// Body is the (capped) response body.
+	// Body is the capped response body.
 	Body string
 }
 
@@ -255,9 +215,6 @@ func (e *StatusError) Error() string {
 
 // Do issues a request, retrying throttled and server-side failures, and decodes
 // a JSON response into out. A nil out drains and discards the body.
-//
-// The body is marshalled once up front rather than per attempt: a retry needs
-// to replay the same bytes, and an io.Reader cannot be rewound.
 func (c *Client) Do(ctx context.Context, req Request, out any) error {
 	method := req.Method
 	if method == "" {
@@ -284,10 +241,8 @@ func (c *Client) Do(ctx context.Context, req Request, out any) error {
 
 	var (
 		lastErr error
-		// retryAfter carries a server-specified delay from one attempt to the
-		// next. Tracking it here rather than by wrapping lastErr keeps the error
-		// that escapes on the non-retryable path exactly what ParseError
-		// returned, with no shim type in between for a reader to decode.
+		// retryAfter is tracked separately so lastErr stays exactly what
+		// ParseError returned.
 		retryAfter time.Duration
 	)
 	for attempt := 0; attempt <= c.maxRetries; attempt++ {
@@ -312,7 +267,7 @@ func (c *Client) Do(ctx context.Context, req Request, out any) error {
 		if !result.retryable {
 			return result.err
 		}
-		// A cancelled context is never worth retrying.
+		// Never retry a cancelled context.
 		if ctx.Err() != nil {
 			return result.err
 		}
@@ -343,7 +298,6 @@ type attemptResult struct {
 	retryAfter time.Duration
 }
 
-// attempt performs a single round trip.
 func (c *Client) attempt(
 	ctx context.Context,
 	method, endpoint string,
@@ -375,17 +329,15 @@ func (c *Client) attempt(
 	}
 	if c.authorize != nil {
 		if err := c.authorize(ctx, req); err != nil {
-			// Not retryable: a credential that could not be produced now will
-			// not appear on its own a second later.
+			// Not retryable: a missing credential won't appear on retry.
 			return attemptResult{err: fmt.Errorf("%s: authorize request: %w", c.name, err)}
 		}
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		// Transport failures (connection reset, timeout) are usually transient.
-		// The URL is stripped from the message: it is not needed, and *url.Error
-		// renders it verbatim — which for some services means credentials.
+		// Transport failures are usually transient. The URL is stripped because
+		// it can carry credentials.
 		return attemptResult{
 			err:       fmt.Errorf("%s: %s request failed: %w", c.name, method, TransportError(err)),
 			retryable: true,
@@ -395,7 +347,7 @@ func (c *Client) attempt(
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if out == nil {
-			// Drain so the connection can be reused rather than dropped.
+			// Drain so the connection can be reused.
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, c.maxErrorBodyBytes))
 			return attemptResult{}
 		}
@@ -413,7 +365,6 @@ func (c *Client) attempt(
 	}
 }
 
-// buildError turns a failure response into the caller's error type.
 func (c *Client) buildError(status int, body []byte) error {
 	if c.parseError != nil {
 		return c.parseError(status, body)
@@ -425,16 +376,12 @@ func (c *Client) buildError(status int, body []byte) error {
 	}
 }
 
-// isRetryable reports whether a status is worth another attempt.
 func isRetryable(status int) bool {
 	return !PermanentStatus(status)
 }
 
-// throttle enforces the minimum gap between requests.
-//
-// The lock is intentionally held across the sleep: that is what makes
-// concurrent callers form a queue instead of all waking at once and firing
-// together, which would defeat the point.
+// throttle enforces the minimum gap between requests. The lock is held across
+// the sleep so concurrent callers queue instead of firing together.
 func (c *Client) throttle(ctx context.Context) error {
 	if c.minInterval <= 0 {
 		return nil
@@ -461,13 +408,8 @@ func backoff(attempt int, retryAfter, maxDelay time.Duration) time.Duration {
 	return min(delay, maxDelay)
 }
 
-// PermanentStatus reports whether a status makes retrying pointless.
-//
-// It is the mirror of the default Retryable, and every integration's error type
-// exposes it as Permanent() so the agent loop can decide whether to give a
-// failed tool call a second attempt. A client has already exhausted its own
-// retry budget by the time an error reaches the loop, so the only genuinely
-// retryable case left is a server-side failure that outlasted it.
+// PermanentStatus reports whether a status makes retrying pointless. Each
+// integration's error type exposes it as Permanent() for the agent loop.
 func PermanentStatus(status int) bool {
 	return status < 500 && status != http.StatusTooManyRequests
 }
@@ -490,8 +432,8 @@ func RetryAfter(value string) time.Duration {
 	return 0
 }
 
-// TransportError strips the request URL from a transport-level error, so a
-// credential embedded in a URL can never reach a log line or run_events.
+// TransportError strips the request URL from a transport-level error so an
+// embedded credential cannot leak into logs or run_events.
 func TransportError(err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {

@@ -9,12 +9,7 @@ import (
 	"cortex/internal/api"
 )
 
-// Multi-user safety rails.
-//
-// The startup fail-fast for the source pins (GMAIL_QUERY_SCOPE, JIRA_PROJECTS)
-// is asserted in internal/config/config_test.go ("missing source pins are
-// reported with their rationale"); this file covers the two rails that live in
-// the HTTP layer: the per-user run rate limit and the admin gate.
+// HTTP-layer safety rails: per-user run rate limit and the admin gate.
 
 // The N+1th run inside an hour is a 429, and nothing is created for it.
 func TestChatRateLimitsTheNPlusFirstRun(t *testing.T) {
@@ -62,8 +57,7 @@ func TestChatRateLimitsTheNPlusFirstRun(t *testing.T) {
 	}
 }
 
-// POST /api/admin/index: a session not in ADMIN_EMAILS is 403 and queues
-// nothing; an admin session and the bearer token both succeed.
+// POST /api/admin/index: non-admin sessions get 403; admin sessions and the bearer token succeed.
 func TestAdminIndexGatesOnAdminIdentity(t *testing.T) {
 	pool := testPool(t)
 

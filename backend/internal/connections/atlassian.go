@@ -17,29 +17,23 @@ import (
 	"cortex/internal/tools/httpx"
 )
 
-// Atlassian's OAuth 2.0 (3LO) endpoints. "Connect Jira" goes through these
-// instead of asking the user for a site URL, an email and an API token.
+// Atlassian OAuth 2.0 (3LO) endpoints for "Connect Jira".
 const (
 	AtlassianAuthURL  = "https://auth.atlassian.com/authorize"
 	AtlassianTokenURL = "https://auth.atlassian.com/oauth/token"
 	AtlassianAPIURL   = "https://api.atlassian.com"
 )
 
-// AtlassianScopes is everything Cortex asks for in one consent.
-//
-// write:jira-work is asked for up front, unlike Gmail's send scope, because
-// Atlassian's grant is per app rather than incremental: asking again later
-// would mean a second consent for no benefit. The connection still starts with
-// writes off, so the scope grants nothing until the user turns writes on.
-// offline_access is what makes Atlassian return a refresh token at all.
+// AtlassianScopes is everything Cortex asks for in one consent. Atlassian
+// grants are per app, not incremental, so write:jira-work is requested up
+// front; writes still start off. offline_access yields the refresh token.
 var AtlassianScopes = []string{"read:jira-work", "read:jira-user", "write:jira-work", "offline_access"}
 
 // AtlassianOAuth is the Atlassian OAuth app Cortex is registered as.
 type AtlassianOAuth struct {
 	ClientID     string
 	ClientSecret string
-	// TokenURL and APIURL override the endpoints; tests point them at
-	// httptest servers. Empty means Atlassian's.
+	// TokenURL and APIURL override the endpoints for tests. Empty means Atlassian's.
 	TokenURL string
 	APIURL   string
 }
@@ -81,8 +75,7 @@ func (o *AtlassianOAuth) Exchange(ctx context.Context, code, redirectURI string)
 }
 
 // Refresh trades a refresh token for a new access token. Atlassian rotates
-// refresh tokens: the response carries a new one and the old one stops working
-// (after a short grace period), so the caller must store it.
+// refresh tokens, so the caller must store the new one.
 func (o *AtlassianOAuth) Refresh(ctx context.Context, refreshToken string) (*auth.TokenResponse, error) {
 	return o.post(ctx, map[string]string{
 		"grant_type":    "refresh_token",
@@ -129,17 +122,14 @@ type JiraSite struct {
 	Name    string
 }
 
-// ErrNoJiraSite means the consent finished but granted no Jira site, which
-// happens when the account has no Jira, or the user picked a Confluence-only
-// site on the consent screen.
+// ErrNoJiraSite means the consent granted no Jira site (no Jira on the account,
+// or a Confluence-only site was picked).
 var ErrNoJiraSite = errors.New("atlassian: the consent granted access to no Jira site")
 
 // JiraSite finds the site the user granted on the consent screen.
 //
-// ponytail: takes the first site carrying Jira scopes. Atlassian's consent
-// screen grants one site per consent, but accessible-resources also lists
-// sites from earlier grants, so a user who connected site A and then site B
-// may get A. Add a site picker when someone actually has two.
+// ponytail: takes the first Jira site; accessible-resources also lists earlier
+// grants, so a user with two sites may get the wrong one. Add a site picker then.
 func (o *AtlassianOAuth) JiraSite(ctx context.Context, accessToken string) (JiraSite, error) {
 	client, err := httpx.New(httpx.Config{
 		Name:        "atlassian",
@@ -172,10 +162,8 @@ func (o *AtlassianOAuth) JiraSite(ctx context.Context, accessToken string) (Jira
 }
 
 // atlassianTokens hands a run's Jira client a current access token, refreshing
-// through the stored refresh token and saving each rotated one.
-//
-// Safe for concurrent use: the agent runs tool calls in parallel, and two
-// refreshes racing on one refresh token would waste a rotation.
+// and saving each rotated refresh token. Safe for concurrent use, so parallel
+// tool calls don't race on one rotation.
 type atlassianTokens struct {
 	oauth   *AtlassianOAuth
 	service *Service
@@ -204,9 +192,8 @@ func (t *atlassianTokens) AccessToken(ctx context.Context) (string, error) {
 	if token.RefreshToken != "" && token.RefreshToken != t.refresh {
 		old := t.refresh
 		t.refresh = token.RefreshToken
-		// Not saving is not fatal to this run, which holds a working token, but
-		// it is fatal to the connection once the old token's grace period runs
-		// out — so it is logged loudly rather than swallowed.
+		// Not fatal for this run, but the connection dies once the old token's
+		// grace period ends, so log loudly.
 		if _, err := t.service.RotateJiraRefreshToken(ctx, t.userID, old, token.RefreshToken); err != nil {
 			t.logger.Error("connections: rotated jira refresh token was not saved; "+
 				"the connection will need reconnecting if this keeps failing",

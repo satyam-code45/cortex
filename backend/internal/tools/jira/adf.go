@@ -6,19 +6,10 @@ import (
 	"strings"
 )
 
-// Atlassian Document Format conversion, both directions.
-//
-// Reads need ADF→text: REST v3 returns issue descriptions and comment bodies as
-// an ADF node tree, and handing that tree to the model would spend most of the
-// token budget on structural noise.
-//
-// Writes need text→ADF: the same v3 endpoints *reject* a plain string for those
-// fields, so the seeder cannot post a description or a comment without building
-// a document. Keeping both in one file means the round trip is tested as a
-// round trip.
+// Atlassian Document Format conversion, both directions. REST v3 returns
+// descriptions and comments as ADF and rejects plain strings on write.
 
-// adfNode is one node of an ADF document. The format is a recursive tree where
-// leaves carry Text and containers carry Content.
+// adfNode is one node of an ADF tree: leaves carry Text, containers Content.
 type adfNode struct {
 	Type    string         `json:"type"`
 	Text    string         `json:"text"`
@@ -33,20 +24,15 @@ type adfMark struct {
 	Attrs map[string]any `json:"attrs"`
 }
 
-// ADFToText renders an ADF document as plain text.
-//
-// Unknown node types are descended into rather than skipped: Atlassian adds
-// node types over time, and silently dropping an unrecognized container would
-// lose real content — the exact failure that makes an agent confidently claim
-// a ticket says nothing.
+// ADFToText renders an ADF document as plain text. Unknown node types are
+// descended into, not skipped, so new Atlassian types never lose content.
 func ADFToText(raw json.RawMessage) string {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
 		return ""
 	}
 
-	// Some endpoints (and API v2 responses) return a bare string where v3
-	// returns a document. Accept both so a mixed response cannot panic.
+	// Some endpoints (and API v2) return a bare string instead of a document.
 	var asString string
 	if err := json.Unmarshal(raw, &asString); err == nil {
 		return strings.TrimSpace(asString)
@@ -96,8 +82,7 @@ func renderBlock(n adfNode, prefix string) []string {
 			if n.Type == "orderedList" {
 				marker = fmt.Sprintf("%d. ", i+1)
 			}
-			// The marker goes on the item's first line; continuation lines are
-			// indented to match so nested content stays readable.
+			// Marker on the first line; continuation lines indented to match.
 			itemLines := renderBlocks(item.Content, "")
 			for j, line := range itemLines {
 				if j == 0 {
@@ -145,8 +130,7 @@ func renderBlock(n adfNode, prefix string) []string {
 		return out
 
 	case "mediaSingle", "mediaGroup", "media":
-		// Attachments carry no text the agent can reason over; name them so the
-		// model knows something exists rather than seeing a gap.
+		// Name attachments so the model knows something is there.
 		if alt := attrString(n.Attrs, "alt"); alt != "" {
 			return []string{prefix + "[attachment: " + alt + "]"}
 		}
@@ -156,8 +140,7 @@ func renderBlock(n adfNode, prefix string) []string {
 		return nil
 
 	default:
-		// Unknown block: descend. If it turns out to be inline, renderBlocks
-		// returns nothing and the inline path below picks it up.
+		// Unknown block: descend, falling back to inline rendering.
 		if lines := renderBlocks(n.Content, prefix); len(lines) > 0 {
 			return lines
 		}
@@ -168,7 +151,6 @@ func renderBlock(n adfNode, prefix string) []string {
 	}
 }
 
-// renderBlocks renders a slice of block nodes.
 func renderBlocks(nodes []adfNode, prefix string) []string {
 	var out []string
 	for _, n := range nodes {
@@ -218,9 +200,8 @@ func renderInline(nodes []adfNode) string {
 	return b.String()
 }
 
-// applyMarks renders a text node's inline formatting. Only link is materialized
-// — bold and italic carry no meaning for a model reading plain text, and the
-// markup would just cost tokens.
+// applyMarks renders a text node's inline formatting. Only links are kept;
+// bold and italic would just cost tokens.
 func applyMarks(text string, marks []adfMark) string {
 	for _, mark := range marks {
 		if mark.Type != "link" {
@@ -258,10 +239,6 @@ func attrString(attrs map[string]any, key string) string {
 
 // TextToADF builds a minimal ADF document from plain text, one paragraph per
 // non-empty line.
-//
-// Required for writes: REST v3 rejects a plain string for `description` and
-// comment `body`, so the seeder has to send a document even for a single
-// sentence.
 func TextToADF(text string) json.RawMessage {
 	type inline struct {
 		Type string `json:"type"`
@@ -280,8 +257,7 @@ func TextToADF(text string) json.RawMessage {
 	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
-			// An empty paragraph is invalid ADF, so blank lines are dropped
-			// rather than represented.
+			// An empty paragraph is invalid ADF.
 			continue
 		}
 		doc.Content = append(doc.Content, block{
@@ -292,7 +268,7 @@ func TextToADF(text string) json.RawMessage {
 
 	encoded, err := json.Marshal(doc)
 	if err != nil {
-		// The document is built from plain strings, so this is unreachable.
+		// Unreachable: built from plain strings.
 		return json.RawMessage(`{"type":"doc","version":1,"content":[]}`)
 	}
 	return encoded

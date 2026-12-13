@@ -21,11 +21,8 @@ import (
 )
 
 const (
-	// DefaultEmbedBatch is how many chunks go into one embeddings request.
-	//
-	// 100 is the practical ceiling for the OpenAI embeddings endpoint: larger
-	// batches start bumping the per-request token limit on real documents, and
-	// smaller ones pay the round trip more often than they need to.
+	// DefaultEmbedBatch is how many chunks go into one embeddings request; larger
+	// batches hit OpenAI's per-request token limit.
 	DefaultEmbedBatch = 100
 
 	// embedTimeout bounds one embeddings request.
@@ -35,26 +32,19 @@ const (
 	writeTimeout = 30 * time.Second
 )
 
-// DB is the subset of *pgxpool.Pool the indexer needs.
-//
-// store.DBTX is embedded so the read half — checking content hashes — can go
-// through the pool directly instead of opening a transaction it has no reason to
-// hold. Only the write half needs Begin.
+// DB is the subset of *pgxpool.Pool the indexer needs. Hash reads go through
+// the pool directly; only writes need Begin.
 type DB interface {
 	store.DBTX
 
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
-// ErrUnknownSource marks a request to index a source that is not registered.
-//
-// Sentinel rather than a string match so the River worker can tell a permanent
-// failure (this name will never be valid) from a transient one (Jira returned a
-// 503) and cancel instead of burning its retry budget.
+// ErrUnknownSource marks a request to index a source that is not registered,
+// so the River worker can cancel instead of retrying.
 var ErrUnknownSource = errors.New("rag: unknown source")
 
-// Embedder produces embedding vectors. llm.Provider satisfies it; a test
-// supplies a counting fake.
+// Embedder produces embedding vectors. llm.Provider satisfies it.
 type Embedder interface {
 	Embed(ctx context.Context, texts []string) ([][]float32, error)
 }
@@ -70,13 +60,8 @@ type Config struct {
 	MaxDocuments int
 	// ChunkTokens sizes the chunker; zero uses DefaultChunkTokens.
 	ChunkTokens int
-	// OverlapTokens is how much of each chunk repeats the previous one.
-	//
-	// Note the asymmetry with ChunkTokens: zero means "no overlap", not "the
-	// default". Zero is a coherent request — a caller wanting exact,
-	// non-repeating chunks should be able to make it — but it does mean a caller
-	// who simply forgets this field gets no overlap rather than the documented
-	// 50, so wire it explicitly. Only a negative value falls back.
+	// OverlapTokens is how much of each chunk repeats the previous one. Unlike
+	// ChunkTokens, zero means no overlap; only a negative value uses the default.
 	OverlapTokens int
 	// EmbedBatch is how many chunks are embedded per API call.
 	EmbedBatch int
@@ -172,25 +157,12 @@ type Stats struct {
 	Embedded  int    `json:"embedded"`
 }
 
-// IndexSource crawls one source and refreshes its documents and chunks.
+// IndexSource crawls one source and refreshes its documents and chunks: fetch,
+// skip documents whose content hash is unchanged, embed the rest in batches
+// outside any transaction, then write.
 //
-// The shape is: fetch everything, decide what actually changed, embed only that,
-// then write. Each step exists for a reason worth stating.
-//
-// Re-indexing is meant to be cheap and frequent, so the content hash is checked
-// before anything is embedded — embedding is the only part of this that costs
-// money, and on a second run over unchanged data the answer is zero API calls.
-//
-// Embedding happens outside any transaction, and in batches across documents: a
-// transaction held open across a network call would pin a pool connection for
-// the length of the crawl, and one request per chunk would turn a 400-document
-// index into thousands of round trips.
-//
-// The write is one transaction per document, and it updates the content_hash in
-// the same transaction that replaces the chunks. That ordering is the important
-// part: writing the hash first and the chunks second would let a failure halfway
-// through leave a document marked current with no chunks behind it, and every
-// later run would skip it — a document silently missing from the index forever.
+// Each document's hash is updated in the same transaction that replaces its
+// chunks, so a failed write never leaves a document marked current without chunks.
 func (ix *Indexer) IndexSource(ctx context.Context, name string) (Stats, error) {
 	source, ok := ix.sources[name]
 	if !ok {
@@ -269,9 +241,7 @@ func (ix *Indexer) selectChanged(ctx context.Context, source string, documents [
 			ix.logger.Warn("rag: skipping a document with no external id", "source", source, "title", doc.Title)
 			continue
 		}
-		// A source that returns the same id twice would make the second upsert
-		// overwrite the first and leave orphaned chunks behind; dropping the
-		// duplicate is the honest reading of "one row per (source, external_id)".
+		// A repeated id would orphan chunks; keep the first.
 		if _, duplicate := seen[doc.ExternalID]; duplicate {
 			ix.logger.Warn("rag: source returned a duplicate document id",
 				"source", source, "external_id", doc.ExternalID)
@@ -295,9 +265,7 @@ func (ix *Indexer) selectChanged(ctx context.Context, source string, documents [
 
 		chunks := ChunkText(doc.Content, ix.chunkTokens, ix.overlapTokens)
 		if len(chunks) == 0 {
-			// An empty document is still worth a row — a Notion page with a
-			// title and no body is a real thing to cite — but it has nothing to
-			// embed, so it goes through the same write path with no chunks.
+			// An empty document still gets a row (a title is citable), just no chunks.
 			ix.logger.Debug("rag: document has no indexable content",
 				"source", doc.Source, "external_id", doc.ExternalID)
 		}
@@ -307,9 +275,9 @@ func (ix *Indexer) selectChanged(ctx context.Context, source string, documents [
 }
 
 // embedAll fills in the vectors for every pending chunk, batching across
-// documents so a corpus of small documents does not pay one request each.
+// documents.
 func (ix *Indexer) embedAll(ctx context.Context, pending []pendingDocument) error {
-	// index maps a position in the flat batch back to (document, chunk).
+	// slot maps a position in the flat batch back to (document, chunk).
 	type slot struct{ doc, chunk int }
 
 	var (
@@ -334,9 +302,8 @@ func (ix *Indexer) embedAll(ctx context.Context, pending []pendingDocument) erro
 		vectors, err := ix.embedder.Embed(batchCtx, texts[start:end])
 		cancel()
 		if err != nil {
-			// Classified rather than wrapped: this error is stored in River's
-			// river_job.errors and logged, and the raw provider error formats
-			// the request URL and the upstream body (see llm.SafeErrorMessage).
+			// Classified, not wrapped: the raw provider error includes the request URL
+			// and upstream body (see llm.SafeErrorMessage).
 			ix.logger.Warn("rag: embedding batch failed", "start", start, "end", end, "error", err)
 			return fmt.Errorf("embed chunks %d-%d: %s", start, end, llm.SafeErrorMessage(err))
 		}
@@ -356,8 +323,7 @@ func (ix *Indexer) embedAll(ctx context.Context, pending []pendingDocument) erro
 func (ix *Indexer) write(ctx context.Context, pending pendingDocument) error {
 	metadata, err := json.Marshal(pending.doc.Metadata)
 	if err != nil || pending.doc.Metadata == nil {
-		// Metadata is a nicety; a source that returns something unmarshalable
-		// must not stop its document being indexed.
+		// Unmarshalable metadata must not block indexing.
 		if err != nil {
 			ix.logger.Warn("rag: dropping unmarshalable document metadata",
 				"source", pending.doc.Source, "external_id", pending.doc.ExternalID, "error", err)
@@ -386,9 +352,7 @@ func (ix *Indexer) write(ctx context.Context, pending pendingDocument) error {
 		if err != nil {
 			return fmt.Errorf("upsert document %s/%s: %w", params.Source, params.ExternalID, err)
 		}
-		// Replace rather than reconcile. Chunk boundaries move when the content
-		// changes, so chunk 3 of the old text and chunk 3 of the new one are not
-		// the same passage and there is nothing to update in place.
+		// Replace, don't reconcile: chunk boundaries move when content changes.
 		if err := q.DeleteChunksByDocument(writeCtx, document.ID); err != nil {
 			return fmt.Errorf("delete chunks for %s: %w", params.ExternalID, err)
 		}
@@ -410,19 +374,13 @@ func (ix *Indexer) write(ctx context.Context, pending pendingDocument) error {
 	})
 }
 
-// contentHash is the idempotence key: the same source content must produce the
-// same hash on every crawl, and any change to what would be indexed or cited
-// must change it.
-//
-// Title and URL are hashed alongside the body because both are rendered in
-// citations — a page renamed with its text untouched has to be re-stored, even
-// though its chunks would embed identically.
+// contentHash is the idempotence key. Title and URL are included because
+// citations render them.
 func contentHash(doc tools.Document) string {
 	sum := sha256.New()
 	for _, part := range []string{doc.Title, doc.URL, doc.Content} {
 		sum.Write([]byte(part))
-		// A separator, so that moving text between the title and the body
-		// cannot produce the same digest.
+		// Separator, so moving text between title and body changes the digest.
 		sum.Write([]byte{0})
 	}
 	return hex.EncodeToString(sum.Sum(nil))

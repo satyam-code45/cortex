@@ -3,12 +3,11 @@ INSERT INTO password_links (token_hash, email, expires_at)
 VALUES ($1, $2, $3);
 
 -- name: PasswordLinkSentSince :one
--- The resend cooldown: has this address been mailed a link since $2?
+-- Resend cooldown: was a link mailed to this address since $2?
 SELECT EXISTS (SELECT 1 FROM password_links WHERE email = $1 AND created_at > $2);
 
 -- name: ConsumePasswordLink :one
--- Single use: the row is gone whether or not the caller then succeeds. Every
--- other link for the address goes too, so an older email cannot be used later.
+-- Single use; also deletes every other link for the address.
 WITH used AS (
     DELETE FROM password_links p
     WHERE p.token_hash = $1 AND p.expires_at > now()

@@ -10,13 +10,8 @@ import (
 	"cortex/internal/tools"
 )
 
-// The indexing crawl.
-//
-// This lives here rather than in internal/rag because it reuses the same
-// unexported client helpers the tools do — searchPages, fetchBlocks,
-// BlocksToMarkdown. Duplicating that pagination and block-flattening in the RAG
-// layer would mean two implementations of "read a Notion page" that drift, and
-// the indexed copy of a page would stop matching the live one the agent reads.
+// The indexing crawl lives here, not in internal/rag, so it shares the tools'
+// page reading and the indexed copy matches what the agent reads.
 
 // IndexMaxPages is the default ceiling on one crawl when no cap is given.
 const IndexMaxPages = 400
@@ -42,18 +37,11 @@ func NewSource(c *Client, limit int, logger *slog.Logger) *Source {
 	return &Source{client: c, limit: limit, logger: logger}
 }
 
-// Name identifies the source.
 func (s *Source) Name() string { return sourceNotion }
 
-// FetchAll crawls every page the integration can see.
-//
-// An empty search query is Notion's "everything shared with this integration",
-// sorted most-recently-edited first — so a crawl cut off by the limit keeps the
-// current end of the workspace rather than an arbitrary slice.
-//
-// A page that fails to read is skipped rather than failing the crawl. One page
-// moved to the trash between the search and the block fetch would otherwise cost
-// the entire index, and the next run picks it up anyway.
+// FetchAll crawls every page the integration can see, most recently edited
+// first, so a crawl cut off by the limit keeps the newest pages. Unreadable
+// pages are skipped rather than failing the crawl.
 func (s *Source) FetchAll(ctx context.Context) ([]tools.Document, error) {
 	pages, err := s.client.searchPages(ctx, "", s.limit)
 	if err != nil {
@@ -87,9 +75,7 @@ func (s *Source) FetchAll(ctx context.Context) ([]tools.Document, error) {
 			"created_time":     p.CreatedTime,
 		}
 		if truncated {
-			// Recorded rather than hidden: a chunk from a page that was cut off
-			// is still useful, but anyone reading the index should be able to
-			// tell that the page continues past what was embedded.
+			// Flag cut-off pages so the index shows they continue.
 			metadata["truncated"] = true
 		}
 

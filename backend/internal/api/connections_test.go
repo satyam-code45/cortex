@@ -14,16 +14,8 @@ import (
 	"cortex/internal/keys"
 )
 
-// Jira + Notion paste flows, tested against httptest fakes.
-//
-// The invariants: a pasted credential is validated with one
-// live provider call before anything is stored, what lands in the database is
-// ciphertext, the identity captured is the provider's display facts, a bad
-// credential is a 422 carrying the provider's own reason with nothing stored,
-// and credentials appear in no response body, ever. The GET/DELETE/mode
-// endpoints get the mode semantics: user the moment anything is
-// connected (errored included), demo only when nothing remains or the toggle
-// is on.
+// Jira and Notion paste flows against httptest fakes. A credential is validated live
+// before storage, stored encrypted, and never returned in a response.
 
 const (
 	fakeJiraRejection   = "Basic auth with password is not allowed on this instance."
@@ -32,8 +24,7 @@ const (
 	testNotionToken     = "ntn_users_own_integration_token_0042"
 )
 
-// fakeJira serves GET /rest/api/3/myself: display facts for the one valid
-// email+token pair, an Atlassian-shaped 401 for everything else.
+// fakeJira serves /rest/api/3/myself: display facts for one valid pair, 401 otherwise.
 type fakeJira struct {
 	server     *httptest.Server
 	validEmail string
@@ -64,8 +55,7 @@ func newFakeJira(t *testing.T, validEmail, validToken string) *fakeJira {
 	return f
 }
 
-// fakeNotion serves GET /v1/users/me: the bot identity for one valid token, a
-// Notion-shaped 401 otherwise.
+// fakeNotion serves /v1/users/me: a bot identity for one valid token, 401 otherwise.
 type fakeNotion struct {
 	server     *httptest.Server
 	validToken string
@@ -94,13 +84,8 @@ func newFakeNotion(t *testing.T, validToken string) *fakeNotion {
 	return f
 }
 
-// newConnectionsService builds the connections.Service the router Deps carry,
-// on the same cipher the settings tests use.
-//
-// demoSources names the demo workspace this deployment offers; passing none
-// means it has none, which is the default posture. Tests that exercise the
-// demo toggle must pass some: the toggle is inert where there is no demo, and
-// the API refuses to switch it on.
+// newConnectionsService builds the connections.Service. demoSources names the demo
+// workspace offered; none means no demo, and the toggle cannot be switched on.
 func newConnectionsService(t *testing.T, db api.DB, demoSources ...string) *connections.Service {
 	t.Helper()
 	cipher, err := keys.NewCipher(testKeyEncryptionSecret)
@@ -110,9 +95,7 @@ func newConnectionsService(t *testing.T, db api.DB, demoSources ...string) *conn
 	return connections.NewService(db, cipher, demoSources...)
 }
 
-// newConnectionsRouter wires a router whose Notion validation hits the fake.
-// (Jira needs no base-URL override: the user pastes their site URL, so tests
-// paste the fake server's.)
+// newConnectionsRouter points Notion validation at the fake. Jira tests paste the fake's URL.
 func newConnectionsRouter(t *testing.T, db api.DB, notionBaseURL string, demoSources ...string) http.Handler {
 	t.Helper()
 	return api.NewRouter(withTestAuth(api.Deps{
@@ -159,8 +142,7 @@ type connectionsOverview struct {
 		UpdatedAt *string           `json:"updated_at"`
 		LastError string            `json:"last_error"`
 	} `json:"sources"`
-	// DemoAvailable and DemoSources tell the frontend whether this deployment
-	// has a demo workspace to offer at all; the card is shown only when it does.
+	// DemoAvailable and DemoSources say whether this deployment offers a demo workspace.
 	DemoAvailable bool     `json:"demo_available"`
 	DemoSources   []string `json:"demo_sources"`
 }
@@ -198,8 +180,7 @@ func TestPutJiraConnectionValidatesStoresEncryptedAndCapturesIdentity(t *testing
 		t.Errorf("identity = %v, want the /myself display facts (site_url, account_name)", saved.Identity)
 	}
 
-	// The database holds ciphertext that decrypts back to the pasted token —
-	// never the plaintext.
+	// The database holds ciphertext that decrypts to the pasted token.
 	var ciphertext []byte
 	if err := pool.QueryRow(context.Background(),
 		`SELECT credentials_ciphertext FROM user_connections WHERE source = 'jira'`).Scan(&ciphertext); err != nil {
@@ -228,8 +209,7 @@ func TestPutJiraConnectionValidatesStoresEncryptedAndCapturesIdentity(t *testing
 		t.Errorf("decrypted credentials = %+v, want exactly what was pasted", creds)
 	}
 
-	// GET reports mode=user with the jira card connected — and no credential
-	// anywhere in the body.
+	// GET reports mode=user with jira connected, and no credential in the body.
 	getRec, overview := getConnections(t, h)
 	if strings.Contains(getRec.Body.String(), testJiraToken) {
 		t.Errorf("GET /api/connections echoes the API token: %q", getRec.Body.String())
@@ -392,8 +372,7 @@ func TestPutNotionConnectionRejectsAnInvalidTokenWith422(t *testing.T) {
 	}
 }
 
-// DELETE removes a connection; mode returns to demo only when the last one
-// goes.
+// DELETE removes a connection; mode returns to demo only when the last one goes.
 func TestDeleteConnectionAndModeTransitions(t *testing.T) {
 	const email = "satyam@example.com"
 
@@ -448,16 +427,14 @@ func TestDeleteConnectionAndModeTransitions(t *testing.T) {
 	}
 }
 
-// The demo toggle flips mode without touching connections, and an errored
-// connection still counts as a connection — mode stays user, never a silent
-// demo swap.
+// The demo toggle flips mode without touching connections; an errored connection
+// still counts, so mode stays user.
 func TestModeToggleAndErroredConnectionStillCountsAsUser(t *testing.T) {
 	const email = "satyam@example.com"
 
 	pool := testPool(t)
 	jira := newFakeJira(t, email, testJiraToken)
-	// A deployment that HAS a demo workspace: the toggle is what is under test,
-	// and switching it on where there is no demo is refused.
+	// A deployment with a demo workspace, so the toggle can be switched on.
 	h := newConnectionsRouter(t, pool, "", "jira", "notion")
 
 	if rec := putJSON(t, h, "/api/connections/jira",
@@ -490,8 +467,7 @@ func TestModeToggleAndErroredConnectionStillCountsAsUser(t *testing.T) {
 		t.Errorf("mode after toggling off = %q, want user", overview.Mode)
 	}
 
-	// Mark the only connection errored: the card says error with a reason and
-	// mode STAYS user.
+	// An errored connection keeps mode user.
 	if _, err := pool.Exec(context.Background(),
 		`UPDATE user_connections SET status = 'error', last_error = 'refresh token revoked' WHERE source = 'jira'`); err != nil {
 		t.Fatalf("mark jira errored: %v", err)

@@ -1,12 +1,7 @@
 package main
 
-// The Gmail half of the seeder.
-//
-// These fixtures are the third hop. Jira records that the refunds work was
-// blocked on "the provider"; Notion names Nordwind Payments; only the mail says
-// what Nordwind actually told us, and when. The dates are the point — which is
-// why messages are inserted with their own Date header rather than sent, and
-// why an undated fixture is rejected outright.
+// Gmail seeding. Messages are inserted, not sent, so each keeps its own date;
+// undated fixtures are rejected.
 
 import (
 	"context"
@@ -27,19 +22,15 @@ import (
 // gmailSeedTimeout bounds the Gmail seed.
 const gmailSeedTimeout = 10 * time.Minute
 
-// mePlaceholder is substituted with the authenticated mailbox address.
-//
-// The fixtures are committed to a public repository, so no real address goes in
-// them; and substituting at seed time means the same fixtures work for whoever
-// runs the seeder.
+// mePlaceholder is replaced with the authenticated mailbox address, keeping real
+// addresses out of the committed fixtures.
 const mePlaceholder = "{{me}}"
 
 // gmailFile is the shape of gmail.json.
 type gmailFile struct {
 	Note  string `json:"note"`
 	Label string `json:"label"`
-	// Probe is a plain query the seeder runs after writing, to prove the
-	// fixtures can be found the way the agent will look for them.
+	// Probe is a plain query run after writing to prove the agent can find the fixtures.
 	Probe    string             `json:"probe"`
 	Messages []gmailMessageSpec `json:"messages"`
 }
@@ -50,8 +41,7 @@ type gmailMessageSpec struct {
 	To      string `json:"to"`
 	Cc      string `json:"cc"`
 	Subject string `json:"subject"`
-	// Date is RFC 3339. It becomes the message's Date header and, via
-	// internalDateSource=dateHeader, Gmail's own timestamp for it.
+	// Date is RFC 3339; it also becomes Gmail's internal date (internalDateSource=dateHeader).
 	Date string `json:"date"`
 	Body string `json:"body"`
 }
@@ -69,8 +59,7 @@ func runGmail(logger *slog.Logger, confirm bool, fixturesDir string) error {
 		return fmt.Errorf("gmail.json contains no messages")
 	}
 
-	// Parsed up front so a malformed date fails before anything is written,
-	// rather than half way through the mailbox.
+	// Parse up front so a bad date fails before anything is written.
 	dates := make([]time.Time, len(file.Messages))
 	for i, spec := range file.Messages {
 		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(spec.Date))
@@ -116,9 +105,7 @@ func runGmail(logger *slog.Logger, confirm bool, fixturesDir string) error {
 		fixtureLabelID = id
 		logger.Info("fixture label ready", "name", file.Label, "id", id)
 	}
-	// INBOX is included unconditionally. Without it a fixture is in the mailbox
-	// but unreachable by any ordinary search, which is what made the cross-source
-	// acceptance test fail with all sixteen messages present and correct.
+	// Without INBOX a message is unreachable by ordinary search.
 	labelIDs := gmail.FixtureLabelIDs(fixtureLabelID)
 
 	var inserted, skipped int
@@ -135,10 +122,7 @@ func runGmail(logger *slog.Logger, confirm bool, fixturesDir string) error {
 		if exists {
 			skipped++
 			if !existing.InInbox {
-				// Seeded before the INBOX fix. Re-inserting would duplicate it
-				// and repairing it needs a write scope the token deliberately
-				// does not carry, so it is reported rather than silently skipped
-				// — a fixture the agent cannot find is worse than none.
+				// Missing INBOX; can't repair without a write scope, so report it.
 				unreachable = append(unreachable, spec.Subject)
 			}
 			logger.Debug("message already seeded, skipping",
@@ -164,9 +148,7 @@ func runGmail(logger *slog.Logger, confirm bool, fixturesDir string) error {
 	logger.Info("gmail seed complete", "inserted", inserted, "skipped", skipped)
 
 	if len(unreachable) > 0 {
-		// Worth saying, not worth failing over. These predate the INBOX fix and
-		// cannot be repaired from here — the token carries no write scope beyond
-		// insert — but the probe below decides whether that actually matters.
+		// Warn only; the probe below decides whether it matters.
 		logger.Warn("some fixtures predate the INBOX fix and are not in the inbox; "+
 			"they may still be searchable, in which case this is cosmetic",
 			"count", len(unreachable), "label", file.Label)
@@ -175,18 +157,8 @@ func runGmail(logger *slog.Logger, confirm bool, fixturesDir string) error {
 	return verifyReachable(ctx, client, logger, file)
 }
 
-// verifyReachable checks that a seeded fixture can be found the way the agent
-// will look for it.
-//
-// This is the invariant the INBOX-label bug was really about, and the one no
-// unit test could have caught: the fixtures were present, correct, and
-// correctly dated, and the agent still could not see them. It is checked with
-// an ordinary query — no in:anywhere, no includeSpamTrash — because an ordinary
-// query is all the agent has.
-//
-// Gmail does not index an inserted message immediately, so an empty probe
-// moments after a seed may simply be early. The failure says so rather than
-// asserting the data is wrong.
+// verifyReachable checks a seeded fixture is found by an ordinary query, as the
+// agent searches. Gmail indexes inserts lazily, so an empty result may be early.
 func verifyReachable(ctx context.Context, client *gmail.Client, logger *slog.Logger, file gmailFile) error {
 	probe := strings.TrimSpace(file.Probe)
 	if probe == "" {
@@ -229,12 +201,8 @@ func buildGmailClient(cfg *config.Config, logger *slog.Logger) (*gmail.Client, e
 	}
 	return gmail.NewClient(gmail.Config{
 		TokenSource: source,
-		// Deliberately unscoped: the duplicate check has to see the whole
-		// mailbox. Scoping it to the fixture label would let a fixture that was
-		// seeded before the label existed be inserted a second time. This is an
-		// operator-run tool over a mailbox the operator owns, and no model
-		// chooses its queries — the searches are committed constants — so the
-		// scope pin that confines the agent buys nothing here.
+		// Unscoped: the duplicate check must see the whole mailbox. Safe because
+		// queries here are constants, not model-chosen.
 		AllowUnscoped: true,
 		Logger:        logger,
 	})
@@ -258,8 +226,7 @@ func reportGmailPlan(file gmailFile, dates []time.Time) {
 	for i := range order {
 		order[i] = i
 	}
-	// Sorted for the plan only; insertion order does not matter, because each
-	// message carries its own date.
+	// Sorted for display only; each message carries its own date.
 	slices.SortStableFunc(order, func(a, b int) int { return dates[a].Compare(dates[b]) })
 	for _, i := range order {
 		spec := file.Messages[i]

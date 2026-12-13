@@ -14,19 +14,11 @@ import (
 	"cortex/internal/tools"
 )
 
-// The citation pass, at the level the run sees it.
-//
-// The pure validator is covered in citations_internal_test.go. This file covers
-// the rest of the contract: the pass runs after the loop, its output lands on
-// agent_runs.answer and in the conversation, and — the part that matters most in
-// production — it cannot fail the run. By the time it runs, the investigation
-// has already made a dozen paid calls; losing that because a citation call
-// returned malformed JSON would be a spectacularly bad trade, so every failure
-// path stores the uncited draft with a citations event recording why.
+// The citation pass runs after the loop and must never fail the run: on any
+// failure the uncited draft is stored with a citations event saying why.
 
 const draftAnswer = "The payments sandbox is down and the vendor slipped."
 
-// citationRow is one persisted citation, joined to its evidence.
 type citationRow struct {
 	marker      string
 	claim       *string
@@ -63,7 +55,6 @@ func loadCitations(t *testing.T, pool *pgxpool.Pool, runID uuid.UUID) []citation
 	return out
 }
 
-// twoEvidenceTool hands the run two citable documents.
 func twoEvidenceTool() *fakeTool {
 	return &fakeTool{
 		name: "jira_search_issues",
@@ -85,8 +76,7 @@ func twoEvidenceTool() *fakeTool {
 	}
 }
 
-// investigationSteps are the two loop turns every test here shares: one tool
-// call, then the draft answer.
+// investigationSteps: one tool call, then the draft answer.
 func investigationSteps() []providerStep {
 	return []providerStep{
 		{
@@ -98,9 +88,7 @@ func investigationSteps() []providerStep {
 	}
 }
 
-// The hallucinated-citation guard, end to end: only the citation that resolves
-// to real evidence survives into the citations table, and the stored answer
-// carries the renumbered marker.
+// Only citations resolving to real evidence survive, and markers are renumbered.
 func TestCitationPassDropsHallucinatedEvidenceEndToEnd(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "what is blocking Atlas?")
@@ -118,8 +106,7 @@ func TestCitationPassDropsHallucinatedEvidenceEndToEnd(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// Evidence 9 does not exist in a run that gathered two items, so its marker
-	// is removed and the survivor is renumbered to [1].
+	// Evidence 9 does not exist, so its marker is dropped and the survivor becomes [1].
 	wantAnswer := "The payments sandbox is down and the vendor slipped [1]."
 	run := loadRun(t, pool, seeded.runID)
 	if run.status != "completed" {
@@ -144,7 +131,6 @@ func TestCitationPassDropsHallucinatedEvidenceEndToEnd(t *testing.T) {
 		t.Error("the cited evidence has no URL; the marker resolves to nothing a reader can open")
 	}
 
-	// The event records the drop, which is how a trace shows the guard firing.
 	events := loadEvents(t, pool, seeded.runID)
 	citationEvents := eventsOfType(events, agent.EventCitations)
 	if len(citationEvents) != 1 {
@@ -162,8 +148,7 @@ func TestCitationPassDropsHallucinatedEvidenceEndToEnd(t *testing.T) {
 	}
 }
 
-// A failed or unparseable citation pass must not fail the run. The
-// draft is stored uncited and the event says why.
+// A failed or unparseable pass stores the draft uncited; the event says why.
 func TestCitationPassFailureStoresTheUncitedDraft(t *testing.T) {
 	tests := []struct {
 		name string
@@ -204,7 +189,7 @@ func TestCitationPassFailureStoresTheUncitedDraft(t *testing.T) {
 			if got := loadCitations(t, pool, seeded.runID); len(got) != 0 {
 				t.Errorf("citations = %+v, want none", got)
 			}
-			// The evidence still stands: only the citation mapping was lost.
+			// The evidence still stands; only the citation mapping was lost.
 			if got := queryEvidenceCount(t, pool, seeded.runID); got != 2 {
 				t.Errorf("evidence rows = %d, want 2 (the tool call still happened)", got)
 			}
@@ -220,8 +205,7 @@ func TestCitationPassFailureStoresTheUncitedDraft(t *testing.T) {
 				t.Errorf("citations event does not say why nothing was cited: %v", payload)
 			}
 
-			// The assistant message must match the stored answer, or the reader
-			// and the trace disagree.
+			// The assistant message must match the stored answer.
 			msgs := messagesOf(t, pool, seeded.conversationID)
 			if len(msgs) < 2 || msgs[len(msgs)-1].content != draftAnswer {
 				t.Errorf("assistant message = %+v, want the uncited draft", msgs[len(msgs)-1])
@@ -230,8 +214,7 @@ func TestCitationPassFailureStoresTheUncitedDraft(t *testing.T) {
 	}
 }
 
-// A run that gathered no evidence cites nothing, and that is a legitimate
-// outcome rather than a failure — but the transcript has to say so.
+// No evidence, no citations: legitimate, but the transcript must say so.
 func TestCitationPassIsSkippedWhenThereIsNoEvidence(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "hello")
@@ -245,8 +228,7 @@ func TestCitationPassIsSkippedWhenThereIsNoEvidence(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// No evidence means no citation call at all: the two scripted loop turns are
-	// the whole run.
+	// No evidence means no citation call at all.
 	if got := provider.callCount(); got != 2 {
 		t.Errorf("provider calls = %d, want 2 (no citation pass without evidence)", got)
 	}

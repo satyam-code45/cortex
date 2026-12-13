@@ -19,26 +19,13 @@ import (
 	"cortex/internal/tools"
 )
 
-// Trace assembly, end to end.
-//
-// A scripted fake-provider run is driven to completion through the real
-// orchestrator, and then GET /api/runs/{id}/trace is asked for the
-// whole story. What the endpoint returns has to be a complete, interleaved
-// timeline that matches run_events row for row, with the evidence and the
-// citations resolved — a marker in the answer has to lead, through the trace, to
-// a source with a real URL. That is the feature's acceptance criterion, and it
-// is also what the trace panel is built on.
-//
-// This lives in the agent test package because the scripted provider does: the
-// run has to be real for the trace to be worth asserting on.
+// Trace assembly end to end: a scripted run through the real orchestrator, then
+// GET /api/runs/{id}/trace must return a timeline matching run_events row for
+// row, with each answer marker resolving to a source with a real URL.
 
-// ---------------------------------------------------------------------------
-// the wire contract
-// ---------------------------------------------------------------------------
+// --- wire contract ---
 
-// traceBody mirrors the documented JSON of GET /api/runs/{id}/trace. It is
-// declared here, rather than decoding into agent.Trace, so the assertions are
-// against the wire format the frontend consumes.
+// traceBody mirrors the wire JSON of GET /api/runs/{id}/trace, not agent.Trace.
 type traceBody struct {
 	RunID          string  `json:"run_id"`
 	ConversationID string  `json:"conversation_id"`
@@ -104,12 +91,10 @@ type traceBody struct {
 	} `json:"citations"`
 }
 
-// traceTestAPIToken authenticates trace requests; the bearer path acts as the
-// router's BearerEmail, which is how these tests choose whose runs they see.
+// traceTestAPIToken authenticates trace requests as the router's BearerEmail.
 const traceTestAPIToken = "trace-test-token"
 
-// traceRouter builds the real router against the test pool, acting as the user
-// that owns the run.
+// traceRouter builds the real router, acting as the run's owner.
 func traceRouter(pool *pgxpool.Pool, email string) http.Handler {
 	return api.NewRouter(api.Deps{
 		DB:          pool,
@@ -131,8 +116,7 @@ func getTrace(t *testing.T, h http.Handler, runID string) *httptest.ResponseReco
 	return rec
 }
 
-// userEmail reads back the email seedRun generated, so the router can be the
-// owner of the run.
+// userEmail reads back the email seedRun generated.
 func userEmail(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) string {
 	t.Helper()
 	var email string
@@ -143,13 +127,10 @@ func userEmail(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) string {
 	return email
 }
 
-// ---------------------------------------------------------------------------
-// the run under trace
-// ---------------------------------------------------------------------------
+// --- the run under trace ---
 
-// citationResponse is the structured output of the citation pass. The markers
-// are deliberately out of order and not 1-based: A3 says the validator
-// renumbers by first appearance, and the trace has to show the renumbered form.
+// citationResponse uses out-of-order, non-1-based markers: the validator
+// renumbers by first appearance and the trace must show the renumbered form.
 const citationResponse = `{
   "answer_markdown": "Atlas Q2 is behind: the payments sandbox is down [3] and the vendor slipped [1].",
   "citations": [
@@ -223,7 +204,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 			outputTokens: 14,
 		},
 		providerStep{
-			// The completeness check re-reads the draft and keeps it.
+			// The completeness check keeps the draft.
 			kind:         toolsCall,
 			text:         "Atlas Q2 is behind: the payments sandbox is down and the vendor slipped.",
 			inputTokens:  160,
@@ -245,8 +226,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 				if call.schema == nil {
 					t.Fatal("the citation pass did not ask for structured output")
 				}
-				// The pass sees the numbered evidence list, which is
-				// the only handle the model has on a citation.
+				// The numbered evidence list is the model's only handle on a citation.
 				last := call.messages[len(call.messages)-1].Content
 				for _, want := range []string{"[1] jira ATLAS-1", "[3] notion page-atlas-plan"} {
 					if !strings.Contains(last, want) {
@@ -262,8 +242,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	// The answer that was stored is the rewritten one: markers
-	// included, renumbered 1..N.
+	// The stored answer is the rewritten one, renumbered 1..N.
 	run := loadRun(t, pool, seeded.runID)
 	if run.status != "completed" {
 		t.Fatalf("status = %q, want completed", run.status)
@@ -276,9 +255,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 		t.Errorf("assistant message = %+v, want the cited answer", msgs[len(msgs)-1])
 	}
 
-	// -----------------------------------------------------------------------
-	// the trace
-	// -----------------------------------------------------------------------
+	// --- the trace ---
 
 	h := traceRouter(pool, userEmail(t, pool, seeded.userID))
 	rec := getTrace(t, h, seeded.runID.String())
@@ -316,9 +293,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 			got.CreatedAt, got.FinishedAt)
 	}
 
-	// -----------------------------------------------------------------------
-	// timeline: complete, in seq order, matching run_events exactly
-	// -----------------------------------------------------------------------
+	// --- timeline: complete, in seq order, matching run_events ---
 
 	events := loadEvents(t, pool, seeded.runID)
 	wantTypes := []string{
@@ -359,14 +334,11 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 				i, entry.Type, entry.Payload, stored.Payload)
 		}
 	}
-	// The interleaving is the point: the tool entries sit between the model
-	// turns that asked for them, in the order they happened.
+	// Tool entries sit between the model turns that asked for them.
 	if timelineTypes := traceTypes(got); !equalStrings(timelineTypes, wantTypes) {
 		t.Errorf("timeline order = %v, want %v", timelineTypes, wantTypes)
 	}
 
-	// The timeline must carry arguments, latency and status per tool
-	// call. They live in the payloads the transcript already records.
 	for i, entry := range got.Timeline {
 		payload := map[string]any{}
 		if err := json.Unmarshal(entry.Payload, &payload); err != nil {
@@ -387,9 +359,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 		}
 	}
 
-	// -----------------------------------------------------------------------
-	// tool calls: the normalized projection
-	// -----------------------------------------------------------------------
+	// --- tool calls ---
 
 	if len(got.ToolCalls) != 2 {
 		t.Fatalf("tool_calls = %d, want 2\n%+v", len(got.ToolCalls), got.ToolCalls)
@@ -437,9 +407,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 		}
 	}
 
-	// -----------------------------------------------------------------------
-	// evidence: numbered per run, deduplicated, resolved (A1, A2)
-	// -----------------------------------------------------------------------
+	// --- evidence: numbered per run, deduplicated, resolved ---
 
 	if len(got.Evidence) != 3 {
 		t.Fatalf("evidence = %d, want 3\n%+v", len(got.Evidence), got.Evidence)
@@ -467,7 +435,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 		if item.Title == nil || *item.Title != want.title {
 			t.Errorf("evidence[%d].title = %v, want %q", i, item.Title, want.title)
 		}
-		// The acceptance test: every marker resolves to evidence with a real URL.
+		// Every marker resolves to evidence with a real URL.
 		if item.URL == nil || *item.URL != want.url {
 			t.Errorf("evidence[%d].url = %v, want %q", i, item.URL, want.url)
 		}
@@ -482,9 +450,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 		t.Errorf("evidence[2].source_timestamp = %v, want %v", got.Evidence[2].Timestamp, sourceTime)
 	}
 
-	// -----------------------------------------------------------------------
-	// citations: renumbered, and resolved to their evidence
-	// -----------------------------------------------------------------------
+	// --- citations: renumbered and resolved ---
 
 	if len(got.Citations) != 2 {
 		t.Fatalf("citations = %d, want 2\n%+v", len(got.Citations), got.Citations)
@@ -524,8 +490,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 		if c.Title == nil || *c.Title == "" {
 			t.Errorf("citations[%d] resolves to evidence with no title", i)
 		}
-		// The marker must be in the answer, and the evidence it names must be
-		// one of the run's own items with the matching number.
+		// The marker is in the answer and names one of the run's own items.
 		if got.Answer == nil || !strings.Contains(*got.Answer, c.Marker) {
 			t.Errorf("citations[%d].marker %s does not appear in the answer", i, c.Marker)
 		}
@@ -538,9 +503,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 		}
 	}
 
-	// -----------------------------------------------------------------------
-	// totals
-	// -----------------------------------------------------------------------
+	// --- totals ---
 
 	if got.Totals.LLMCalls != 5 {
 		t.Errorf("totals.llm_calls = %d, want 5 (three loop turns, the completeness check, the citation pass)",
@@ -566,8 +529,7 @@ func TestTraceEndpointReturnsTheWholeRun(t *testing.T) {
 	}
 }
 
-// Ownership is enforced in the query. A trace exposes far more than the
-// answer does, and the run id comes straight from the caller.
+// Ownership is enforced in the query: the run id comes from the caller.
 func TestTraceIsScopedToTheOwner(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "whose run is this?")
@@ -589,8 +551,7 @@ func TestTraceRejectsAMalformedRunID(t *testing.T) {
 	}
 }
 
-// A run that never produced a tool call still has a trace: empty lists, not
-// nulls, so the frontend can render it without a special case.
+// A run with no tool calls returns empty lists, not nulls.
 func TestTraceOfAnUntouchedRunIsEmptyNotNull(t *testing.T) {
 	pool := testPool(t)
 	seeded := seedRun(t, pool, "pending run")
@@ -617,9 +578,7 @@ func TestTraceOfAnUntouchedRunIsEmptyNotNull(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------
+// --- helpers ---
 
 func traceTypes(body traceBody) []string {
 	out := make([]string, 0, len(body.Timeline))
@@ -629,8 +588,7 @@ func traceTypes(body traceBody) []string {
 	return out
 }
 
-// sameJSON compares two JSON documents by value, so key order and whitespace do
-// not make the comparison brittle.
+// sameJSON compares two JSON documents by value.
 func sameJSON(t *testing.T, a, b []byte) bool {
 	t.Helper()
 	var left, right any

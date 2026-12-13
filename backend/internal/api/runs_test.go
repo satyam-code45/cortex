@@ -13,12 +13,7 @@ import (
 	"cortex/internal/api"
 )
 
-// The polling endpoint: GET /api/runs/{id} → status, answer, error.
-//
-// This is the other half of the async switch. Answer and Error are pointers in
-// the response so that "still working" is null rather than an empty string: a
-// client cannot otherwise tell a run in flight from one that finished with
-// nothing to say.
+// GET /api/runs/{id}. Answer and Error are null while the run is in flight.
 
 // runBody is the GET /api/runs/{id} response shape.
 type runBody struct {
@@ -129,8 +124,7 @@ func TestGetRunReportsState(t *testing.T) {
 	}
 }
 
-// A malformed id is a client error, and an unknown one is a 404 — neither is a
-// 500, and neither reveals whether the run exists for someone else.
+// A malformed id is 400 and an unknown one 404, revealing nothing about other users.
 func TestGetRunRejectsBadIDs(t *testing.T) {
 	t.Parallel()
 
@@ -157,9 +151,7 @@ func TestGetRunUnknownIsNotFound(t *testing.T) {
 	}
 }
 
-// A run belonging to another user must be indistinguishable from one that does
-// not exist: the id comes straight from the caller, so ownership is part of the
-// lookup, not a check someone can forget.
+// Another user's run is indistinguishable from a missing one.
 func TestGetRunIsScopedToTheOwner(t *testing.T) {
 	pool := testPool(t)
 	_, otherRunID := seedRunForUser(t, pool, "someone-else@cortex.test", "completed", nil, nil)

@@ -24,8 +24,7 @@ type InsertMessageParams struct {
 	AgentRunID     *uuid.UUID `json:"agent_run_id"`
 }
 
-// agent_run_id is null for user messages; the orchestrator sets it on the
-// assistant answer so the frontend can reach the run's trace from the message.
+// agent_run_id is set only on assistant answers, linking them to the trace.
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error) {
 	row := q.db.QueryRow(ctx, insertMessage,
 		arg.ConversationID,

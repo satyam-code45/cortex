@@ -10,16 +10,8 @@ import (
 	"cortex/internal/actions"
 )
 
-// The write lifecycle, as pure logic.
-//
-// The status graph is the specification the conditional UPDATEs implement, so
-// it is asserted exhaustively rather than by example: every ordered pair of
-// statuses is checked, and only the six legal moves are allowed. The rest of
-// this file covers the other two facts the gate rests on — that an identical
-// proposal derives an identical idempotency key, and that a proposal past its
-// time limit is unusable.
+// The status graph is checked exhaustively over every ordered pair of statuses.
 
-// allStatuses is every value the status column may hold.
 var allStatuses = []string{
 	actions.StatusPending,
 	actions.StatusApproved,
@@ -30,13 +22,10 @@ var allStatuses = []string{
 	actions.StatusExpired,
 }
 
-// legalMoves is the whole lifecycle:
+// legalMoves is the whole lifecycle; anything else is refused:
 //
 //	pending -> approved -> executing -> executed | failed
 //	pending -> rejected | expired
-//
-// Anything not in here must be refused, including every move back towards
-// 'pending' and every terminal status changing at all.
 var legalMoves = map[string]map[string]bool{
 	actions.StatusPending:   {actions.StatusApproved: true, actions.StatusRejected: true, actions.StatusExpired: true},
 	actions.StatusApproved:  {actions.StatusExecuting: true},
@@ -53,8 +42,7 @@ func TestOnlyTheOneWayLifecycleMovesAreLegal(t *testing.T) {
 		}
 	}
 
-	// A status the table has never heard of moves nowhere, rather than
-	// defaulting to permissive.
+	// Unknown statuses move nowhere rather than defaulting to permissive.
 	for _, to := range allStatuses {
 		if actions.CanTransition("banana", to) {
 			t.Errorf("CanTransition from an unknown status reached %q", to)
@@ -63,9 +51,7 @@ func TestOnlyTheOneWayLifecycleMovesAreLegal(t *testing.T) {
 }
 
 func TestExecutionCannotBeReachedWithoutAHumanDecision(t *testing.T) {
-	// The single most important edge in the graph: nothing goes straight from
-	// "the agent asked" to "it is being carried out". Every route to a side
-	// effect passes through 'approved', which only a person can set.
+	// Nothing goes straight from pending to executing: only a person sets 'approved'.
 	if actions.CanTransition(actions.StatusPending, actions.StatusExecuting) {
 		t.Error("a pending proposal can move straight to executing; the approval gate has a bypass")
 	}
@@ -79,8 +65,7 @@ func TestExecutionCannotBeReachedWithoutAHumanDecision(t *testing.T) {
 	if actions.CanTransition(actions.StatusRejected, actions.StatusApproved) {
 		t.Error("a rejected proposal can be silently retried")
 	}
-	// A failed write is never returned to 'approved' for another attempt: the
-	// upstream call may already have landed.
+	// A failed write never returns to 'approved': the upstream call may have landed.
 	if actions.CanTransition(actions.StatusFailed, actions.StatusApproved) ||
 		actions.CanTransition(actions.StatusFailed, actions.StatusExecuting) {
 		t.Error("a failed write can be re-attempted, which risks a second delivery")
@@ -106,7 +91,7 @@ func TestTerminalStatusesCanNeverChangeAgain(t *testing.T) {
 			t.Errorf("Terminal(%q) = %v, want %v", tc.status, got, tc.want)
 		}
 	}
-	// Cross-check: a terminal status is exactly one with no legal move out.
+	// A terminal status is exactly one with no legal move out.
 	for _, status := range allStatuses {
 		hasMove := false
 		for _, to := range allStatuses {
@@ -140,24 +125,21 @@ func TestIdempotencyKeyIdentifiesTheSameProposalOfTheSameRun(t *testing.T) {
 
 	base := key(t, runA, action, `{"to":["ines@example.com"],"subject":"Sandbox"}`)
 
-	// The point of deriving the key from content: a retried run that proposes
-	// the identical write collides with the row it already created instead of
-	// asking a person to approve the same email twice. Key order and whitespace
-	// are serializer noise and must not change the answer.
+	// A retried run proposing the same write must collide with its existing row;
+	// key order and whitespace must not change the key.
 	reordered := key(t, runA, action, "{\n  \"subject\": \"Sandbox\",\n  \"to\": [\"ines@example.com\"]\n}")
 	if reordered != base {
 		t.Errorf("a re-serialized identical payload derived a different key\n got %s\nwant %s", reordered, base)
 	}
 
-	// Different content, different intent.
 	if changed := key(t, runA, action, `{"to":["ines@example.com"],"subject":"Sandbox!"}`); changed == base {
 		t.Error("a changed subject derived the same key, so a second proposal would be swallowed")
 	}
-	// A genuinely later run asking for the same thing deserves its own approval.
+	// A later run asking for the same thing gets its own approval.
 	if other := key(t, runB, action, `{"to":["ines@example.com"],"subject":"Sandbox"}`); other == base {
 		t.Error("two different runs derived the same key, so the second could never be approved")
 	}
-	// The action name is part of the identity too.
+	// The action name is part of the identity.
 	if other := key(t, runA, "jira.add_comment", `{"to":["ines@example.com"],"subject":"Sandbox"}`); other == base {
 		t.Error("two different actions derived the same key")
 	}
@@ -200,9 +182,7 @@ func TestCutoffIsTheOldestStillDecidableProposal(t *testing.T) {
 	if got, want := actions.Cutoff(24*time.Hour, now), now.Add(-24*time.Hour); !got.Equal(want) {
 		t.Errorf("Cutoff = %s, want %s", got, want)
 	}
-	// Disabled expiry has to be expressible as a predicate the approve query
-	// can still use: the zero time is before every real proposed_at, so
-	// "proposed_at > cutoff" stays true for every row.
+	// Zero cutoff means disabled expiry: "proposed_at > cutoff" holds for every row.
 	if got := actions.Cutoff(0, now); !got.IsZero() {
 		t.Errorf("Cutoff with expiry disabled = %s, want the zero time", got)
 	}

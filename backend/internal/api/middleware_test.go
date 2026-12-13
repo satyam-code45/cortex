@@ -9,8 +9,7 @@ import (
 	"cortex/internal/api"
 )
 
-// newPublicHostRouter is newChatRouter with a deployment's public hostname
-// configured, which is what a hosted run passes.
+// newPublicHostRouter is newChatRouter with a public hostname configured.
 func newPublicHostRouter(db api.DB, enqueuer api.Enqueuer, public string) http.Handler {
 	return api.NewRouter(withTestAuth(api.Deps{
 		DB:             db,
@@ -21,14 +20,8 @@ func newPublicHostRouter(db api.DB, enqueuer api.Enqueuer, public string) http.H
 	}))
 }
 
-// The Host check is what closes DNS rebinding.
-//
-// Loopback binding keeps the API off the network and the JSON content-type
-// requirement forces a preflight that never succeeds, but neither stops a page on
-// attacker.com whose short-TTL record flips to 127.0.0.1: that page becomes
-// same-origin and can read every run and queue unbounded paid work. A browser
-// always sends the name it dialled in Host and scripts cannot forge it, so this
-// test is the guard on the guard.
+// The Host check blocks DNS rebinding: a page whose record flips to 127.0.0.1
+// would otherwise be same-origin with the API.
 func TestRejectsUnexpectedHost(t *testing.T) {
 	t.Parallel()
 
@@ -76,14 +69,7 @@ func TestRejectsUnexpectedHost(t *testing.T) {
 	}
 }
 
-// A hosted deployment answers to its own public hostname, and to nothing else
-// it was not told about.
-//
-// Without this the check rejects every request a hosted deployment receives —
-// including its own health check, which a platform reads as "the service never
-// started". The allowlist stays closed, though: configuring one public name
-// must not turn the check into a wildcard, or the rebinding defence the rest of
-// this file is about would be gone in production and present only locally.
+// A hosted deployment answers to its configured public hostname and nothing else.
 func TestAnswersToTheConfiguredPublicHostname(t *testing.T) {
 	t.Parallel()
 
@@ -145,8 +131,7 @@ func TestWithNoPublicHostnameOnlyLoopbackIsAnswered(t *testing.T) {
 	}
 }
 
-// A rejected Host must be turned away before the handler runs, so a
-// cross-origin page cannot spend money even on the endpoint that costs money.
+// A rejected Host is turned away before the handler runs.
 func TestUnexpectedHostReachesNoHandler(t *testing.T) {
 	t.Parallel()
 
@@ -172,14 +157,8 @@ func TestUnexpectedHostReachesNoHandler(t *testing.T) {
 	}
 }
 
-// The auth cookies have to be sendable from wherever the frontend actually is.
-//
-// This is the bug a split deployment finds and a local run cannot: with the
-// frontend on one site and the API on another, a SameSite=Lax cookie is never
-// sent on the frontend's fetch calls, so the session never arrives and every
-// authenticated endpoint answers 401 — which looks exactly like a broken login.
-// SameSite=None fixes it, and browsers only honour None when Secure is set too,
-// so the two attributes are asserted together.
+// Split deployments need SameSite=None cookies or the session is never sent.
+// Browsers only honour None with Secure, so both are asserted.
 func TestAuthCookieIsSendableFromTheConfiguredFrontend(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -215,8 +194,7 @@ func TestAuthCookieIsSendableFromTheConfiguredFrontend(t *testing.T) {
 				CookieCrossSite: tt.crossSite,
 			}))
 
-			// The login redirect is the first cookie the flow sets, and it
-			// needs the same attributes as the session cookie that follows.
+			// The login state cookie needs the same attributes as the session cookie.
 			req := localRequest(http.MethodGet, "/api/auth/google/login", nil)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
@@ -232,8 +210,7 @@ func TestAuthCookieIsSendableFromTheConfiguredFrontend(t *testing.T) {
 			if cookies[0].Secure != tt.wantSecure {
 				t.Errorf("Secure = %v, want %v (raw %q)", cookies[0].Secure, tt.wantSecure, raw)
 			}
-			// None without Secure is rejected outright by browsers, which
-			// would be a silently broken login rather than a visible error.
+			// Browsers reject None without Secure, which would silently break login.
 			if strings.Contains(raw, "SameSite=None") && !cookies[0].Secure {
 				t.Error("SameSite=None without Secure: browsers will discard this cookie")
 			}

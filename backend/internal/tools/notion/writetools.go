@@ -9,23 +9,17 @@ import (
 	"cortex/internal/tools"
 )
 
-// The Notion write surface: append to an existing page, and create a new child
-// page. Two tools, neither of which changes anything.
-//
-// Notably absent: anything that replaces or removes existing content.
-// ReplacePageContent exists in this package for the seeder, which must converge
-// on a fixture, and the agent path deliberately cannot reach it. Appending can
-// be judged by a human reading the addition; replacing a page means destroying
-// text somebody else wrote, which no approval dialog makes safe enough to be
-// worth offering.
+// The Notion write surface: append to a page and create a child page. Both only
+// propose. Nothing here replaces or removes existing content; ReplacePageContent
+// is for the seeder only.
 
 const (
 	actionAppendToPage = "notion.append_to_page"
 	actionCreatePage   = "notion.create_page"
 )
 
-// NewWriteTools builds the Notion write tool set. Registered only when the
-// connection's owner has explicitly enabled writes for Notion.
+// NewWriteTools builds the Notion write tool set, registered only when the
+// owner has enabled Notion writes.
 func NewWriteTools(c *Client) []tools.Tool {
 	return []tools.Tool{
 		&appendToPageTool{client: c},
@@ -49,8 +43,7 @@ func NewWriters(c *Client) []tools.Writer {
 type appendPayload struct {
 	PageID   string `json:"page_id"`
 	Markdown string `json:"markdown"`
-	// PageTitle is display-only, resolved at proposal time so a person is asked
-	// about "the Q3 launch plan" rather than about a 32-character page id.
+	// PageTitle is display-only, so the approver sees a title, not an id.
 	PageTitle string `json:"page_title,omitempty"`
 }
 
@@ -108,10 +101,7 @@ func (t *appendToPageTool) Execute(ctx context.Context, args json.RawMessage) (t
 			tools.ErrInvalidArgument)
 	}
 
-	// A read, which doubles as the existence-and-access check: for an
-	// integration token a missing page almost always means the page was never
-	// shared with the integration, and finding that out now is far better than
-	// after somebody approved the write.
+	// Doubles as the access check, so an unshared page fails before approval.
 	title, err := t.client.PageTitle(ctx, pageID)
 	if err != nil {
 		return tools.Result{}, err
@@ -287,8 +277,7 @@ func blockPhrase(blocks int) string {
 	return fmt.Sprintf("%d blocks", blocks)
 }
 
-// titleOr labels an untitled page rather than rendering an empty quoted string
-// into copy a human is meant to check.
+// titleOr labels an untitled page for approval copy.
 func titleOr(title string) string {
 	if strings.TrimSpace(title) == "" {
 		return "an untitled page"
@@ -296,6 +285,6 @@ func titleOr(title string) string {
 	return title
 }
 
-// The proposing marker: these tools ask, they never act.
+// ProposesWrite marks these tools as proposers, never actors.
 func (*appendToPageTool) ProposesWrite() {}
 func (*createPageTool) ProposesWrite()   {}

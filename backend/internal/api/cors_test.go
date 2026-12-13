@@ -9,20 +9,12 @@ import (
 	"cortex/internal/api"
 )
 
-// CORS admits exactly the one configured frontend origin.
-//
-// The policy under test: Access-Control-Allow-Origin is the
-// configured origin and appears on plain GETs too (EventSource never
-// preflights but enforces CORS on the response), preflight OPTIONS is answered
-// 204 with Allow-Methods "GET, POST, PUT, DELETE, OPTIONS" and Allow-Headers
-// "Content-Type", every other origin gets no allow headers, and the middleware
-// is mounted on /api/* only.
+// CORS admits exactly the configured frontend origin, on /api/* only, including
+// plain GETs (EventSource never preflights).
 
 const testFrontendOrigin = "http://localhost:3000"
 
-// newCORSRouter builds a router with CORS configured for testFrontendOrigin.
-// The stub DB is enough: the paths used below are rejected before any query,
-// and the CORS headers are set by middleware before the handler runs.
+// newCORSRouter builds a router with CORS for testFrontendOrigin; the stub DB is never queried.
 func newCORSRouter() http.Handler {
 	return api.NewRouter(withTestAuth(api.Deps{
 		DB:             &stubDB{},
@@ -64,8 +56,7 @@ func TestCORSAdmitsOnlyTheConfiguredOrigin(t *testing.T) {
 			wantVary:   true,
 		},
 		{
-			// EventSource does not preflight: the plain GET response itself
-			// must carry the header, on the SSE route like any other.
+			// EventSource does not preflight, so the plain GET must carry the header.
 			name:      "plain GET from the configured origin carries the allow header",
 			method:    http.MethodGet,
 			path:      "/api/runs/not-a-uuid/events",
@@ -126,20 +117,16 @@ func TestCORSAdmitsOnlyTheConfiguredOrigin(t *testing.T) {
 				if allowOrigin != testFrontendOrigin {
 					t.Errorf("Access-Control-Allow-Origin = %q, want %q", allowOrigin, testFrontendOrigin)
 				}
-				// PUT and DELETE joined for /api/settings/llm-key.
+				// PUT and DELETE are for /api/settings/llm-key.
 				const wantAllowMethods = "GET, POST, PUT, DELETE, OPTIONS"
 				if got := rec.Header().Get("Access-Control-Allow-Methods"); got != wantAllowMethods {
 					t.Errorf("Access-Control-Allow-Methods = %q, want %q", got, wantAllowMethods)
 				}
-				// Sessions are cookies; without this grant the browser drops
-				// every credentialed response. Safe only with the exact-match
-				// origin this router enforces.
+				// Sessions are cookies, so credentials must be allowed. Safe only with exact-match origins.
 				if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
 					t.Errorf("Access-Control-Allow-Credentials = %q, want %q", got, "true")
 				}
-				// Last-Event-ID is required for cross-origin SSE resume:
-				// EventSource's reconnect preflights it (only the first
-				// connect is preflight-free).
+				// EventSource reconnects preflight Last-Event-ID.
 				const wantAllowHeaders = "Content-Type, Last-Event-ID"
 				if got := rec.Header().Get("Access-Control-Allow-Headers"); got != wantAllowHeaders {
 					t.Errorf("Access-Control-Allow-Headers = %q, want %q", got, wantAllowHeaders)
@@ -148,9 +135,7 @@ func TestCORSAdmitsOnlyTheConfiguredOrigin(t *testing.T) {
 				t.Errorf("Access-Control-Allow-Origin = %q, want none", allowOrigin)
 			}
 
-			// Vary: Origin must be present whenever CORS applies — with or
-			// without the allow headers — so a cache never serves one
-			// origin's response to another.
+			// Vary: Origin whenever CORS applies, so caches never mix origins.
 			hasVary := slices.Contains(rec.Header().Values("Vary"), "Origin")
 			if hasVary != tt.wantVary {
 				t.Errorf("Vary contains Origin = %v, want %v (Vary = %q)",
@@ -160,8 +145,7 @@ func TestCORSAdmitsOnlyTheConfiguredOrigin(t *testing.T) {
 	}
 }
 
-// The allow header value is the exact configured origin — never a wildcard and
-// never a reflection of the request's Origin.
+// The allow header is the configured origin, never a wildcard or a reflection.
 func TestCORSNeverReflectsTheRequestOrigin(t *testing.T) {
 	t.Parallel()
 	h := newCORSRouter()
@@ -176,10 +160,8 @@ func TestCORSNeverReflectsTheRequestOrigin(t *testing.T) {
 	}
 }
 
-// A state change from any page but the frontend is refused before auth runs.
-// Deployed, the session cookie is SameSite=None, so a form post or a no-cors
-// fetch from another site would otherwise carry the session: an empty-bodied
-// POST to /api/actions/{id}/approve needs no preflight.
+// Cross-origin state changes are refused before auth. With SameSite=None cookies, a
+// no-preflight POST from another site would otherwise carry the session.
 func TestCrossOriginStateChangesAreRefused(t *testing.T) {
 	t.Parallel()
 	h := newCORSRouter()

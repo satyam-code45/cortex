@@ -16,8 +16,7 @@ import (
 	"cortex/internal/store"
 )
 
-// evalUserEmail keeps eval traffic under its own user, so eval conversations
-// never appear in the dev user's conversation list in the UI.
+// evalUserEmail keeps eval conversations out of the dev user's list.
 const evalUserEmail = "eval@cortex.local"
 
 // statusPending mirrors the chat handler's initial run status.
@@ -32,18 +31,12 @@ type RunnerConfig struct {
 	Model string
 	// Concurrency is the worker-pool size; the -concurrency flag, default 4.
 	Concurrency int
-	// UserEmail owns the eval's conversations; the -user flag, defaulting to
-	// evalUserEmail so eval artifacts keep landing under the same user.
+	// UserEmail owns the eval's conversations; defaults to evalUserEmail.
 	UserEmail string
 	Logger    *slog.Logger
 }
 
-// Runner executes eval cases through the real agent.
-//
-// It drives the orchestrator directly rather than through River: queue
-// semantics are not what an eval measures, and the graded artifact — the
-// agent_runs, evidence, citations, and tool_calls rows — is identical either
-// way.
+// Runner executes eval cases through the real orchestrator, bypassing River.
 type Runner struct {
 	db          *pgxpool.Pool
 	orch        *agent.Orchestrator
@@ -91,8 +84,7 @@ func NewRunner(cfg RunnerConfig) (*Runner, error) {
 	}, nil
 }
 
-// Run executes every case and grades it. Results come back sorted by case ID
-// so the output is deterministic regardless of worker-pool scheduling.
+// Run executes and grades every case. Results are sorted by case ID.
 func (r *Runner) Run(ctx context.Context, cases []Case) []CaseResult {
 	pending := make(chan Case)
 	results := make(chan CaseResult)
@@ -124,8 +116,7 @@ func (r *Runner) Run(ctx context.Context, cases []Case) []CaseResult {
 	return collected
 }
 
-// runCase is one case end to end: create the run rows, execute the agent,
-// read the outcome back, grade it.
+// runCase runs and grades one case end to end.
 func (r *Runner) runCase(ctx context.Context, c Case) CaseResult {
 	result := CaseResult{CaseID: c.ID, Category: c.Category, Metrics: make(map[string]MetricResult)}
 
@@ -137,9 +128,7 @@ func (r *Runner) runCase(ctx context.Context, c Case) CaseResult {
 	}
 	result.RunID = runID
 
-	// The same call the River worker makes. Run only returns an error when
-	// the outcome could not be recorded; an ordinary failure is already in
-	// agent_runs as status=failed and is graded below like any other outcome.
+	// Errors only when the outcome can't be recorded; run failures are graded below.
 	if err := r.orch.Run(ctx, runID); err != nil {
 		r.logger.Error("eval: agent run unrecordable", "case", c.ID, "run_id", runID, "error", err)
 		result.HarnessError = fmt.Sprintf("run: %v", err)
@@ -167,9 +156,7 @@ func (r *Runner) runCase(ctx context.Context, c Case) CaseResult {
 		result.HarnessError = fmt.Sprintf("read back tool calls: %v", err)
 		return result
 	}
-	// The faithfulness judge grades against what the model actually read, not
-	// only the ~300-char evidence snippets. The observations are rebuilt from
-	// the run's event log — the same replay pause/resume relies on.
+	// Rebuild what the model actually read from the event log, for faithfulness.
 	events, err := q.ListRunEventsByRun(ctx, runID)
 	if err != nil {
 		result.HarnessError = fmt.Sprintf("read back run events: %v", err)
@@ -206,8 +193,7 @@ func (r *Runner) runCase(ctx context.Context, c Case) CaseResult {
 	}
 
 	if run.Status != "completed" || result.Answer == "" {
-		// A failed run answered nothing: every metric fails, carrying the
-		// run's own error so the JSONL says why.
+		// Failed run: every metric fails with the run's error.
 		detail := "run failed: " + result.RunError
 		for _, metric := range MetricNames {
 			result.Metrics[metric] = MetricResult{Pass: false, Detail: detail}
@@ -223,11 +209,8 @@ func (r *Runner) runCase(ctx context.Context, c Case) CaseResult {
 	return result
 }
 
-// setupRun creates the rows one agent run needs, in one transaction —
-// mirroring the chat handler's enqueueRun minus the queue. A fresh
-// conversation per case is the isolation: the orchestrator loads history by
-// conversation, so each run's transcript starts with exactly its own question,
-// and parallel cases share nothing but the pool.
+// setupRun creates one run's rows in a transaction, like enqueueRun without the
+// queue. A fresh conversation per case isolates history.
 func (r *Runner) setupRun(ctx context.Context, c Case) (runID, userID uuid.UUID, err error) {
 	err = store.WithTx(ctx, r.db, func(q store.Querier) error {
 		user, err := q.UpsertUser(ctx, r.userEmail)

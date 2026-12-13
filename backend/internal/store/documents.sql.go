@@ -16,9 +16,7 @@ const countDocuments = `-- name: CountDocuments :one
 SELECT count(*) FROM documents
 `
 
-// Used to tell "the index is empty" apart from "this query matched nothing",
-// which are different answers for the agent: the first means stop searching the
-// knowledge base, the second means rephrase.
+// Lets the agent tell an empty index from a query that matched nothing.
 func (q *Queries) CountDocuments(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, countDocuments)
 	var count int64
@@ -57,8 +55,7 @@ type CountDocumentsFilteredRow struct {
 	Count  int64  `json:"count"`
 }
 
-// Per-source tab counts under the same filters as ListDocuments, so the tabs
-// and the list never disagree.
+// Same filters as ListDocuments so tab counts match the list.
 func (q *Queries) CountDocumentsFiltered(ctx context.Context, arg CountDocumentsFilteredParams) ([]CountDocumentsFilteredRow, error) {
 	rows, err := q.db.Query(ctx, countDocumentsFiltered, arg.Source, arg.Query)
 	if err != nil {
@@ -160,9 +157,7 @@ type ListDocumentsRow struct {
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
-// The Sources view listing. Both filters are optional (NULL disables them);
-// ILIKE over title/content is deliberate — 121 docs need no FTS index, and the
-// snippet windowing happens in Go where it can be rune-safe.
+// NULL disables a filter. ILIKE is enough at this corpus size; snippets are cut in Go.
 func (q *Queries) ListDocuments(ctx context.Context, arg ListDocumentsParams) ([]ListDocumentsRow, error) {
 	rows, err := q.db.Query(ctx, listDocuments,
 		arg.Source,
@@ -208,8 +203,7 @@ type SourceLastIndexedRow struct {
 	LastIndexed pgtype.Timestamptz `json:"last_indexed"`
 }
 
-// Last content change per source (updated_at only moves when content_hash
-// changes) — distinct from "last refreshed", which comes from River job rows.
+// Last content change per source; "last refreshed" comes from River jobs instead.
 func (q *Queries) SourceLastIndexed(ctx context.Context) ([]SourceLastIndexedRow, error) {
 	rows, err := q.db.Query(ctx, sourceLastIndexed)
 	if err != nil {
@@ -256,9 +250,7 @@ type UpsertDocumentParams struct {
 	SourceTimestamp pgtype.Timestamptz `json:"source_timestamp"`
 }
 
-// Called only for documents whose content_hash actually changed (the indexer
-// short-circuits before this on an unchanged hash), so the update branch always
-// has work to do.
+// Only called when content_hash changed; the indexer skips unchanged docs.
 func (q *Queries) UpsertDocument(ctx context.Context, arg UpsertDocumentParams) (Document, error) {
 	row := q.db.QueryRow(ctx, upsertDocument,
 		arg.Source,

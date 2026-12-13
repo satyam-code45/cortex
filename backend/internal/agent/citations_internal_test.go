@@ -5,27 +5,10 @@ import (
 	"testing"
 )
 
-// The citation validator.
-//
-// applyCitations is the hallucinated-citation guard, and it is unexported, so
-// this is an internal test (the same arrangement internal/jobs uses for its
-// timeout test). It is a pure function over the model's structured output, which
-// is what makes the guard assertable without a database, a provider or a run.
-//
-// The contract:
-//
-//   - evidence_id is the per-run evidence NUMBER, not a UUID. A number that is
-//     not present in this run's evidence is dropped.
-//   - a citation whose marker never appears in the answer is dropped: it cannot
-//     be rendered.
-//   - survivors are renumbered 1..N by first appearance in the answer text, the
-//     inline [n] markers are rewritten to match, and markers left unbacked are
-//     removed from the text.
-//
-// The renumbering is the reason the acceptance answer reads [1][2][3] rather
-// than whatever numbers the model happened to pick.
+// applyCitations is the hallucinated-citation guard. It drops citations whose
+// evidence number is not in the run or whose marker is absent from the answer,
+// renumbers survivors 1..N by first appearance, and strips unbacked markers.
 
-// wantCitation is the expected shape of one surviving citation.
 type wantCitation struct {
 	marker      string
 	evidenceSeq int
@@ -45,8 +28,7 @@ func TestApplyCitations(t *testing.T) {
 		wantDropped   int
 	}{
 		{
-			// The guard. Evidence [9] does not exist in a run that gathered
-			// three items, so the citation goes and its marker goes with it.
+			// Evidence [9] does not exist in a three-item run: citation and marker both go.
 			name: "hallucinated evidence id is dropped",
 			draft: citationDraft{
 				AnswerMarkdown: "Atlas is behind [1] and the vendor slipped [2].",
@@ -82,8 +64,7 @@ func TestApplyCitations(t *testing.T) {
 			wantDropped: 0,
 		},
 		{
-			// A3: the rendered answer must read [1][2][3] whatever numbers the
-			// model chose, and the citation list must agree with the text.
+			// Rendered answer reads [1][2][3] whatever the model chose, and the list agrees.
 			name: "markers are renumbered by first appearance",
 			draft: citationDraft{
 				AnswerMarkdown: "The vendor slipped [7]. Atlas is behind [3].",
@@ -101,8 +82,7 @@ func TestApplyCitations(t *testing.T) {
 			wantDropped: 0,
 		},
 		{
-			// Consistency across repeats: the same source cited twice keeps one
-			// number, so the reader follows one marker to one entry.
+			// The same source cited twice keeps one number.
 			name: "a repeated marker keeps the number it was first given",
 			draft: citationDraft{
 				AnswerMarkdown: "Blocked [2]. Vendor slipped [5]. Still blocked [2].",
@@ -120,8 +100,7 @@ func TestApplyCitations(t *testing.T) {
 			wantDropped: 0,
 		},
 		{
-			// Renumbering has to survive a gap: dropping the middle citation
-			// must not leave [1] and [3] in the text.
+			// Dropping the middle citation must not leave [1] and [3].
 			name: "surviving markers are contiguous after a drop in the middle",
 			draft: citationDraft{
 				AnswerMarkdown: "One [1]. Two [2]. Three [3].",
@@ -140,8 +119,7 @@ func TestApplyCitations(t *testing.T) {
 			wantDropped: 1,
 		},
 		{
-			// A citation the model listed but never placed cannot be rendered,
-			// so it must not reach the citations table.
+			// A listed but unplaced citation cannot be rendered, so it is dropped.
 			name: "a citation whose marker is absent from the answer is dropped",
 			draft: citationDraft{
 				AnswerMarkdown: "Only one claim is made here [1].",
@@ -158,8 +136,7 @@ func TestApplyCitations(t *testing.T) {
 			wantDropped: 1,
 		},
 		{
-			// The mirror image: a marker in the text with no citation behind it
-			// is removed rather than left pointing at nothing.
+			// A marker with no citation behind it is removed.
 			name: "an unbacked marker is removed from the text",
 			draft: citationDraft{
 				AnswerMarkdown: "Backed [1] and unbacked [2].",
@@ -175,8 +152,7 @@ func TestApplyCitations(t *testing.T) {
 			wantDropped: 0,
 		},
 		{
-			// A run that gathered nothing can cite nothing, whatever the model
-			// claims.
+			// Nothing gathered, nothing citable.
 			name: "every citation is dropped when the run has no evidence",
 			draft: citationDraft{
 				AnswerMarkdown: "A confident claim [1].",
@@ -215,8 +191,7 @@ func TestApplyCitations(t *testing.T) {
 			wantDropped:   0,
 		},
 		{
-			// Markers are matched by the number the model wrote, not by string
-			// identity, because models write the marker both ways.
+			// Markers match by number, since models write them both ways.
 			name: "a bare marker number still binds to the marker in the text",
 			draft: citationDraft{
 				AnswerMarkdown: "Atlas is behind [2].",
@@ -278,12 +253,8 @@ func TestApplyCitations(t *testing.T) {
 				}
 			}
 
-			// Two invariants that must hold for every input, because the trace
-			// API and the rendered answer both depend on them:
-			//
-			//  1. markers persist as "[n]",
-			//  2. the numbers run 1..N in list order, and every one of them is
-			//     actually present in the answer text.
+			// Invariants for every input: markers persist as "[n]", numbers run 1..N in
+			// list order, and each appears in the answer text.
 			for i, c := range resolved {
 				wantMarker := "[" + itoa(i+1) + "]"
 				if c.Marker != wantMarker {
@@ -293,7 +264,7 @@ func TestApplyCitations(t *testing.T) {
 					t.Errorf("citation marker %s does not appear in the answer %q", c.Marker, answer)
 				}
 			}
-			// And no marker survives in the text without a citation behind it.
+			// No marker survives without a citation.
 			for _, match := range markerPattern.FindAllString(answer, -1) {
 				number, ok := markerNumber(match)
 				if !ok || number < 1 || number > len(resolved) {
@@ -304,7 +275,6 @@ func TestApplyCitations(t *testing.T) {
 	}
 }
 
-// itoa avoids pulling strconv into the assertions for one conversion.
 func itoa(n int) string {
 	if n < 10 {
 		return string(rune('0' + n))

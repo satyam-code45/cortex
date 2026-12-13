@@ -27,28 +27,18 @@ import (
 
 const devUserEmail = "dev@cortex.local"
 
-// testAPIToken is the static bearer token test routers accept. Most tests
-// authenticate with it (the operator credential — make index, scripts); the
-// session-cookie path has its own tests.
+// testAPIToken is the static bearer token test routers accept.
 const testAPIToken = "test-api-token"
 
-// stubEnqueuer is a hand-written api.Enqueuer: no mocking framework, the locked
-// stack has no test dependencies.
-//
-// It replaces the original stubProvider. Since the chat handler became asynchronous
-// it makes no LLM calls at all, and the thing worth asserting is whether a run
-// was queued — and, when err is set, that a failed enqueue takes the whole
-// transaction down with it.
+// stubEnqueuer is a hand-written api.Enqueuer that records what was queued.
+// When err is set, every enqueue fails, so tests can check the transaction rolls back.
 type stubEnqueuer struct {
 	mu      sync.Mutex
 	err     error
 	runIDs  []uuid.UUID
 	indexed []string
 
-	// writes records the actions queued for execution, and resumed the runs
-	// queued to continue. The approval tests assert on these: that approving
-	// queues exactly one write, and that rejecting the last outstanding action
-	// queues exactly one resume.
+	// writes and resumed record the actions and runs queued by approval tests.
 	writes  []uuid.UUID
 	resumed []uuid.UUID
 
@@ -66,10 +56,8 @@ func (s *stubEnqueuer) EnqueueAgentRun(_ context.Context, _ pgx.Tx, runID uuid.U
 	return s.err
 }
 
-// EnqueueExecuteWrite records a queued write execution. It shares err with the
-// other enqueues: the failure path under test is "the queue is down", and for an
-// approval that has to take the whole transaction with it — an approval that
-// commits without a job would be a decision nothing ever acts on.
+// EnqueueExecuteWrite records a queued write execution. A failing enqueue must
+// roll back the approval, or the decision would never be acted on.
 func (s *stubEnqueuer) EnqueueExecuteWrite(_ context.Context, _ pgx.Tx, actionID uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -99,8 +87,7 @@ func (s *stubEnqueuer) queuedResumes() []uuid.UUID {
 	return append([]uuid.UUID(nil), s.resumed...)
 }
 
-// EnqueueIndexSource records a queued reindex. It shares err with
-// EnqueueAgentRun: both failure paths are "the queue is down".
+// EnqueueIndexSource records a queued reindex.
 func (s *stubEnqueuer) EnqueueIndexSource(_ context.Context, source string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -130,12 +117,8 @@ func (s *stubEnqueuer) lastRunID(t *testing.T) uuid.UUID {
 	return s.runIDs[len(s.runIDs)-1]
 }
 
-// stubDB satisfies api.DB without a real Postgres, for the handler paths that
-// return before touching the database and for the health check.
-//
-// Every query method fails loudly rather than returning empty results: these
-// tests assert that a request was rejected *before* any database work, and a
-// silently-succeeding stub would let a regression through.
+// stubDB satisfies api.DB without Postgres. Every query fails loudly so tests
+// can assert a request was rejected before any database work.
 type stubDB struct {
 	pingErr  error
 	beginErr error
@@ -162,8 +145,6 @@ func (d *stubDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) 
 
 func (d *stubDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	// The one query the bearer-auth middleware makes before any handler runs.
-	// Answering it — and only it — keeps stubDB usable for tests that assert a
-	// request is rejected before real database work.
 	if strings.Contains(sql, "INSERT INTO users") {
 		email := devUserEmail
 		if len(args) == 1 {
@@ -176,8 +157,7 @@ func (d *stubDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	return errRow{}
 }
 
-// stubUserID is the fixed id userRow scans; tests that care which user acted
-// can compare against it.
+// stubUserID is the fixed id userRow scans.
 var stubUserID = uuid.MustParse("00000000-0000-0000-0000-00000000d0d0")
 
 // userRow satisfies the UpsertUser scan (id, email, created_at, name,
@@ -201,21 +181,13 @@ func (r userRow) Scan(dest ...any) error {
 // errStubDBQuery is returned by every stubDB query path.
 var errStubDBQuery = errors.New("stubDB: queries are not supported; this test must not reach the database")
 
-// errRow is a pgx.Row that always fails, so a QueryRow reached by mistake
-// surfaces as a test failure rather than as a zero value.
+// errRow is a pgx.Row that always fails, so a stray QueryRow surfaces as a test failure.
 type errRow struct{}
 
 func (errRow) Scan(_ ...any) error { return errStubDBQuery }
 
-// localRequest builds a request that carries a Host the server answers to and
-// the test bearer token.
-//
-// httptest.NewRequest defaults Host to "example.com", which the hostCheck
-// middleware correctly rejects with 421. Real clients dial localhost, so tests
-// have to as well — otherwise every test would be exercising the rebinding
-// guard instead of the handler it is about. The bearer default is the same
-// idea for auth: a test about a handler must not be exercising the 401 path
-// instead; auth's own tests build unauthenticated requests deliberately.
+// localRequest builds a request with a loopback Host and the test bearer token.
+// httptest's default Host, example.com, would be rejected by hostCheck with 421.
 func localRequest(method, target string, body io.Reader) *http.Request {
 	req := httptest.NewRequest(method, target, body)
 	req.Host = "localhost:8080"
@@ -223,25 +195,15 @@ func localRequest(method, target string, body io.Reader) *http.Request {
 	return req
 }
 
-// anonymousRequest is localRequest without credentials, for tests about the
-// 401 path itself.
+// anonymousRequest is localRequest without credentials.
 func anonymousRequest(method, target string, body io.Reader) *http.Request {
 	req := localRequest(method, target, body)
 	req.Header.Del("Authorization")
 	return req
 }
 
-// humanRequest builds a request authenticated as a signed-in person rather than
-// with the operator token.
-//
-// The endpoints that decide a write — approve, reject, and the per-source writes
-// toggle — refuse the static bearer token deliberately: the guarantee they carry
-// is that a PERSON read the payload and approved it, and a shared machine
-// credential that lives in scripts, shell history and CI config is not a person.
-// Tests about those handlers therefore have to arrive the way a browser does.
-//
-// The session is created for devUserEmail, the same email the action fixtures
-// seed their owner with, so the caller is also the owner of what it decides.
+// humanRequest builds a request carrying a session cookie for devUserEmail.
+// Write decisions refuse the operator token, so their tests must arrive as a person.
 func humanRequest(t *testing.T, pool *pgxpool.Pool, method, target string, body io.Reader) *http.Request {
 	t.Helper()
 	req := anonymousRequest(method, target, body)
@@ -265,17 +227,14 @@ func putJSONAsHuman(
 	return rec
 }
 
-// withTestAuth fills the auth-related Deps every test router needs: bearer
-// auth on, acting as the dev user.
+// withTestAuth enables bearer auth, acting as the dev user.
 func withTestAuth(deps api.Deps) api.Deps {
 	deps.APIToken = testAPIToken
 	deps.BearerEmail = devUserEmail
 	return deps
 }
 
-// giveLLMKey stores a (fake-ciphertext) LLM key row for email, so POST
-// /api/chat passes the BYOK existence check. The bytes only matter to the
-// worker's decrypt path, which these handler tests never reach.
+// giveLLMKey stores a fake-ciphertext LLM key row so POST /api/chat passes the BYOK check.
 func giveLLMKey(t *testing.T, pool *pgxpool.Pool, email string) {
 	t.Helper()
 	ctx := context.Background()
@@ -292,9 +251,8 @@ func giveLLMKey(t *testing.T, pool *pgxpool.Pool, email string) {
 	}
 }
 
-// createSessionForEmail inserts a user and a live session directly, returning
-// the cookie a browser would hold and the user's id. It goes through
-// auth.NewSessionToken so the hash-only-in-DB invariant is what's exercised.
+// createSessionForEmail inserts a user and a live session via auth.NewSessionToken,
+// returning the browser cookie and the user's id.
 func createSessionForEmail(t *testing.T, pool *pgxpool.Pool, email string) (*http.Cookie, uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
@@ -322,12 +280,11 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// testDatabaseLockID namespaces the advisory lock that serializes database-backed
-// tests across packages. Any stable constant works; this one spells "cortex".
+// testDatabaseLockID namespaces the advisory lock that serializes DB tests across packages.
 const testDatabaseLockID = int64(0x636F72746578)
 
 // testPool connects to TEST_DATABASE_URL and truncates the core tables.
-// Integration tests SKIP (never fail) when the variable is unset.
+// Tests skip when the variable is unset.
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -345,11 +302,8 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	if err := pool.Ping(ctx); err != nil {
 		t.Fatalf("ping TEST_DATABASE_URL: %v", err)
 	}
-	// users cascades to conversations → messages/agent_runs → llm_calls/run_events.
-	// `go test ./...` runs packages in parallel, and every database-backed test
-	// in this repository truncates. A session-level advisory lock serializes
-	// them across packages: without it, another package's TRUNCATE lands in the
-	// middle of this test and the failures look random.
+	// Truncating users cascades to everything. Packages run in parallel, so a session
+	// advisory lock keeps another package's TRUNCATE out of this test.
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire test database connection: %v", err)
@@ -371,9 +325,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// queryInt runs a scalar count/aggregate against the test database. Verification
-// SQL lives in the test rather than in db/queries so the assertions do not go
-// through the same sqlc code the handler is being tested on.
+// queryInt runs a scalar query. Assertions use raw SQL, not the sqlc code under test.
 func queryInt(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
 	t.Helper()
 	var n int
@@ -383,13 +335,8 @@ func queryInt(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
 	return n
 }
 
-// assertNotDevDatabase refuses to run against the development database.
-//
-// testPool truncates users, which cascades to every table the app writes. The
-// natural way to "fix" a missing test database is to repoint
-// TEST_DATABASE_URL at DATABASE_URL, and that would silently wipe real data on
-// the next test run — so make it a hard failure instead of a comment in
-// .env.example.
+// assertNotDevDatabase refuses to run against DATABASE_URL: testPool truncates
+// users, which would wipe real data.
 func assertNotDevDatabase(t *testing.T, dsn string) {
 	t.Helper()
 
@@ -407,14 +354,11 @@ func assertNotDevDatabase(t *testing.T, dsn string) {
 	}
 }
 
-// databaseName extracts the database name from a Postgres DSN. The error never
-// includes the DSN itself, which carries the password.
+// databaseName extracts the database name from a DSN without leaking the password in errors.
 func databaseName(dsn string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		// Deliberately not %w: url.Parse returns *url.Error, whose Error()
-		// formats the raw URL — password included — and the caller t.Fatalf's
-		// this into captured test output.
+		// Not %w: *url.Error formats the raw URL, password included.
 		return "", errors.New("invalid DSN")
 	}
 	name := strings.TrimPrefix(u.Path, "/")

@@ -13,9 +13,7 @@ import (
 	"cortex/internal/api"
 )
 
-// The email-and-password flow end to end: a link is mailed, spending it sets
-// the password and signs in, the password then signs in, and the link and the
-// old sessions are dead afterwards.
+// Email and password flow end to end, including link and session revocation.
 
 type sentMail struct{ to, body string }
 

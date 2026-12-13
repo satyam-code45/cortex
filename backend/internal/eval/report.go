@@ -32,9 +32,7 @@ type CaseResult struct {
 	OutputTokens int                     `json:"output_tokens"`
 	LatencyMS    int64                   `json:"latency_ms"`
 	Metrics      map[string]MetricResult `json:"metrics"`
-	// HarnessError is set when the harness itself could not run the case
-	// (setup failed, read-back failed). Every metric fails; the error names
-	// the harness, not the agent.
+	// HarnessError is set when the harness, not the agent, failed. Every metric fails.
 	HarnessError string `json:"harness_error,omitempty"`
 }
 
@@ -59,10 +57,8 @@ type Summary struct {
 	Overall map[string]PassRate `json:"overall"`
 	// ByCategory is category → metric → pass rate.
 	ByCategory map[string]map[string]PassRate `json:"by_category"`
-	// GradingErrors counts, per metric, cases where the grading itself failed
-	// (a judge call errored). They are excluded from the pass rates: a burst
-	// of 429s on the judge model must not be persisted to eval_runs as a
-	// quality regression and invite fixes to an agent that was not wrong.
+	// GradingErrors counts failed judge calls per metric. Excluded from pass
+	// rates so judge outages don't read as regressions.
 	GradingErrors map[string]int `json:"grading_errors,omitempty"`
 }
 
@@ -83,7 +79,7 @@ func Summarize(results []CaseResult) Summary {
 				continue
 			}
 			if m.Err != "" {
-				// A grading error, not a verdict — see Summary.GradingErrors.
+				// Grading error, not a verdict.
 				if s.GradingErrors == nil {
 					s.GradingErrors = make(map[string]int)
 				}
@@ -181,8 +177,7 @@ func WriteJSONL(dir, gitSHA string, startedAt time.Time, results []CaseResult) (
 	return path, nil
 }
 
-// Persist records the summary in eval_runs so regressions are visible across
-// runs with a single SQL query.
+// Persist records the summary in eval_runs.
 func Persist(ctx context.Context, db *pgxpool.Pool, gitSHA string, startedAt time.Time, s Summary) error {
 	metrics, err := json.Marshal(s)
 	if err != nil {
