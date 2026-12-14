@@ -1,4 +1,4 @@
-# Cortex API — one static binary, no runtime dependencies.
+# Crossread API — one static binary, no runtime dependencies.
 #
 # The build is deliberately two stages. The toolchain, module cache and source
 # are a few hundred megabytes and none of it is needed to run a Go binary, so

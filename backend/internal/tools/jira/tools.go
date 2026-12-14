@@ -85,7 +85,7 @@ func (t *listProjectsTool) Execute(ctx context.Context, _ json.RawMessage) (tool
 	}
 	if len(projects) == 0 {
 		return tools.Result{
-			Content: "This Jira site has no projects visible to Cortex. Any issue search will " +
+			Content: "This Jira site has no projects visible to Crossread. Any issue search will " +
 				"return nothing, and that says nothing about whether the work exists.",
 			Evidence: []tools.EvidenceItem{},
 		}, nil

@@ -1,19 +1,19 @@
-# <img src="frontend/public/logo.svg" width="36" height="36" align="top" alt=""> Cortex
+# <img src="frontend/public/logo.svg" width="36" height="36" align="top" alt=""> Crossread
 
 **An AI analyst that answers questions across Jira, Notion and Gmail, and cites every claim.**
 
-Ask *"Why was the payment integration delayed and how did it affect the launch date?"* and Cortex investigates on its own. It reads the blocked tickets in Jira, finds the vendor named only in a Notion plan, digs the root cause out of a Gmail thread, and returns the full chain with a citation for every claim. You can watch each step live as it happens.
+Ask *"Why was the payment integration delayed and how did it affect the launch date?"* and Crossread investigates on its own. It reads the blocked tickets in Jira, finds the vendor named only in a Notion plan, digs the root cause out of a Gmail thread, and returns the full chain with a citation for every claim. You can watch each step live as it happens.
 
-**Live:** https://cortex-seven-flax.vercel.app (sign in with Google, bring your own OpenAI key)
+**Live:** https://cortex-seven-flax.vercel.app (sign in with Google or email, bring your own OpenAI key)
 
-![Cortex answering a question with its tool calls and citations](docs/screenshot.jpg)
+![Crossread answering a question with its tool calls and citations](docs/screenshot.jpg)
 
 ## Highlights
 
 - **Hand-written agent loop in Go.** Plan, call a tool, observe, repeat, with no agent framework. It handles repeated tool calls, token budgets, context compaction, and failing honestly when every source is down.
 - **Fully traceable runs.** Every LLM call, tool call and retrieved document is stored as an event stream and streamed to the browser over SSE. The trace panel shows the agent move from Jira to Notion to Gmail, and any finished run can be replayed step by step.
 - **Answers it can't support are refused, not invented.** Measured by a 20-case evaluation suite: correctness 55% → **85%**, faithfulness 70% → **95%**, and zero made-up answers on the negative cases.
-- **Human-approved write actions.** Cortex can send email, update Jira and edit Notion, but only after a person approves the exact payload. The paused run holds no worker, resumes from its event log, and each write runs exactly once.
+- **Human-approved write actions.** Crossread can send email, update Jira and edit Notion, but only after a person approves the exact payload. The paused run holds no worker, resumes from its event log, and each write runs exactly once.
 - **One binary, one database.** The API server, job queue and agent run in a single Go process. One Postgres holds the relational data, the vectors (pgvector) and the job queue (River).
 
 ## Architecture
@@ -49,7 +49,7 @@ flowchart LR
     TOOLS --- VEC
 ```
 
-A chat message enqueues an agent run. A River worker runs the loop: the model picks the next tool, Cortex runs it and feeds the result back, and this repeats until the answer is supported or the agent honestly can't answer. Every tool result carries evidence metadata, so citations point at real Jira issues, Notion pages and Gmail messages.
+A chat message enqueues an agent run. A River worker runs the loop: the model picks the next tool, Crossread runs it and feeds the result back, and this repeats until the answer is supported or the agent honestly can't answer. Every tool result carries evidence metadata, so citations point at real Jira issues, Notion pages and Gmail messages.
 
 ## Evaluation
 
@@ -71,7 +71,7 @@ These are single-run numbers from a suite that was also used for tuning, with ab
 - **Backend:** Go, Chi, pgx + sqlc, goose migrations, River job queue, openai-go
 - **Data:** PostgreSQL 16 with pgvector
 - **Frontend:** Next.js, TypeScript, Tailwind
-- **Integrations:** Jira Cloud, Notion and Gmail APIs, Google OAuth sign-in
+- **Integrations:** Jira Cloud, Notion and Gmail APIs (one-click OAuth connect for Jira and Notion), Google or email/password sign-in, reset emails over SMTP or Brevo
 - **Testing:** table-driven Go tests, frontend tests, GitHub Actions CI, LLM-judged eval suite
 
 ## Running locally
@@ -80,7 +80,7 @@ These are single-run numbers from a suite that was also used for tuning, with ab
 
 The quickstart takes about 15 minutes **once you have these in hand** (allow an evening if you're creating them from scratch). **[`setup.md`](docs/setup.md) is the click-by-click guide to obtaining every credential below**, including what goes wrong and why:
 
-- **Docker + Docker Compose**, **Go 1.23+**, **Node 20+**, `make`
+- **Docker + Docker Compose**, **Go 1.26+**, **Node 20+**, `make`
 - **OpenAI API key** — the server uses it for embeddings/indexing; each signed-in user additionally adds their own key in the UI for chat (bring-your-own-key)
 - **Jira** — an Atlassian Cloud site (free plan works) with the Jira product installed, plus an API token from id.atlassian.com
 - **Notion** — a free workspace with an internal integration (notion.so/my-integrations); share a parent page with the integration
@@ -94,7 +94,7 @@ Write actions need two extra scopes (`gmail.send`, `gmail.compose` for drafts) a
 ### Quickstart
 
 ```bash
-git clone https://github.com/satyam-code45/cortex.git && cd cortex
+git clone https://github.com/satyam-code45/crossread.git && cd crossread
 cp .env.example .env       # fill in the keys — every variable is documented in the file
 docker compose up -d       # Postgres 16 + pgvector on :5432
 make migrate               # application schema + job-queue schema
@@ -105,13 +105,13 @@ make web                   # (second terminal) frontend on :3000
 make index                 # (once the server is up) crawl + embed the corpus into the knowledge base
 ```
 
-Notes on `.env`: the Jira, Notion and Gmail credentials are **optional** — they configure the *demo workspace*, a read-only showcase users can opt into. Leave them out and Cortex runs bring-your-own-sources: every user connects their own Jira, Notion and Gmail in the app, and a new account connects one before it can ask anything. The quickstart above configures a demo because it is the fastest way to see the agent work.
+Notes on `.env`: the Jira, Notion and Gmail credentials are **optional** — they configure the *demo workspace*, a read-only showcase users can opt into. Leave them out and Crossread runs bring-your-own-sources: every user connects their own Jira, Notion and Gmail in the app, and a new account connects one before it can ask anything. The quickstart above configures a demo because it is the fastest way to see the agent work.
 
 With a demo configured, `JIRA_PROJECTS` and `GMAIL_QUERY_SCOPE` become required and pin it to your demo projects and the fixture label, so a signed-in user can never reach data outside the demo set. `AUTH_API_TOKEN` must be set too: `make index` authenticates with it, so an empty value fails the last step. Put your own Google address in `AUTH_ALLOWED_EMAILS` and add it as a consent-screen test user — leaving it empty admits **any** Google account, gated only by your consent screen's test-user list, and a demo workspace is somebody's real Jira and real mailbox.
 
 Then in the browser at **http://localhost:3000**:
 
-1. You land on **/login** → *Continue with Google*
+1. You land on **/login** → *Continue with Google*, or sign up with email (reset links need `SMTP_*` or `BREVO_API_KEY` set)
 2. Chat is locked until you add your own OpenAI key under **Settings** (*Validate & save* — stored encrypted, only the last 4 digits ever come back)
 3. Go to **Connections** and tick **Use demo workspace** — a new account starts with nothing connected and searches nothing until you either connect a source or opt into the demo. With the demo on you investigate the seeded corpus across all three sources plus the knowledge base. (Connecting your own Jira/Notion/Gmail switches your runs to *only* your sources — never a mix.)
 4. Back on **Chat**, ask away.

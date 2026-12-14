@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { CortexMark } from "@/components/nav/Header";
+import { CrossreadMark } from "@/components/nav/Header";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import Words from "@/components/Words";
 
@@ -10,7 +10,7 @@ import { SetPasswordForm } from "./set-password";
 // Where the mailed link lands, for a new account and a forgotten password
 // alike: choose a password, and you are signed in.
 
-export const metadata: Metadata = { title: "Set your password · Cortex" };
+export const metadata: Metadata = { title: "Set your password · Crossread" };
 
 export default function ResetPage() {
   return (
@@ -18,8 +18,8 @@ export default function ResetPage() {
       <div className="hero-paper absolute inset-0 -z-10" aria-hidden="true" />
       <header className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
         <a href="/login" className="flex items-center gap-2.5 text-[15px] font-medium">
-          <CortexMark />
-          Cortex
+          <CrossreadMark />
+          Crossread
         </a>
         <ThemeToggle />
       </header>

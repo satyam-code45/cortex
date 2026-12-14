@@ -98,7 +98,7 @@ func run(logger *slog.Logger, credentialsPath, tokenPath string, noBrowser bool)
 
 	authURL := creds.AuthCodeURL(redirectURI, state, pkce, scopes)
 	fmt.Println()
-	fmt.Println("Open this URL to authorize Cortex to read your Gmail:")
+	fmt.Println("Open this URL to authorize Crossread to read your Gmail:")
 	fmt.Println()
 	fmt.Println("  " + authURL)
 	fmt.Println()
@@ -166,7 +166,7 @@ func waitForCode(ctx context.Context, listener net.Listener, wantState string) (
 			return
 		}
 
-		writePage(w, http.StatusOK, "Cortex is authorized",
+		writePage(w, http.StatusOK, "Crossread is authorized",
 			"You can close this tab and return to the terminal.")
 		send(results, codeResult{code: code})
 	})

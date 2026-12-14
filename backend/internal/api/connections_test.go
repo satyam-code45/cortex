@@ -78,7 +78,7 @@ func newFakeNotion(t *testing.T, validToken string) *fakeNotion {
 			_, _ = w.Write([]byte(`{"object":"error","status":401,"code":"unauthorized","message":"` + fakeNotionRejection + `"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"object":"user","name":"Cortex Bot","type":"bot","bot":{"workspace_name":"Acme Workspace"}}`))
+		_, _ = w.Write([]byte(`{"object":"user","name":"Crossread Bot","type":"bot","bot":{"workspace_name":"Acme Workspace"}}`))
 	}))
 	t.Cleanup(f.server.Close)
 	return f
@@ -316,7 +316,7 @@ func TestPutNotionConnectionValidatesStoresEncryptedAndCapturesIdentity(t *testi
 	if saved.Status != "connected" {
 		t.Errorf("status = %q, want connected", saved.Status)
 	}
-	if saved.Identity["bot_name"] != "Cortex Bot" || saved.Identity["workspace_name"] != "Acme Workspace" {
+	if saved.Identity["bot_name"] != "Crossread Bot" || saved.Identity["workspace_name"] != "Acme Workspace" {
 		t.Errorf("identity = %v, want the bot/workspace names Notion returned", saved.Identity)
 	}
 

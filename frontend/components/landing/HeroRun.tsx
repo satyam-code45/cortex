@@ -58,7 +58,7 @@ export default function HeroRun() {
           </span>
         )}
         <figcaption className="sr-only">
-          A Cortex run on the demo workspace: seven tool calls, then an answer whose three sentences each cite a source.
+          A Crossread run on the demo workspace: seven tool calls, then an answer whose three sentences each cite a source.
         </figcaption>
 
         <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">

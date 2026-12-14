@@ -15,7 +15,7 @@ import { ApiRequestError, passwordLogin, requestPasswordLink } from "@/lib/api";
 // Explains a refused sign-in from ?error=. Unknown codes are shown as-is.
 const errorMessages: Record<string, string> = {
   not_allowed:
-    "This Cortex instance restricts sign-in to an allowlist, and this address is not on it.",
+    "This Crossread instance restricts sign-in to an allowlist, and this address is not on it.",
   access_denied: "Sign-in was cancelled on Google’s consent screen.",
 };
 
@@ -32,8 +32,8 @@ export function LoginError() {
 // Email sign-in: a password, or a mailed link that sets one (sign-up or reset).
 type Mode = "signin" | "create" | "forgot";
 
-// SessionLink goes to sign-in when signed out, or says "Open Cortex" when signed in.
-export function SessionLink({ className, children, openLabel = "Open Cortex" }: { className?: string; children: React.ReactNode; openLabel?: React.ReactNode }) {
+// SessionLink goes to sign-in when signed out, or says "Open Crossread" when signed in.
+export function SessionLink({ className, children, openLabel = "Open Crossread" }: { className?: string; children: React.ReactNode; openLabel?: React.ReactNode }) {
   const { me } = useAuthContext();
   return me ? (
     <Link href="/" className={className}>{openLabel}</Link>
@@ -80,7 +80,7 @@ export function SignInPanel({ googleUrl }: { googleUrl: string }) {
       await requestPasswordLink(email);
       setSentTo(email.trim());
     } catch (err) {
-      const msg = err instanceof ApiRequestError ? err.message : "could not reach Cortex";
+      const msg = err instanceof ApiRequestError ? err.message : "could not reach Crossread";
       setError(errorMessages[msg] ?? msg);
     }
     setBusy(false);

@@ -52,7 +52,7 @@ func connectNotion(t *testing.T, pool *pgxpool.Pool, email string) {
 	}
 	if err := svc.Save(context.Background(), userID, connections.SourceNotion,
 		connections.NotionCredentials{Token: "ntn-users-own-token"},
-		map[string]string{"bot_name": "Cortex Bot"}); err != nil {
+		map[string]string{"bot_name": "Crossread Bot"}); err != nil {
 		t.Fatalf("save notion connection: %v", err)
 	}
 }

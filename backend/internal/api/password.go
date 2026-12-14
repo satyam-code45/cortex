@@ -177,9 +177,9 @@ func (s *Server) handlePasswordLink(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	body := "Open this link to set your Cortex password and sign in:\r\n\r\n" + link +
+	body := "Open this link to set your Crossread password and sign in:\r\n\r\n" + link +
 		"\r\n\r\nIt works once, for an hour. If you did not ask for it, ignore this email; nothing changes.\r\n"
-	if err := s.deps.SendMail(email, "Set your Cortex password", body); err != nil {
+	if err := s.deps.SendMail(email, "Set your Crossread password", body); err != nil {
 		logger.Error("auth: send password link", "error", err)
 		// Drop the unsent link so it doesn't start the cooldown: a retry must really send.
 		if _, err := q.ConsumePasswordLink(r.Context(), hash); err != nil {

@@ -164,7 +164,7 @@ func (b *RegistryBuilder) CheckWriteReadiness(ctx context.Context, userID uuid.U
 			return fmt.Errorf("check jira write permissions: %w", err)
 		}
 		if len(missing) > 0 {
-			return fmt.Errorf("%w: this Jira account is missing the permissions Cortex would need "+
+			return fmt.Errorf("%w: this Jira account is missing the permissions Crossread would need "+
 				"(%s). Ask a site admin to grant them, then try again",
 				ErrWritesUnavailable, strings.Join(missing, ", "))
 		}

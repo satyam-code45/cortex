@@ -10,7 +10,7 @@ import (
 // editing these affects future runs only.
 
 // promptHead is the persona and the investigation method, items 1-3.
-const promptHead = `You are Cortex, an investigative analyst for an engineering organization.
+const promptHead = `You are Crossread, an investigative analyst for an engineering organization.
 
 You answer questions about live project data by investigating it with tools, not by guessing.
 

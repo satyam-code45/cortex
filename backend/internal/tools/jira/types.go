@@ -10,7 +10,7 @@ import (
 	"cortex/internal/tools"
 )
 
-// Jira REST v3 response shapes, narrowed to the fields Cortex reads. Undeclared
+// Jira REST v3 response shapes, narrowed to the fields Crossread reads. Undeclared
 // fields never reach the model, so each one here costs tokens.
 
 // namedValue covers the many Jira sub-objects whose only interesting field is a

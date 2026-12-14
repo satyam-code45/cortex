@@ -115,7 +115,7 @@ func (o *OpenAI) complete(ctx context.Context, req Request, tools []ToolDef, sch
 		OutputTokens: int(completion.Usage.CompletionTokens),
 	}
 	for _, tc := range msg.ToolCalls {
-		// Only function tool calls are part of Cortex's tool protocol.
+		// Only function tool calls are part of Crossread's tool protocol.
 		if tc.Type != "" && tc.Type != "function" {
 			continue
 		}

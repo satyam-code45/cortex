@@ -11,7 +11,7 @@ import (
 	"cortex/internal/tools"
 )
 
-// Gmail REST response shapes, narrowed to the fields Cortex reads.
+// Gmail REST response shapes, narrowed to the fields Crossread reads.
 
 type messageHeader struct {
 	Name  string `json:"name"`

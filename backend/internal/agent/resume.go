@@ -238,7 +238,7 @@ const untrustedInlineLimit = 160
 var tagLike = regexp.MustCompile(`(?i)<\s*/?\s*[a-z_]`)
 
 // untrustedInline renders third-party text (a reply subject, a Jira summary) for
-// use inside a Cortex-owned user-role turn, where it is attacker-reachable.
+// use inside a Crossread-owned user-role turn, where it is attacker-reachable.
 // Whitespace is flattened so it cannot impersonate transcript lines, and the
 // bracket of anything tag-shaped is replaced so it cannot forge a trust fence.
 func untrustedInline(text string) string {

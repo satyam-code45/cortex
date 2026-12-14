@@ -53,9 +53,9 @@ export function Header({
 
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-6 border-b border-border bg-background/80 px-4 backdrop-blur sm:px-6 md:h-14 md:flex-nowrap">
-      <Link href="/login" className="flex h-14 items-center gap-2.5" aria-label="Cortex home page" title="Cortex home page">
-        <CortexMark />
-        <span className="text-[15px] font-medium">Cortex</span>
+      <Link href="/login" className="flex h-14 items-center gap-2.5" aria-label="Crossread home page" title="Crossread home page">
+        <CrossreadMark />
+        <span className="text-[15px] font-medium">Crossread</span>
       </Link>
       <nav className="order-last -mx-4 flex w-[calc(100%+2rem)] items-center gap-1 overflow-x-auto border-t border-border px-3 py-2 [scrollbar-width:none] md:order-none md:mx-0 md:w-auto md:overflow-visible md:border-0 md:p-0" aria-label="Main">
         {items.map((item) => (
@@ -99,7 +99,7 @@ export function Header({
 }
 
 // Sources feeding one answer: the product in a 16px mark. Same shape as app/icon.svg.
-export function CortexMark({ className = "" }: { className?: string }) {
+export function CrossreadMark({ className = "" }: { className?: string }) {
   return (
     <span className={cn("flex size-7 items-center justify-center rounded-lg bg-foreground text-background", className)}>
       <svg viewBox="0 0 64 64" className="size-4" fill="none" strokeWidth="6.5" strokeLinecap="round" aria-hidden="true">

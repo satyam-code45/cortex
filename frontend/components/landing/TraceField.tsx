@@ -1,4 +1,4 @@
-// Decorative loop of one Cortex run. All parts share one 7s cycle (globals.css,
+// Decorative loop of one Crossread run. All parts share one 7s cycle (globals.css,
 // "Trace field"). Horizontal from sm up, vertical on phones.
 import { BRAND, BrandPaths, type Brand } from "@/components/BrandIcons";
 

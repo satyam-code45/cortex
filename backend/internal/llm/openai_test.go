@@ -179,7 +179,7 @@ func TestOpenAIGenerate(t *testing.T) {
 		{
 			name: "text completion maps text and token counts",
 			req: llm.Request{
-				System:   "You are Cortex.",
+				System:   "You are Crossread.",
 				Messages: []llm.Message{{Role: llm.RoleUser, Content: "say hello"}},
 			},
 			status:    http.StatusOK,
@@ -187,7 +187,7 @@ func TestOpenAIGenerate(t *testing.T) {
 			wantResp:  llm.Response{Text: "Hello there.", InputTokens: 11, OutputTokens: 3},
 			wantModel: fakeDefaultModel,
 			wantMsgs: []wantMessage{
-				{role: "system", content: "You are Cortex."},
+				{role: "system", content: "You are Crossread."},
 				{role: "user", content: "say hello"},
 			},
 		},

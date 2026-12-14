@@ -62,7 +62,7 @@ export function MessageInput({
             }
           }}
           placeholder={busy ? "Investigating" : "Ask about your projects"}
-          aria-label="Ask Cortex"
+          aria-label="Ask Crossread"
           disabled={disabled}
           rows={1}
           autoFocus

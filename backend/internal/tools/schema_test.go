@@ -9,7 +9,7 @@ import (
 	"cortex/internal/tools"
 )
 
-// searchSchema mirrors a typical Cortex tool schema.
+// searchSchema mirrors a typical Crossread tool schema.
 const searchSchema = `{
   "type": "object",
   "properties": {

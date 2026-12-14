@@ -1,4 +1,4 @@
-# Cortex frontend
+# Crossread frontend
 
 Next.js + TypeScript + Tailwind chat UI with the live agent trace panel.
 

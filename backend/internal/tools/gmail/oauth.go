@@ -26,11 +26,11 @@ const (
 	ScopeReadonly = "https://www.googleapis.com/auth/gmail.readonly"
 	// ScopeInsert lets the seeder place fixture messages. Unused on the agent path.
 	ScopeInsert = "https://www.googleapis.com/auth/gmail.insert"
-	// ScopeSend lets Cortex send mail. Requested only when the user enables
+	// ScopeSend lets Crossread send mail. Requested only when the user enables
 	// writes, so a read-only connection holds no token that can send.
 	// Google treats it as restricted: a published app needs review.
 	ScopeSend = "https://www.googleapis.com/auth/gmail.send"
-	// ScopeCompose lets Cortex save drafts. Requested alongside ScopeSend.
+	// ScopeCompose lets Crossread save drafts. Requested alongside ScopeSend.
 	ScopeCompose = "https://www.googleapis.com/auth/gmail.compose"
 	// ScopeLabels lets the seeder create the fixture label (EnsureLabel 403s without it).
 	ScopeLabels = "https://www.googleapis.com/auth/gmail.labels"
@@ -373,7 +373,7 @@ func ExchangeCode(
 	})
 	if errors.Is(err, auth.ErrNoRefreshToken) {
 		return nil, errors.New("gmail: Google returned no refresh token; " +
-			"revoke Cortex's access at https://myaccount.google.com/permissions and authorize again")
+			"revoke Crossread's access at https://myaccount.google.com/permissions and authorize again")
 	}
 	if err != nil {
 		return nil, err

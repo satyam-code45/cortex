@@ -43,7 +43,7 @@ const callbackErrors: Record<string, string | ((label: string) => string)> = {
   jira_no_site:
     "That Atlassian account has no Jira site, or a non-Jira site was picked. Try again and pick your Jira site.",
   no_refresh_token:
-    "Google returned no refresh token. Remove Cortex's access at myaccount.google.com/permissions, then connect again.",
+    "Google returned no refresh token. Remove Crossread's access at myaccount.google.com/permissions, then connect again.",
   gmail_validation_failed:
     "Connected to Google, but the mailbox could not be read. Try again.",
   // Gmail's consent screen is Google's, so the account is named, not the app.
@@ -63,7 +63,7 @@ function CallbackBanner({ isConnected }: { isConnected: (s: SourceName) => boole
   if (params.get("writes_enabled") === "gmail" && isConnected("gmail")) {
     return (
       <p className="mb-6 rounded-xl border border-border bg-card px-4 py-3 text-sm">
-        Cortex can now propose emails from this mailbox. Every one waits for your
+        Crossread can now propose emails from this mailbox. Every one waits for your
         approval before it is sent.
       </p>
     );
@@ -102,13 +102,13 @@ function identityLine(identity?: Record<string, string>): string {
     .join(" · ");
 }
 
-// writeConsequence says concretely, per source, what enabling writes lets Cortex do.
+// writeConsequence says concretely, per source, what enabling writes lets Crossread do.
 const writeConsequence: Record<SourceName, string> = {
-  jira: "Cortex will be able to create issues, change fields, comment, and move issues through the workflow — all as this Jira account, so your name appears as the author.",
+  jira: "Crossread will be able to create issues, change fields, comment, and move issues through the workflow — all as this Jira account, so your name appears as the author.",
   notion:
-    "Cortex will be able to add content to pages shared with the integration, and create new pages under them. It never edits or removes existing content.",
+    "Crossread will be able to add content to pages shared with the integration, and create new pages under them. It never edits or removes existing content.",
   gmail:
-    "Cortex will be able to send email from this mailbox. Recipients see it as coming from you.",
+    "Crossread will be able to send email from this mailbox. Recipients see it as coming from you.",
 };
 
 // TokenFallback folds the paste-a-token form when one-click connect exists.
@@ -179,7 +179,7 @@ function ConnectedRow({
             <div className="min-w-0">
               <p className="text-sm font-medium">
                 {status.writes_enabled
-                  ? "Cortex can propose changes"
+                  ? "Crossread can propose changes"
                   : "Read-only"}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
@@ -455,7 +455,7 @@ export default function ConnectionsPage() {
     <Page
       width="max-w-4xl"
       title="Connections"
-      description="Where Cortex reads from. Every credential is checked live before it is stored, and stored encrypted."
+      description="Where Crossread reads from. Every credential is checked live before it is stored, and stored encrypted."
     >
       <div className="flex flex-col gap-4">
         <Suspense>
@@ -594,7 +594,7 @@ export default function ConnectionsPage() {
                   <h2 id="h-notion" className="text-[15px] font-medium tracking-normal">Notion</h2>
                   <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                     {notionOneClick
-                      ? "One click: Notion asks which pages Cortex may read, and those are the only ones it sees."
+                      ? "One click: Notion asks which pages Crossread may read, and those are the only ones it sees."
                       : "Paste an internal integration token. Remember to share the pages you want searchable with the integration — it can only see what is shared with it."}
                   </p>
                   </div>
@@ -632,7 +632,7 @@ export default function ConnectionsPage() {
                   <div className="min-w-0 flex-1">
                   <h2 id="h-gmail" className="text-[15px] font-medium tracking-normal">Gmail</h2>
                   <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                    One click: Google asks for read-only mail access and Cortex
+                    One click: Google asks for read-only mail access and Crossread
                     stores a refresh token encrypted. No password or API key to
                     paste.
                   </p>

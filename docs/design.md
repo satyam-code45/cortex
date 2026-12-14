@@ -1,6 +1,6 @@
 # Design notes
 
-The decisions behind Cortex, what it deliberately leaves out, and how write actions stay safe.
+The decisions behind Crossread, what it deliberately leaves out, and how write actions stay safe.
 
 ## What was left out, and why
 
@@ -13,7 +13,7 @@ The decisions behind Cortex, what it deliberately leaves out, and how write acti
 
 ## Write actions
 
-Cortex ships eight write tools — `gmail_send_email`, `gmail_create_draft`, `jira_create_issue`, `jira_update_issue`,
+Crossread ships eight write tools — `gmail_send_email`, `gmail_create_draft`, `jira_create_issue`, `jira_update_issue`,
 `jira_add_comment`, `jira_transition_issue`, `notion_append_to_page`, `notion_create_page` — and
 none of them writes anything. Each one validates its request against the live system, records the
 exact payload it *would* send, and stops the run. A person then reads the request in full and

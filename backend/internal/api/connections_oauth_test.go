@@ -75,7 +75,7 @@ func newFakeOAuthProviders(t *testing.T) *fakeOAuthProviders {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_, _ = w.Write([]byte(`{"object":"user","name":"Cortex","type":"bot","bot":{"workspace_name":"` + oauthNotionWorkspace + `"}}`))
+		_, _ = w.Write([]byte(`{"object":"user","name":"Crossread","type":"bot","bot":{"workspace_name":"` + oauthNotionWorkspace + `"}}`))
 	})
 	mux.HandleFunc("POST /atlassian/token", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string

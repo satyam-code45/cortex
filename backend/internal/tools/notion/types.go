@@ -11,7 +11,7 @@ import (
 	"cortex/internal/tools"
 )
 
-// Notion REST response shapes, narrowed to the fields Cortex reads. An
+// Notion REST response shapes, narrowed to the fields Crossread reads. An
 // undeclared field never reaches the model.
 
 // richText is one span of Notion rich text. PlainText already renders

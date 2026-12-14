@@ -1,4 +1,4 @@
-# Deploying Cortex
+# Deploying Crossread
 
 Three pieces: **Neon** for Postgres, **Render** for the Go API, **Vercel** for the
 frontend. Roughly 30 minutes the first time, most of it spent in consoles rather
@@ -13,7 +13,7 @@ order means going back.
 
 ## 1. Neon — Postgres with pgvector
 
-Render's free Postgres has no pgvector, and Cortex keeps its vectors, its
+Render's free Postgres has no pgvector, and Crossread keeps its vectors, its
 relational data and its job queue in one database on purpose. So the database is
 Neon.
 
@@ -173,7 +173,7 @@ propagate, so a retry that fails immediately is not evidence you got it wrong.
 Also check the **consent screen**: while the app is in Testing, every address
 that signs in must be listed under Test users. And the `gmail.send` scope is
 restricted — it must be on the client, or the write-enable consent completes and
-grants nothing, and Cortex correctly refuses to turn writes on.
+grants nothing, and Crossread correctly refuses to turn writes on.
 
 ---
 

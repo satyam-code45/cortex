@@ -24,12 +24,12 @@ const (
 	AtlassianAPIURL   = "https://api.atlassian.com"
 )
 
-// AtlassianScopes is everything Cortex asks for in one consent. Atlassian
+// AtlassianScopes is everything Crossread asks for in one consent. Atlassian
 // grants are per app, not incremental, so write:jira-work is requested up
 // front; writes still start off. offline_access yields the refresh token.
 var AtlassianScopes = []string{"read:jira-work", "read:jira-user", "write:jira-work", "offline_access"}
 
-// AtlassianOAuth is the Atlassian OAuth app Cortex is registered as.
+// AtlassianOAuth is the Atlassian OAuth app Crossread is registered as.
 type AtlassianOAuth struct {
 	ClientID     string
 	ClientSecret string

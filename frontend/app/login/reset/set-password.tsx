@@ -33,7 +33,7 @@ export function SetPasswordForm() {
       window.location.assign("/");
       return;
     } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : "could not reach Cortex");
+      setError(err instanceof ApiRequestError ? err.message : "could not reach Crossread");
     }
     setBusy(false);
   };

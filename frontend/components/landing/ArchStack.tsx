@@ -1,6 +1,6 @@
 import { ArrowRight, Cpu, Database, PanelsTopLeft } from "lucide-react";
 
-// Cortex's whole architecture: three pieces, left to right in the order a
+// Crossread's whole architecture: three pieces, left to right in the order a
 // question travels through them.
 const LAYERS = [
   { name: "Next.js", icon: PanelsTopLeft, detail: "The chat, the live trace and the approval queue.", parts: ["chat", "trace", "approvals"] },

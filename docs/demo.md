@@ -1,4 +1,4 @@
-# Cortex demo script
+# Crossread demo script
 
 Three questions of increasing difficulty against the seeded corpus (fictional company **Vantage Labs**, mid-way through the "Atlas" payments launch). Setup: signed in, personal OpenAI key added, **zero personal connections** (demo mode — all three seeded sources + knowledge base). Total run time: 2–3 minutes.
 

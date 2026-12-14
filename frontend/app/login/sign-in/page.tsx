@@ -1,19 +1,19 @@
 // The sign-in page: every way in on one card, beside a short reminder of what
-// Cortex does. Under /login so the app header and the auth redirect leave it alone.
+// Crossread does. Under /login so the app header and the auth redirect leave it alone.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Check } from "lucide-react";
 
 import HeroField from "@/components/landing/HeroField";
-import { CortexMark } from "@/components/nav/Header";
+import { CrossreadMark } from "@/components/nav/Header";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import Words from "@/components/Words";
 import { googleLoginUrl } from "@/lib/api";
 
 import { LoginError, SignInPanel } from "../landing-client";
 
-export const metadata: Metadata = { title: "Sign in to Cortex" };
+export const metadata: Metadata = { title: "Sign in to Crossread" };
 
 const POINTS = [
   "Answers from Jira, Notion and Gmail, every claim cited",
@@ -27,9 +27,9 @@ export default function SignInPage() {
     <div className="grid min-h-dvh grid-cols-[minmax(0,1fr)] bg-background lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
       <aside className="relative isolate hidden flex-col justify-between border-r border-border bg-card p-10 lg:flex">
         <HeroField focus="60% 100%" />
-        <Link href="/login" className="flex items-center gap-2.5" aria-label="Cortex home">
-          <CortexMark />
-          <span className="text-[15px] font-medium">Cortex</span>
+        <Link href="/login" className="flex items-center gap-2.5" aria-label="Crossread home">
+          <CrossreadMark />
+          <span className="text-[15px] font-medium">Crossread</span>
         </Link>
         <div>
           <p className="text-3xl leading-tight tracking-[-0.02em]">
@@ -51,9 +51,9 @@ export default function SignInPage() {
 
       <main className="flex flex-col px-4 py-6 sm:px-8">
         <div className="flex items-center justify-between">
-          <Link href="/login" className="flex items-center gap-2.5 lg:invisible" aria-label="Cortex home">
-            <CortexMark />
-            <span className="text-[15px] font-medium">Cortex</span>
+          <Link href="/login" className="flex items-center gap-2.5 lg:invisible" aria-label="Crossread home">
+            <CrossreadMark />
+            <span className="text-[15px] font-medium">Crossread</span>
           </Link>
           <div className="flex items-center gap-2">
             <Link href="/login" className="text-sm text-muted-foreground transition-colors hover:text-foreground">
@@ -66,7 +66,7 @@ export default function SignInPage() {
         <div className="flex flex-1 items-center justify-center py-10">
           <div className="w-full max-w-sm">
             <h1 className="text-[28px] leading-tight">
-              <Words onLoad text="Welcome to Cortex" />
+              <Words onLoad text="Welcome to Crossread" />
             </h1>
             <p className="sb-rise mt-2 text-[15px] text-muted-foreground" style={{ animationDelay: "250ms" }}>
               Sign in, or create an account in a minute.

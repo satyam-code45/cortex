@@ -1,4 +1,4 @@
-// Command server runs the Cortex HTTP API.
+// Command server runs the Crossread HTTP API.
 package main
 
 import (
@@ -314,7 +314,7 @@ func mailSender(cfg *config.Config) func(to, subject, body string) error {
 		client := &http.Client{Timeout: 15 * time.Second}
 		return func(to, subject, body string) error {
 			payload, _ := json.Marshal(map[string]any{
-				"sender":      map[string]string{"name": "Cortex", "email": from},
+				"sender":      map[string]string{"name": "Crossread", "email": from},
 				"to":          []map[string]string{{"email": to}},
 				"subject":     subject,
 				"textContent": body,
@@ -345,7 +345,7 @@ func mailSender(cfg *config.Config) func(to, subject, body string) error {
 	auth := smtp.PlainAuth("", cfg.SMTPUsername, cfg.SMTPPassword, host)
 	return func(to, subject, body string) error {
 		// to is a validated address and subject a constant: no header injection.
-		msg := "From: Cortex <" + from + ">\r\nTo: " + to + "\r\nSubject: " + subject +
+		msg := "From: Crossread <" + from + ">\r\nTo: " + to + "\r\nSubject: " + subject +
 			"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
 		// net/smtp has no timeout; a blocked port would hang the request for minutes.
 		// ponytail: the goroutine lingers until the OS gives up; a dialer with a deadline if that matters.

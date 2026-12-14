@@ -11,7 +11,7 @@ import HeroField from "@/components/landing/HeroField";
 import HeroRun from "@/components/landing/HeroRun";
 import TraceField from "@/components/landing/TraceField";
 import WatchRun from "@/components/landing/WatchRun";
-import { CortexMark } from "@/components/nav/Header";
+import { CrossreadMark } from "@/components/nav/Header";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { buttonVariants } from "@/components/ui/button";
 import Words from "@/components/Words";
@@ -21,17 +21,17 @@ import { GoogleMark, LoginError, SessionLink, SignedOutOnly } from "./landing-cl
 import "./landing.css";
 
 export const metadata: Metadata = {
-  title: "Cortex: answers from Jira, Notion and Gmail, with citations",
+  title: "Crossread: answers from Jira, Notion and Gmail, with citations",
   description:
     "An agent that reads your tickets, docs and mail, cites every claim, and asks before it writes.",
 };
 
-const REPO = "https://github.com/satyam-code45/cortex";
+const REPO = "https://github.com/satyam-code45/crossread";
 const SETUP = `${REPO}/blob/main/docs/setup.md`;
 
 // The README quickstart.
 const QUICKSTART = [
-  `git clone ${REPO}.git && cd cortex`,
+  `git clone ${REPO}.git && cd crossread`,
   "cp .env.example .env",
   "docker compose up -d",
   "make migrate",
@@ -90,9 +90,9 @@ export default function LoginPage() {
 
       <header className="px-4 sm:px-6 lg:px-8 sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur">
         <nav className="mx-auto flex h-14 max-w-7xl items-center gap-6" aria-label="Main">
-          <a href="#main" className="flex items-center gap-2.5" aria-label="Cortex, back to top">
-            <CortexMark />
-            <span className="text-[15px] font-medium">Cortex</span>
+          <a href="#main" className="flex items-center gap-2.5" aria-label="Crossread, back to top">
+            <CrossreadMark />
+            <span className="text-[15px] font-medium">Crossread</span>
           </a>
           <ul className="hidden items-center gap-1 text-sm text-muted-foreground md:flex">
             {[["#start", "Get started"], ["#trace", "How it works"], ["#approvals", "Approvals"], ["#questions", "Questions"]].map(([href, label]) => (
@@ -120,7 +120,7 @@ export default function LoginPage() {
                 An agent that reads your tickets, docs and mail, cites every claim, and asks before it writes.
               </p>
               <div className="sb-rise mt-8 flex flex-wrap gap-3" style={{ animationDelay: "600ms" }}>
-                <SessionLink className={buttonVariants({ size: "lg" })} openLabel={<>Open Cortex<ArrowRight className="size-4" /></>}>
+                <SessionLink className={buttonVariants({ size: "lg" })} openLabel={<>Open Crossread<ArrowRight className="size-4" /></>}>
                   Get started
                   <ArrowRight className="size-4" />
                 </SessionLink>
@@ -264,7 +264,7 @@ export default function LoginPage() {
               <h2 id="run-h" className={h2}><Words text="Ask it about your own project" /></h2>
               <p className="mt-4 text-muted-foreground" data-reveal>Sign in, add your OpenAI key, connect your tools.</p>
               <div className="mt-8 flex max-w-sm flex-col gap-3" data-reveal style={delay(250)}>
-                <SessionLink className={`${buttonVariants({ size: "lg" })} w-full`} openLabel={<>Open Cortex<ArrowRight className="size-4" /></>}>
+                <SessionLink className={`${buttonVariants({ size: "lg" })} w-full`} openLabel={<>Open Crossread<ArrowRight className="size-4" /></>}>
                   Create an account or sign in
                   <ArrowRight className="size-4" />
                 </SessionLink>
@@ -313,8 +313,8 @@ export default function LoginPage() {
           </p>
           <div className="mt-16 flex flex-col justify-between gap-6 border-t border-border pt-8 text-sm text-muted-foreground sm:flex-row sm:items-center">
             <div className="flex items-center gap-2.5 text-[15px] font-medium text-foreground">
-              <CortexMark />
-              Cortex
+              <CrossreadMark />
+              Crossread
             </div>
             <nav className="flex flex-wrap gap-6" aria-label="Footer">
               <a href={REPO} className="transition-colors hover:text-foreground">Source on GitHub</a>

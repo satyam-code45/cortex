@@ -1,10 +1,10 @@
-# Render blueprint for the Cortex API.
+# Render blueprint for the Crossread API.
 #
 # The frontend is not here: it goes to Vercel, which is where a Next.js app
 # belongs. This file is the Go binary and nothing else.
 #
 # Postgres is not here either. Render's own Postgres has no pgvector on the free
-# tier, and Cortex keeps its vectors in the same database as everything else by
+# tier, and Crossread keeps its vectors in the same database as everything else by
 # design — so the database is Neon, supplied through DATABASE_URL.
 #
 # Every secret is marked `sync: false`, which means Render prompts for it rather

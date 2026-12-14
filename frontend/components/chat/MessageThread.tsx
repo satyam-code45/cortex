@@ -8,7 +8,7 @@ import { useEffect, useRef } from "react";
 import { ArrowUpRight, ListTree } from "lucide-react";
 
 import { AnswerMarkdown } from "@/components/chat/AnswerMarkdown";
-import { CortexMark } from "@/components/nav/Header";
+import { CrossreadMark } from "@/components/nav/Header";
 import RotatingWord from "@/components/RotatingWord";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -67,7 +67,7 @@ export function MessageThread({
     return (
       <div className="paper flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6">
         <div className="w-full max-w-xl">
-          <CortexMark className="sb-rise size-9 rounded-xl" />
+          <CrossreadMark className="sb-rise size-9 rounded-xl" />
           <h1 className="mt-5 text-[28px] leading-tight sm:text-[32px]">
             <span className="sb-fade block">Ask across</span>
             <RotatingWord />
@@ -152,7 +152,7 @@ export function MessageThread({
 
         {investigating && (
           <div className="sb-rise flex items-center gap-2.5 text-sm text-muted-foreground" role="status">
-            <CortexMark className="size-6 rounded-md" />
+            <CrossreadMark className="size-6 rounded-md" />
             Investigating
             <span className="flex gap-0.5" aria-hidden="true">
               {[0, 1, 2].map((i) => (
@@ -183,8 +183,8 @@ export function MessageThread({
 function AnswerHeader({ steps, active, onTrace }: { steps?: number; active: boolean; onTrace?: () => void }) {
   return (
     <div className="mb-2 flex items-center gap-2.5">
-      <CortexMark className="size-6 rounded-md" />
-      <span className="text-sm font-medium">Cortex</span>
+      <CrossreadMark className="size-6 rounded-md" />
+      <span className="text-sm font-medium">Crossread</span>
       {onTrace && (
         <button
           type="button"

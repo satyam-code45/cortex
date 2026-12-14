@@ -89,7 +89,7 @@ export default function SourcesPage() {
           title="Sources"
           description={
             total === null
-              ? "Everything Cortex has indexed from your workspace."
+              ? "Everything Crossread has indexed from your workspace."
               : `${total} ${total === 1 ? "document" : "documents"} from the demo workspace's Jira, Notion and Gmail. Tools you connect are read live, not listed here.`
           }
           actions={

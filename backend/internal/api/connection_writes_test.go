@@ -133,7 +133,7 @@ func TestEnablingWritesIsRefusedWhenTheCredentialCannot(t *testing.T) {
 	}{
 		{
 			name: "missing jira permissions",
-			err: fmt.Errorf("%w: this Jira account is missing the permissions Cortex would need "+
+			err: fmt.Errorf("%w: this Jira account is missing the permissions Crossread would need "+
 				"(EDIT_ISSUES). Ask a site admin to grant them, then try again",
 				connections.ErrWritesUnavailable),
 			wantCode: http.StatusConflict,

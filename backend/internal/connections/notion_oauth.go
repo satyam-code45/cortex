@@ -18,7 +18,7 @@ const (
 	NotionTokenURL = "https://api.notion.com/v1/oauth/token"
 )
 
-// NotionOAuth is the public Notion integration Cortex is registered as.
+// NotionOAuth is the public Notion integration Crossread is registered as.
 type NotionOAuth struct {
 	ClientID     string
 	ClientSecret string

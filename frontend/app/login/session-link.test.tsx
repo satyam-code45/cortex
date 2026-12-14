@@ -20,7 +20,7 @@ describe("landing calls to action", () => {
   it("offer a signed-in visitor the way back into the app instead", () => {
     auth.me = { email: "a@example.com" };
     render(<><SessionLink>Sign in</SessionLink><SignedOutOnly>Continue with Google</SignedOutOnly></>);
-    expect(screen.getByRole("link", { name: "Open Cortex" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Open Crossread" })).toHaveAttribute("href", "/");
     expect(screen.queryByText("Continue with Google")).not.toBeInTheDocument();
   });
 });

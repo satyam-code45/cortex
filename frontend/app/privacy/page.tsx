@@ -4,8 +4,8 @@ import Link from "next/link";
 import { CONTACT_URL, DocPage, H3, List, Note, REPO, Section } from "@/components/docs/DocPage";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy · Cortex",
-  description: "What Cortex stores, why, who else sees it, and how to delete it.",
+  title: "Privacy Policy · Crossread",
+  description: "What Crossread stores, why, who else sees it, and how to delete it.",
 };
 
 // Every statement here is meant to be checkable against the code: what the
@@ -14,8 +14,8 @@ export const metadata: Metadata = {
 
 const toc: [string, string][] = [
   ["summary", "The short version"],
-  ["collect", "What Cortex stores"],
-  ["not", "What Cortex does not do"],
+  ["collect", "What Crossread stores"],
+  ["not", "What Crossread does not do"],
   ["use", "How it is used"],
   ["third-parties", "Who else sees it"],
   ["google", "Google user data"],
@@ -34,22 +34,22 @@ export default function PrivacyPage() {
       toc={toc}
       intro={
         <>
-          This covers the hosted Cortex at <strong className="text-foreground">cortex-seven-flax.vercel.app</strong>.
-          Cortex is open source; a copy someone else runs is theirs, and their policy applies to it.
+          This covers the hosted Crossread at <strong className="text-foreground">cortex-seven-flax.vercel.app</strong>.
+          Crossread is open source; a copy someone else runs is theirs, and their policy applies to it.
         </>
       }
     >
       <Section id="summary" title="The short version">
         <List>
-          <li>Cortex reads your Jira, Notion and Gmail <strong>live, when you ask a question</strong>. It does not copy your workspace into its own database or search index.</li>
+          <li>Crossread reads your Jira, Notion and Gmail <strong>live, when you ask a question</strong>. It does not copy your workspace into its own database or search index.</li>
           <li>Your OpenAI key and every connection credential are <strong>encrypted</strong> before they are stored, and never shown back to you or anyone else.</li>
           <li>Your questions, the parts of your tools that answer them, and the answers are sent to <strong>OpenAI, on your own key</strong>, because that is how an answer is produced.</li>
-          <li>Cortex <strong>never changes anything</strong> in your tools without you approving that specific change.</li>
+          <li>Crossread <strong>never changes anything</strong> in your tools without you approving that specific change.</li>
           <li>No ads, no analytics trackers, no selling or sharing of your data, and nothing is used to train models.</li>
         </List>
       </Section>
 
-      <Section id="collect" title="What Cortex stores">
+      <Section id="collect" title="What Crossread stores">
         <H3>Your account</H3>
         <List>
           <li>Your <strong>email address</strong>.</li>
@@ -68,10 +68,10 @@ export default function PrivacyPage() {
 
         <H3>Your conversations</H3>
         <List>
-          <li>Your <strong>questions and Cortex&rsquo;s answers</strong>, grouped into conversations.</li>
+          <li>Your <strong>questions and Crossread&rsquo;s answers</strong>, grouped into conversations.</li>
           <li>For each answer, a <strong>trace</strong>: which tools were called and with what search terms, a short summary of what each returned, and the <strong>sources cited</strong> (title, link and a short excerpt). This is what powers citations and the trace view.</li>
           <li>Token counts and timings for each model call. Not the prompts themselves.</li>
-          <li>Changes Cortex <strong>proposed</strong> (a new issue, a comment, an email), and whether you approved or declined them.</li>
+          <li>Changes Crossread <strong>proposed</strong> (a new issue, a comment, an email), and whether you approved or declined them.</li>
         </List>
 
         <H3>Cookies and your browser</H3>
@@ -85,7 +85,7 @@ export default function PrivacyPage() {
         <p>The server logs each request&rsquo;s path, status and timing. Logs never contain keys, tokens or passwords. The hosting providers below may also record your IP address, as any web host does.</p>
       </Section>
 
-      <Section id="not" title="What Cortex does not do">
+      <Section id="not" title="What Crossread does not do">
         <List>
           <li>It does not crawl or mirror your Jira, Notion or Gmail. Each question fetches only what that question needs.</li>
           <li>It does not read or write anything outside what you connected: the Jira site you picked, the Notion pages you shared, the mailbox you signed in with.</li>
@@ -99,10 +99,10 @@ export default function PrivacyPage() {
       </Section>
 
       <Section id="third-parties" title="Who else sees it">
-        <p>Cortex relies on these services. Each handles data only as needed for its part:</p>
+        <p>Crossread relies on these services. Each handles data only as needed for its part:</p>
         <List>
           <li><strong>OpenAI</strong> receives your question, the excerpts from your tools that answer it, and the conversation so far, sent with your own API key. OpenAI&rsquo;s own terms and privacy policy apply, and its API does not train on this data by default.</li>
-          <li><strong>Atlassian, Notion and Google</strong> are where your data already lives. Cortex calls their APIs with the access you granted.</li>
+          <li><strong>Atlassian, Notion and Google</strong> are where your data already lives. Crossread calls their APIs with the access you granted.</li>
           <li><strong>Vercel</strong> hosts the website, <strong>Render</strong> hosts the API server, and <strong>Neon</strong> hosts the database.</li>
           <li>An <strong>email provider</strong> delivers sign-up and password-reset links.</li>
         </List>
@@ -111,7 +111,7 @@ export default function PrivacyPage() {
 
       <Section id="google" title="Google user data">
         <p>
-          Cortex&rsquo;s use and transfer of information received from Google APIs adheres to the{" "}
+          Crossread&rsquo;s use and transfer of information received from Google APIs adheres to the{" "}
           <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.
         </p>
         <List>
@@ -146,13 +146,13 @@ export default function PrivacyPage() {
           <li><strong>Get a copy of your data, or have your account deleted.</strong> There is no self-serve button yet, so open a request and it will be handled within 30 days.</li>
         </List>
         <Note>
-          To ask for a copy or a deletion, open an issue at <a href={CONTACT_URL} target="_blank" rel="noreferrer">github.com/satyam-code45/cortex/issues</a> with the
+          To ask for a copy or a deletion, open an issue at <a href={CONTACT_URL} target="_blank" rel="noreferrer">github.com/satyam-code45/crossread/issues</a> with the
           title &ldquo;Data request&rdquo;. Don&rsquo;t include your email address in a public issue; just say you want to be contacted, and you will be asked for it privately.
         </Note>
       </Section>
 
       <Section id="children" title="Children">
-        <p>Cortex is a work tool and is not meant for anyone under 16. If you believe a child has created an account, ask for it to be deleted as described above.</p>
+        <p>Crossread is a work tool and is not meant for anyone under 16. If you believe a child has created an account, ask for it to be deleted as described above.</p>
       </Section>
 
       <Section id="changes" title="Changes and contact">

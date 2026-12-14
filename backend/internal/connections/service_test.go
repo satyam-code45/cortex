@@ -174,7 +174,7 @@ func TestDeleteRemovesTheConnection(t *testing.T) {
 	ctx := context.Background()
 
 	if err := svc.Save(ctx, userID, connections.SourceNotion,
-		connections.NotionCredentials{Token: "ntn-secret"}, map[string]string{"bot_name": "Cortex"}); err != nil {
+		connections.NotionCredentials{Token: "ntn-secret"}, map[string]string{"bot_name": "Crossread"}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	if err := svc.Delete(ctx, userID, connections.SourceNotion); err != nil {

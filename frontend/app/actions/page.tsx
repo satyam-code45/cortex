@@ -1,6 +1,6 @@
 "use client";
 
-// Read-only audit trail of every write Cortex was asked to perform, showing the
+// Read-only audit trail of every write Crossread was asked to perform, showing the
 // proposal beside the approved version.
 
 import { useCallback, useEffect, useState } from "react";

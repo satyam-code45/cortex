@@ -3,11 +3,11 @@
 import Link from "next/link";
 
 import { SessionLink } from "@/app/login/landing-client";
-import { CortexMark } from "@/components/nav/Header";
+import { CrossreadMark } from "@/components/nav/Header";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { buttonVariants } from "@/components/ui/button";
 
-export const REPO = "https://github.com/satyam-code45/cortex";
+export const REPO = "https://github.com/satyam-code45/crossread";
 export const CONTACT_URL = `${REPO}/issues`;
 
 export function DocPage({
@@ -27,9 +27,9 @@ export function DocPage({
     <div className="paper min-h-full bg-background text-foreground">
       <header className="sticky top-0 z-40 border-b border-border bg-background/80 px-4 backdrop-blur sm:px-6 lg:px-8">
         <nav className="mx-auto flex h-14 max-w-5xl items-center gap-6" aria-label="Main">
-          <Link href="/login" className="flex items-center gap-2.5" aria-label="Cortex home">
-            <CortexMark />
-            <span className="text-[15px] font-medium">Cortex</span>
+          <Link href="/login" className="flex items-center gap-2.5" aria-label="Crossread home">
+            <CrossreadMark />
+            <span className="text-[15px] font-medium">Crossread</span>
           </Link>
           <ul className="hidden items-center gap-1 text-sm text-muted-foreground sm:flex">
             {[
@@ -81,8 +81,8 @@ export function DocPage({
       <footer className="border-t border-border px-4 py-8 sm:px-6 lg:px-8">
         <div className="mx-auto flex max-w-5xl flex-col justify-between gap-4 text-sm text-muted-foreground sm:flex-row sm:items-center">
           <div className="flex items-center gap-2.5 text-foreground">
-            <CortexMark />
-            Cortex
+            <CrossreadMark />
+            Crossread
           </div>
           <nav className="flex flex-wrap gap-6" aria-label="Footer">
             <Link href="/guide" className="transition-colors hover:text-foreground">Guide</Link>

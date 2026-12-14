@@ -23,7 +23,7 @@ export const metadata: Metadata = {
     ],
     apple: "/apple-touch-icon.png",
   },
-  title: "Cortex",
+  title: "Crossread",
   description: "Agentic knowledge system over Jira, Notion and Gmail",
 };
 

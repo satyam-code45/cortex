@@ -364,7 +364,7 @@ func (c *Client) requireAllowedIssue(key string) error {
 	if found && slices.Contains(c.projects, project) {
 		return nil
 	}
-	return fmt.Errorf("issue %s is outside the projects this Cortex deployment can read (%s): %w",
+	return fmt.Errorf("issue %s is outside the projects this Crossread deployment can read (%s): %w",
 		key, strings.Join(c.projects, ", "), tools.ErrInvalidArgument)
 }
 

@@ -1111,7 +1111,7 @@ func fenceUntrusted(toolName, content string) string {
 	return fence("tool_result", fmt.Sprintf(" tool=%q", toolName), "untrusted", content)
 }
 
-// fenceSystem fences an observation Cortex generated itself (a write proposal).
+// fenceSystem fences an observation Crossread generated itself (a write proposal).
 // Marked trusted because the model must act on it and stop; still fenced so an
 // echoed payload cannot close the block.
 func fenceSystem(toolName, content string) string {

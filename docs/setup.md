@@ -1,6 +1,6 @@
 # Setup: getting the credentials
 
-Cortex talks to four outside services — OpenAI, Jira, Notion, and Google — and every one
+Crossread talks to four outside services — OpenAI, Jira, Notion, and Google — and every one
 of them needs a credential you create yourself. This is the click-by-click guide to
 getting them. Budget an evening the first time; the [Quickstart](../README.md#quickstart)
 itself takes about 15 minutes once these are in hand.
@@ -148,11 +148,11 @@ JIRA_PROJECTS=ATLAS
 ## 5. Notion
 
 1. Go to <https://www.notion.so/my-integrations> and **New integration**.
-2. Give it a name (`Cortex`), pick your workspace, and create it.
+2. Give it a name (`Crossread`), pick your workspace, and create it.
 3. Copy the **Internal Integration Secret** — it starts `ntn_` (older ones start `secret_`).
 4. **Share a page with the integration.** This is the step everyone misses: a Notion
    integration can see *nothing* by default. Open the page you want as the fixture parent,
-   then **⋯ → Connections → Connect to → Cortex**.
+   then **⋯ → Connections → Connect to → Crossread**.
 
 ```dotenv
 NOTION_TOKEN=ntn_...
@@ -170,7 +170,7 @@ capabilities — see [section 7](#7-enabling-write-actions).
 ### One-click Connect Notion and Connect Jira (optional)
 
 The sections above are for the **demo workspace** and for pasting tokens. To let
-users connect their own Notion and Jira with one button instead, register Cortex
+users connect their own Notion and Jira with one button instead, register Crossread
 once with each provider. Both are free.
 
 **Notion.** At [notion.so/profile/integrations](https://www.notion.so/profile/integrations),
@@ -291,7 +291,7 @@ through the UI instead.
 
 ## 7. Enabling write actions
 
-By default Cortex is **read-only**: it investigates and answers, and cannot change anything
+By default Crossread is **read-only**: it investigates and answers, and cannot change anything
 anywhere. Write actions are opt-in, per source, per user.
 
 **Nothing is ever written without a person approving it.** The agent *proposes* a write —
@@ -321,19 +321,19 @@ In the UI, go to **Connections**, connect the source with your own credentials, 
 **Allow changes** on that card. Each source has a different precondition:
 
 **Jira** — nothing new to grant. An API token already carries whatever its account can do,
-so enabling writes only starts offering the write tools. Cortex does check the account
+so enabling writes only starts offering the write tools. Crossread does check the account
 actually holds `CREATE_ISSUES`, `EDIT_ISSUES`, `ADD_COMMENTS` and `TRANSITION_ISSUES` on
 the site, and refuses to enable writes without them — ask a site admin to grant them. Be
 clear-eyed about the consequence: issues will be created and edited **as that account**, so
 your name appears as the author.
 
 **Notion** — the integration needs **Insert content** and **Update content**. Grant them at
-<https://www.notion.so/my-integrations> → your integration → **Capabilities**. Cortex
+<https://www.notion.so/my-integrations> → your integration → **Capabilities**. Crossread
 cannot verify this in advance, because Notion exposes no endpoint that reports an
 integration's capabilities and the only alternative — attempting a real write to find out —
 is exactly the unattended side effect the approval gate exists to prevent. So enabling
 succeeds, and a missing capability surfaces on the first real attempt as an error naming
-the checkbox to tick. Cortex only ever *appends* to a page or creates a new one; it never
+the checkbox to tick. Crossread only ever *appends* to a page or creates a new one; it never
 replaces or removes existing content.
 
 **Gmail** — sending needs the `gmail.send` scope and saving drafts needs `gmail.compose`,
@@ -419,7 +419,7 @@ Connections → Connect to** your integration.
 **`redirect_uri_mismatch`** — the Web client is missing one of the two redirect URIs, or has
 a typo. They must match exactly, including the scheme and port.
 
-**Google returns no refresh token** — a previous grant is lingering. Remove Cortex's access
+**Google returns no refresh token** — a previous grant is lingering. Remove Crossread's access
 at <https://myaccount.google.com/permissions> and connect again.
 
 **Gmail connected but "send" stays off** — the consent screen was completed without the
