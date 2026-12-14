@@ -1,6 +1,9 @@
 package auth
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPasswordHashRoundTrip(t *testing.T) {
 	h, err := HashPassword("correct horse battery")
@@ -25,5 +28,24 @@ func TestPasswordHashRoundTrip(t *testing.T) {
 	}
 	if CheckNoPassword("cortex-no-such-account") {
 		t.Error("CheckNoPassword accepted a password")
+	}
+}
+
+func TestPasswordProblem(t *testing.T) {
+	for pw, want := range map[string]string{
+		"Ab1!":                     "use at least 8 characters",
+		"          ":               "a password can't be only spaces",
+		"abcdef1!":                 "add an uppercase letter",
+		"ABCDEF1!":                 "add a lowercase letter",
+		"Abcdefg!":                 "add a number",
+		"Abcdefg1":                 "add a symbol, like ! or #",
+		"Abcdef 1":                 "add a symbol, like ! or #",
+		"Abcdef1!":                 "",
+		"Ünïcödé1#":                "",
+		strings.Repeat("Aa1!", 65): "use at most 256 characters",
+	} {
+		if got := PasswordProblem(pw); got != want {
+			t.Errorf("PasswordProblem(%q) = %q, want %q", pw, got, want)
+		}
 	}
 }

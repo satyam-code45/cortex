@@ -68,7 +68,8 @@ type Deps struct {
 	// OIDC drives Google sign-in.
 	OIDC *auth.OIDC
 	// SendMail delivers password links. Nil: the link is logged locally, refused publicly.
-	SendMail func(to, subject, body string) error
+	// html may be empty; text is always sent.
+	SendMail func(to, subject, text, html string) error
 	// Keys stores and reports users' LLM keys.
 	Keys *keys.Service
 	// APIToken is the static bearer token for non-browser callers; empty disables it.

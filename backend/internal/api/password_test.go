@@ -27,7 +27,11 @@ func newPasswordRouter(t *testing.T, pool *pgxpool.Pool, mail *[]sentMail, allow
 		Keys:           newTestKeysService(t, pool),
 		FrontendOrigin: testFrontendOrigin,
 		AllowedEmails:  allowed,
-		SendMail: func(to, _, body string) error {
+		SendMail: func(to, _, body, html string) error {
+			// the HTML copy carries the same link behind a button
+			if link := strings.TrimSpace(body[strings.Index(body, "http"):strings.Index(body, "\r\n\r\nIt works")]); !strings.Contains(html, `href="`+link+`"`) || !strings.Contains(html, "Set password") {
+				t.Errorf("html body lacks the button for %s", link)
+			}
 			*mail = append(*mail, sentMail{to, body})
 			return nil
 		},
@@ -83,12 +87,12 @@ func TestPasswordSignUpLoginAndReset(t *testing.T) {
 	if rec := postJSON(h, "/api/auth/password/set", `{"token":"`+token+`","password":"short"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("short password = %d, want 400", rec.Code)
 	}
-	rec := postJSON(h, "/api/auth/password/set", `{"token":"`+token+`","password":"first password"}`)
+	rec := postJSON(h, "/api/auth/password/set", `{"token":"`+token+`","password":"First password 1!"}`)
 	if rec.Code != http.StatusNoContent || sessionCookieFrom(rec) == nil {
 		t.Fatalf("set = %d %s, want 204 with a session", rec.Code, rec.Body)
 	}
 	firstSession := sessionCookieFrom(rec)
-	if rec := postJSON(h, "/api/auth/password/set", `{"token":"`+token+`","password":"another password"}`); rec.Code != http.StatusBadRequest {
+	if rec := postJSON(h, "/api/auth/password/set", `{"token":"`+token+`","password":"Another password 3!"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("reused link = %d, want 400", rec.Code)
 	}
 
@@ -97,7 +101,7 @@ func TestPasswordSignUpLoginAndReset(t *testing.T) {
 		want           int
 	}{
 		{"wrong password", "first passwor", http.StatusUnauthorized},
-		{"right password", "first password", http.StatusNoContent},
+		{"right password", "First password 1!", http.StatusNoContent},
 	}
 	for _, tc := range tests {
 		rec := postJSON(h, "/api/auth/password/login", `{"email":"`+email+`","password":"`+tc.password+`"}`)
@@ -117,7 +121,7 @@ func TestPasswordSignUpLoginAndReset(t *testing.T) {
 	if len(reset) != 1 {
 		t.Fatalf("reset mails = %d, want 1", len(reset))
 	}
-	if rec := postJSON(h2, "/api/auth/password/set", `{"token":"`+tokenFrom(t, reset[0].body)+`","password":"second password"}`); rec.Code != http.StatusNoContent {
+	if rec := postJSON(h2, "/api/auth/password/set", `{"token":"`+tokenFrom(t, reset[0].body)+`","password":"Second password 2!"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("reset set = %d, want 204", rec.Code)
 	}
 	me := httptest.NewRecorder()
@@ -125,7 +129,7 @@ func TestPasswordSignUpLoginAndReset(t *testing.T) {
 	if me.Code != http.StatusUnauthorized {
 		t.Errorf("session from before the reset: /me = %d, want 401", me.Code)
 	}
-	if rec := postJSON(h2, "/api/auth/password/login", `{"email":"`+email+`","password":"first password"}`); rec.Code != http.StatusUnauthorized {
+	if rec := postJSON(h2, "/api/auth/password/login", `{"email":"`+email+`","password":"First password 1!"}`); rec.Code != http.StatusUnauthorized {
 		t.Errorf("old password after reset = %d, want 401", rec.Code)
 	}
 }

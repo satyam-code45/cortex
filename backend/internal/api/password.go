@@ -179,7 +179,15 @@ func (s *Server) handlePasswordLink(w http.ResponseWriter, r *http.Request) {
 	}
 	body := "Open this link to set your Crossread password and sign in:\r\n\r\n" + link +
 		"\r\n\r\nIt works once, for an hour. If you did not ask for it, ignore this email; nothing changes.\r\n"
-	if err := s.deps.SendMail(email, "Set your Crossread password", body); err != nil {
+	html := renderMail(mailContent{
+		Origin:  s.deps.FrontendOrigin,
+		Heading: "Set your password",
+		Intro:   "Use the button below to set your Crossread password and sign in.",
+		Button:  "Set password",
+		Link:    link,
+		Note:    "It works once, for an hour. If you did not ask for it, ignore this email; nothing changes.",
+	})
+	if err := s.deps.SendMail(email, "Set your Crossread password", body, html); err != nil {
 		logger.Error("auth: send password link", "error", err)
 		// Drop the unsent link so it doesn't start the cooldown: a retry must really send.
 		if _, err := q.ConsumePasswordLink(r.Context(), hash); err != nil {
@@ -199,8 +207,8 @@ func (s *Server) handlePasswordSet(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeAuthJSON(w, r, &req) {
 		return
 	}
-	if n := len([]rune(req.Password)); n < auth.MinPasswordLen || len(req.Password) > auth.MaxPasswordLen {
-		writeError(w, logger, http.StatusBadRequest, "use at least 10 characters")
+	if problem := auth.PasswordProblem(req.Password); problem != "" {
+		writeError(w, logger, http.StatusBadRequest, problem)
 		return
 	}
 	if req.Token == "" {

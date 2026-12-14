@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Passwords are stored as "pbkdf2-sha256$<iterations>$<salt>$<key>"; the
@@ -17,11 +19,47 @@ const (
 	passwordIterations = 600_000 // OWASP's 2023 figure for PBKDF2-SHA256
 	passwordKeyLen     = 32
 	passwordScheme     = "pbkdf2-sha256"
-	// MinPasswordLen is the shortest password accepted. Length is the only rule.
-	MinPasswordLen = 10
+	// MinPasswordLen is the shortest password accepted; PasswordProblem adds the character rules.
+	MinPasswordLen = 8
 	// MaxPasswordLen bounds the work one request can ask the hash to do.
 	MaxPasswordLen = 256
 )
+
+// PasswordProblem says what a new password is missing, or "" if it's acceptable:
+// 8+ characters, not only spaces, an uppercase and a lowercase letter, a digit and a symbol.
+// Only new passwords are checked; sign-in accepts whatever was set before.
+func PasswordProblem(pw string) string {
+	var upper, lower, digit, symbol bool
+	for _, r := range pw {
+		switch {
+		case unicode.IsUpper(r):
+			upper = true
+		case unicode.IsLower(r):
+			lower = true
+		case unicode.IsDigit(r):
+			digit = true
+		case !unicode.IsSpace(r) && !unicode.IsLetter(r):
+			symbol = true
+		}
+	}
+	switch {
+	case utf8.RuneCountInString(pw) < MinPasswordLen:
+		return "use at least 8 characters"
+	case len(pw) > MaxPasswordLen:
+		return "use at most 256 characters"
+	case strings.TrimSpace(pw) == "":
+		return "a password can't be only spaces"
+	case !upper:
+		return "add an uppercase letter"
+	case !lower:
+		return "add a lowercase letter"
+	case !digit:
+		return "add a number"
+	case !symbol:
+		return "add a symbol, like ! or #"
+	}
+	return ""
+}
 
 // HashPassword returns the storable form of a password.
 func HashPassword(password string) (string, error) {

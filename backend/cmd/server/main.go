@@ -314,17 +314,21 @@ func run(logger *slog.Logger) error {
 
 // mailSender returns a plain-text mail sender, or nil when no mail service is
 // configured. Brevo goes over HTTPS, which works where SMTP ports are blocked.
-func mailSender(cfg *config.Config) func(to, subject, body string) error {
+func mailSender(cfg *config.Config) func(to, subject, text, html string) error {
 	from := cmp.Or(cfg.SMTPFrom, cfg.SMTPUsername)
 	if cfg.BrevoAPIKey != "" && from != "" {
 		client := &http.Client{Timeout: 15 * time.Second}
-		return func(to, subject, body string) error {
-			payload, _ := json.Marshal(map[string]any{
+		return func(to, subject, text, html string) error {
+			msg := map[string]any{
 				"sender":      map[string]string{"name": "Crossread", "email": from},
 				"to":          []map[string]string{{"email": to}},
 				"subject":     subject,
-				"textContent": body,
-			})
+				"textContent": text,
+			}
+			if html != "" {
+				msg["htmlContent"] = html
+			}
+			payload, _ := json.Marshal(msg)
 			req, err := http.NewRequest(http.MethodPost, "https://api.brevo.com/v3/smtp/email", bytes.NewReader(payload))
 			if err != nil {
 				return err
@@ -349,10 +353,17 @@ func mailSender(cfg *config.Config) func(to, subject, body string) error {
 	}
 	host, _, _ := net.SplitHostPort(cfg.SMTPAddr)
 	auth := smtp.PlainAuth("", cfg.SMTPUsername, cfg.SMTPPassword, host)
-	return func(to, subject, body string) error {
+	return func(to, subject, text, html string) error {
 		// to is a validated address and subject a constant: no header injection.
-		msg := "From: Crossread <" + from + ">\r\nTo: " + to + "\r\nSubject: " + subject +
-			"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
+		msg := "From: Crossread <" + from + ">\r\nTo: " + to + "\r\nSubject: " + subject + "\r\nMIME-Version: 1.0\r\n"
+		if html == "" {
+			msg += "Content-Type: text/plain; charset=utf-8\r\n\r\n" + text
+		} else {
+			const b = "crossread-alt-boundary"
+			msg += "Content-Type: multipart/alternative; boundary=" + b + "\r\n\r\n" +
+				"--" + b + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + text + "\r\n" +
+				"--" + b + "\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" + html + "\r\n--" + b + "--\r\n"
+		}
 		// net/smtp has no timeout; a blocked port would hang the request for minutes.
 		// ponytail: the goroutine lingers until the OS gives up; a dialer with a deadline if that matters.
 		done := make(chan error, 1)
