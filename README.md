@@ -94,7 +94,7 @@ Write actions need two extra scopes (`gmail.send`, `gmail.compose` for drafts) a
 ### Quickstart
 
 ```bash
-git clone https://github.com/satyam-code45/crossread.git && cd crossread
+git clone https://github.com/satyam45-dev/crossread.git && cd crossread
 cp .env.example .env       # fill in the keys — every variable is documented in the file
 docker compose up -d       # Postgres 16 + pgvector on :5432
 make migrate               # application schema + job-queue schema

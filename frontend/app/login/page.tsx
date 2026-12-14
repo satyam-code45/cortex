@@ -26,7 +26,7 @@ export const metadata: Metadata = {
     "An agent that reads your tickets, docs and mail, cites every claim, and asks before it writes.",
 };
 
-const REPO = "https://github.com/satyam-code45/crossread";
+const REPO = "https://github.com/satyam45-dev/crossread";
 const SETUP = `${REPO}/blob/main/docs/setup.md`;
 
 // The README quickstart.

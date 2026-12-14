@@ -7,7 +7,7 @@ import { CrossreadMark } from "@/components/nav/Header";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { buttonVariants } from "@/components/ui/button";
 
-export const REPO = "https://github.com/satyam-code45/crossread";
+export const REPO = "https://github.com/satyam45-dev/crossread";
 export const CONTACT_URL = `${REPO}/issues`;
 
 export function DocPage({

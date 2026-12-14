@@ -146,7 +146,7 @@ export default function PrivacyPage() {
           <li><strong>Get a copy of your data, or have your account deleted.</strong> There is no self-serve button yet, so open a request and it will be handled within 30 days.</li>
         </List>
         <Note>
-          To ask for a copy or a deletion, open an issue at <a href={CONTACT_URL} target="_blank" rel="noreferrer">github.com/satyam-code45/crossread/issues</a> with the
+          To ask for a copy or a deletion, open an issue at <a href={CONTACT_URL} target="_blank" rel="noreferrer">github.com/satyam45-dev/crossread/issues</a> with the
           title &ldquo;Data request&rdquo;. Don&rsquo;t include your email address in a public issue; just say you want to be contacted, and you will be asked for it privately.
         </Note>
       </Section>
