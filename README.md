@@ -4,7 +4,7 @@
 
 Ask *"Why was the payment integration delayed and how did it affect the launch date?"* and Crossread investigates on its own. It reads the blocked tickets in Jira, finds the vendor named only in a Notion plan, digs the root cause out of a Gmail thread, and returns the full chain with a citation for every claim. You can watch each step live as it happens.
 
-**Live:** https://cortex-seven-flax.vercel.app (sign in with Google or email, bring your own OpenAI key)
+**Live:** https://crossread-app.vercel.app (sign in with Google or email, bring your own OpenAI key)
 
 ![Crossread answering a question with its tool calls and citations](docs/screenshot.jpg)
 

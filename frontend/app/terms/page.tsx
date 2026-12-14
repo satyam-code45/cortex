@@ -33,7 +33,7 @@ export default function TermsPage() {
       intro={<>The rules for using the hosted Crossread, in plain words. Please read them alongside the <Link href="/privacy" className="text-foreground underline underline-offset-4">Privacy Policy</Link>.</>}
     >
       <Section id="agreement" title="Agreement">
-        <p>By creating an account or using Crossread at cortex-seven-flax.vercel.app, you agree to these terms. If you use it on behalf of a company, you confirm you are allowed to agree for that company. If you do not agree, do not use Crossread.</p>
+        <p>By creating an account or using Crossread at crossread-app.vercel.app, you agree to these terms. If you use it on behalf of a company, you confirm you are allowed to agree for that company. If you do not agree, do not use Crossread.</p>
       </Section>
 
       <Section id="service" title="The service">

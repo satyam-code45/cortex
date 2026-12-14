@@ -34,7 +34,7 @@ export default function PrivacyPage() {
       toc={toc}
       intro={
         <>
-          This covers the hosted Crossread at <strong className="text-foreground">cortex-seven-flax.vercel.app</strong>.
+          This covers the hosted Crossread at <strong className="text-foreground">crossread-app.vercel.app</strong>.
           Crossread is open source; a copy someone else runs is theirs, and their policy applies to it.
         </>
       }
