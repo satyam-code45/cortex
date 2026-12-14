@@ -82,6 +82,10 @@ type Config struct {
 	// https://cortex-api.onrender.com. Empty for local development. It feeds both
 	// the Host-header allowlist and the OAuth redirect URIs.
 	APIPublicURL string
+	// APIBrowserURL is the origin browsers reach this API at when a proxy fronts it,
+	// e.g. the frontend's own /api rewrite, which keeps auth cookies first-party.
+	// OAuth redirect URIs are built from it. Empty means APIPublicURL.
+	APIBrowserURL string
 
 	// OpenAIAPIKey funds the server's own OpenAI calls: indexing, knowledge-base
 	// query embeddings and non-BYOK completions (cmd/eval). Optional.
@@ -233,7 +237,7 @@ func (c *Config) DemoSources() []string {
 // String renders the configuration with secrets redacted, so %v and %+v can
 // never leak a credential.
 func (c Config) String() string {
-	return fmt.Sprintf("Config{DatabaseURL:%s Host:%s Port:%s FrontendOrigin:%s APIPublicURL:%s "+
+	return fmt.Sprintf("Config{DatabaseURL:%s Host:%s Port:%s FrontendOrigin:%s APIPublicURL:%s APIBrowserURL:%s "+
 		"OpenAIAPIKey:%s OpenAIBaseURL:%s LLMModel:%s LLMUtilityModel:%s EmbeddingModel:%s "+
 		"MaxIterations:%d AgentRunWorkers:%d ContextTokenBudget:%d IndexMaxDocuments:%d IndexWorkers:%d "+
 		"JiraBaseURL:%s JiraEmail:%s JiraAPIToken:%s "+
@@ -246,7 +250,7 @@ func (c Config) String() string {
 		"RunsPerUserPerHour:%d IndexRefreshCooldown:%s "+
 		"ActionTTL:%s WritesPerUserPerHour:%d WriteActionWorkers:%d GmailSendAllowedDomains:%s "+
 		"DemoJira:%t DemoNotion:%t DemoGmail:%t}",
-		redactDSN(c.DatabaseURL), c.Host, c.Port, c.FrontendOrigin, c.APIPublicURL,
+		redactDSN(c.DatabaseURL), c.Host, c.Port, c.FrontendOrigin, c.APIPublicURL, c.APIBrowserURL,
 		redact(c.OpenAIAPIKey), c.OpenAIBaseURL, c.LLMModel, c.LLMUtilityModel, c.EmbeddingModel,
 		c.MaxIterations, c.AgentRunWorkers, c.ContextTokenBudget, c.IndexMaxDocuments, c.IndexWorkers,
 		c.JiraBaseURL, c.JiraEmail, redact(c.JiraAPIToken),
@@ -296,6 +300,7 @@ func Load() (*Config, error) {
 		Port:            envOr("PORT", DefaultPort),
 		FrontendOrigin:  strings.TrimRight(envOr("FRONTEND_ORIGIN", DefaultFrontendOrigin), "/"),
 		APIPublicURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("API_PUBLIC_URL")), "/"),
+		APIBrowserURL:   strings.TrimRight(strings.TrimSpace(os.Getenv("API_BROWSER_URL")), "/"),
 		OpenAIAPIKey:    os.Getenv("OPENAI_API_KEY"),
 		OpenAIBaseURL:   os.Getenv("OPENAI_BASE_URL"),
 		LLMModel:        envOr("LLM_MODEL", DefaultLLMModel),

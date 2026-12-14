@@ -19,6 +19,13 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+  // With API_PROXY_TARGET set, /api/* is forwarded to the Go API so the browser
+  // sees one site: auth cookies stay first-party, which Firefox and Safari need.
+  // Point NEXT_PUBLIC_API_URL at this site's own origin to use it.
+  async rewrites() {
+    const target = process.env.API_PROXY_TARGET?.replace(/\/+$/, "");
+    return target ? [{ source: "/api/:path*", destination: `${target}/api/:path*` }] : [];
+  },
 };
 
 export default nextConfig;

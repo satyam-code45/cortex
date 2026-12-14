@@ -54,6 +54,12 @@ func apiOrigin(cfg *config.Config) string {
 	return "http://localhost:" + cfg.Port
 }
 
+// browserOrigin is where browsers reach the API, and so where OAuth providers
+// send them back: the proxy in front of it when there is one.
+func browserOrigin(cfg *config.Config) string {
+	return cmp.Or(cfg.APIBrowserURL, apiOrigin(cfg))
+}
+
 // publicHostname is the bare hostname of APIPublicURL, for the Host-header
 // allowlist. Empty when this is a local run, where only loopback is answered to.
 func publicHostname(cfg *config.Config) string {
@@ -80,7 +86,7 @@ func cookieCrossSite(cfg *config.Config) bool {
 	if cfg.APIPublicURL == "" {
 		return false
 	}
-	api, err := url.Parse(cfg.APIPublicURL)
+	api, err := url.Parse(browserOrigin(cfg))
 	if err != nil {
 		return false
 	}
@@ -230,12 +236,12 @@ func run(logger *slog.Logger) error {
 				TokenURL: auth.GoogleTokenURL,
 			},
 			JWKS:        auth.NewJWKSCache(auth.GoogleJWKSURL, nil),
-			RedirectURI: apiOrigin(cfg) + "/api/auth/google/callback",
+			RedirectURI: browserOrigin(cfg) + "/api/auth/google/callback",
 		},
 		SendMail:           mailSender(cfg),
 		Keys:               deps.Keys,
 		Connections:        deps.Connections,
-		ConnectRedirectURI: apiOrigin(cfg) + "/api/connections/gmail/callback",
+		ConnectRedirectURI: browserOrigin(cfg) + "/api/connections/gmail/callback",
 		NotionOAuth: &connections.NotionOAuth{
 			ClientID:     cfg.NotionOAuthClientID,
 			ClientSecret: cfg.NotionOAuthClientSecret,
@@ -244,8 +250,8 @@ func run(logger *slog.Logger) error {
 			ClientID:     cfg.AtlassianOAuthClientID,
 			ClientSecret: cfg.AtlassianOAuthClientSecret,
 		},
-		NotionConnectRedirectURI: apiOrigin(cfg) + "/api/connections/notion/callback",
-		JiraConnectRedirectURI:   apiOrigin(cfg) + "/api/connections/jira/callback",
+		NotionConnectRedirectURI: browserOrigin(cfg) + "/api/connections/notion/callback",
+		JiraConnectRedirectURI:   browserOrigin(cfg) + "/api/connections/jira/callback",
 		PublicHostname:           publicHostname(cfg),
 		CookieSecure:             cookieSecure(cfg),
 		CookieCrossSite:          cookieCrossSite(cfg),
