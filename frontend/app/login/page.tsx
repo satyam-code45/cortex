@@ -325,7 +325,7 @@ export default function LoginPage() {
             </nav>
             <p>
               Built by{" "}
-              <a href="https://satyam-phi.vercel.app/" className="text-foreground underline underline-offset-4 hover:text-primary">Satyam</a>.
+              <a href="https://satyam45-dev.vercel.app/" className="text-foreground underline underline-offset-4 hover:text-primary">Satyam</a>.
             </p>
           </div>
         </div>
